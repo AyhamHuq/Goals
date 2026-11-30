@@ -57,3 +57,10 @@ export interface ProgressEntry {
   created_at: Date;
   updated_at: Date;
 }
+
+/** The signed-in member that `requireMember` attaches to `req.member`. */
+export interface MemberContext {
+  id: string;
+  group_id: string;
+  role: 'admin' | 'member';
+}

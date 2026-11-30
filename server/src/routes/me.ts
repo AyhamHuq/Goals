@@ -1,5 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { config } from '../config';
+import { pool } from '../db/pool';
+import { DEMO_EMAIL_DOMAIN } from '../services/demoLoginService';
 import { getCurrentMember } from '../auth/currentMember';
 
 const router = Router();
@@ -19,8 +21,26 @@ router.get('/me', async (req: Request, res: Response, next: NextFunction): Promi
 
 // GET /api/auth-config — which sign-in methods the client should offer.
 // (Not under /api/auth/*, which Better Auth owns.)
-router.get('/auth-config', (_req: Request, res: Response) => {
-  res.json({ google: Boolean(config.googleClientId && config.googleClientSecret) });
+// With quickLogin on (demo, sandbox, local dev) it also lists the demo accounts for the
+// "Try as..." row, plus the shared demo password: those environments hold throwaway data only.
+router.get('/auth-config', async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const google = Boolean(config.googleClientId && config.googleClientSecret);
+    if (!config.quickLogin) {
+      res.json({ google, quickLogin: false });
+      return;
+    }
+    const { rows } = await pool.query<{ display_name: string; email: string; avatar_color: string }>(
+      `SELECT u.display_name, a.email, u.avatar_color
+       FROM users u JOIN auth_user a ON a.id = u.auth_user_id
+       WHERE a.email LIKE $1
+       ORDER BY u.sort_order ASC, u.display_name ASC`,
+      [`%@${DEMO_EMAIL_DOMAIN}`],
+    );
+    res.json({ google, quickLogin: true, demoAccounts: rows, demoPassword: config.demoPassword });
+  } catch (err) {
+    next(err);
+  }
 });
 
 export default router;

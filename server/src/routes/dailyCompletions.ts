@@ -2,18 +2,21 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { pool } from '../db/pool';
 import { validate } from '../middleware/validate';
+import { memberOf } from '../middleware/requireAuth';
+import { resolveReadableUserId } from '../services/accessService';
 
 const router = Router();
 
+// user_id is accepted (old clients still send it) but ignored: completions are always mine.
 const createSchema = z.object({
-  user_id: z.guid(),
+  user_id: z.string().optional(),
   completed_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 });
 
 // POST /api/daily-completions — mark a day as done
 router.post('/', validate(createSchema), async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { user_id, completed_date } = req.body as z.infer<typeof createSchema>;
+    const { completed_date } = req.body as z.infer<typeof createSchema>;
 
     // Reject future dates
     const today = new Date().toISOString().split('T')[0];
@@ -29,7 +32,7 @@ router.post('/', validate(createSchema), async (req: Request, res: Response, nex
        ON CONFLICT (user_id, completed_date)
        DO UPDATE SET created_at = daily_completions.created_at
        RETURNING *`,
-      [user_id, completed_date],
+      [memberOf(req).id, completed_date],
     );
 
     res.status(201).json(result.rows[0]);
@@ -38,14 +41,10 @@ router.post('/', validate(createSchema), async (req: Request, res: Response, nex
   }
 });
 
-// DELETE /api/daily-completions?user_id=&completed_date= — unmark a day
+// DELETE /api/daily-completions?completed_date= — unmark a day (only mine; user_id is ignored)
 router.delete('/', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { user_id, completed_date } = req.query;
-    if (!user_id || typeof user_id !== 'string') {
-      res.status(400).json({ error: 'user_id is required' });
-      return;
-    }
+    const { completed_date } = req.query;
     if (!completed_date || typeof completed_date !== 'string') {
       res.status(400).json({ error: 'completed_date is required' });
       return;
@@ -53,7 +52,7 @@ router.delete('/', async (req: Request, res: Response, next: NextFunction): Prom
 
     await pool.query(
       `DELETE FROM daily_completions WHERE user_id = $1 AND completed_date = $2`,
-      [user_id, completed_date],
+      [memberOf(req).id, completed_date],
     );
 
     res.status(204).send();
@@ -62,16 +61,18 @@ router.delete('/', async (req: Request, res: Response, next: NextFunction): Prom
   }
 });
 
-// GET /api/daily-completions?user_id=&from=&to= — list completions in date range
+// GET /api/daily-completions?user_id=&from=&to= — completions in a date range.
+// user_id defaults to me; anyone in my group is readable.
 router.get('/', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { user_id, from, to } = req.query;
-    if (!user_id || typeof user_id !== 'string') {
-      res.status(400).json({ error: 'user_id is required' });
-      return;
-    }
+    const { from, to } = req.query;
     if (!from || typeof from !== 'string' || !to || typeof to !== 'string') {
       res.status(400).json({ error: 'from and to query params are required' });
+      return;
+    }
+    const userId = await resolveReadableUserId(memberOf(req), req.query.user_id);
+    if (!userId) {
+      res.status(404).json({ error: 'User not found' });
       return;
     }
 
@@ -79,7 +80,7 @@ router.get('/', async (req: Request, res: Response, next: NextFunction): Promise
       `SELECT completed_date::text FROM daily_completions
        WHERE user_id = $1 AND completed_date >= $2 AND completed_date <= $3
        ORDER BY completed_date ASC`,
-      [user_id, from, to],
+      [userId, from, to],
     );
 
     res.json({ completions: result.rows.map((r: { completed_date: string }) => r.completed_date) });

@@ -24,7 +24,19 @@ export const config = {
   trustedOrigins: splitList(process.env.TRUSTED_ORIGINS),
   googleClientId: process.env.GOOGLE_CLIENT_ID || '',
   googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
+  // One-tap demo sign-in ("Try as..."). Only for throwaway data: the public demo, the sandbox
+  // and local development. Never on for production or staging on its own.
+  quickLogin:
+    process.env.DEMO_SEED === 'true' || process.env.SANDBOX === 'true' || nodeEnv === 'development',
+  demoPassword: process.env.DEMO_PASSWORD || 'demo-password',
 };
+
+/** Browser origins allowed to call the API cross-origin (CORS) and to submit auth requests. */
+export function getAllowedOrigins(): string[] {
+  const origins = [config.betterAuthUrl, ...config.trustedOrigins];
+  if (config.nodeEnv === 'development') origins.push('http://localhost:5173');
+  return [...new Set(origins.filter(Boolean))];
+}
 
 /** Every environment except local development and tests must set a real auth secret. */
 export function assertAuthConfig(): void {

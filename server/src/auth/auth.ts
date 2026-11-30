@@ -39,14 +39,17 @@ async function createAuth() {
       // <BETTER_AUTH_URL>/api/auth/reset-password/<token> and lands there with ?token=...
       // (or ?error=INVALID_TOKEN). Without email configured sendEmail only logs, and the
       // client does not offer "forgot password" at all (see GET /api/auth-config).
+      // Fire and forget: Better Auth only calls this when the account exists, so waiting for
+      // the Resend round trip would make "account exists" measurably slower and leak it.
+      // sendEmail never throws.
       sendResetPassword: async ({ user, url }) => {
-        await sendEmail({ to: user.email, ...resetPasswordEmail(url) });
+        void sendEmail({ to: user.email, ...resetPasswordEmail(url) });
       },
     },
     emailVerification: {
       sendOnSignUp: config.emailEnabled,
       sendVerificationEmail: async ({ user, url }) => {
-        await sendEmail({ to: user.email, ...verifyEmailEmail(url) });
+        void sendEmail({ to: user.email, ...verifyEmailEmail(url) });
       },
     },
     socialProviders: googleEnabled

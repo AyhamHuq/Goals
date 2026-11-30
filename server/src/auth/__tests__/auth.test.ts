@@ -49,6 +49,22 @@ describe('auth email wiring', () => {
     expect(sent.html).toContain('/api/auth/reset-password/tok');
   });
 
+  it('does not wait for the email to be sent (so timing cannot reveal whether an account exists)', async () => {
+    const { opts, sendEmail } = await buildOptions();
+    // A send that never finishes: the callbacks must still return
+    sendEmail.mockReturnValue(new Promise<void>(() => undefined));
+    const never = Symbol('timed out');
+    const timeout = () => new Promise((resolve) => setTimeout(() => resolve(never), 50));
+
+    const reset = opts.emailAndPassword.sendResetPassword({ user, url: 'https://x.test/r', token: 't' });
+    await expect(Promise.race([reset, timeout()])).resolves.not.toBe(never);
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+
+    const verify = opts.emailVerification.sendVerificationEmail({ user, url: 'https://x.test/v', token: 't' });
+    await expect(Promise.race([verify, timeout()])).resolves.not.toBe(never);
+    expect(sendEmail).toHaveBeenCalledTimes(2);
+  });
+
   it('expires reset tokens after about an hour', async () => {
     const { opts } = await buildOptions();
     expect(opts.emailAndPassword.resetPasswordTokenExpiresIn).toBe(3600);

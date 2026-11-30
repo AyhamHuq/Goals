@@ -290,7 +290,7 @@ POST /api/admin/claims                # admin PIN cookie required
   body { user_id: uuid }
 → 201 { url: "<BETTER_AUTH_URL>/claim/<token>" }   # 404 if the profile does not exist
 GET /api/admin/groups                 # admin PIN cookie required (the admin host has no member session)
-→ [{ id, name, member_count }]        # every group, oldest first; AdminChallenges uses the first until PR 4 adds a selector
+→ [{ id, name, member_count, claimed_count, created_at, last_active_at }]   # every group, oldest first
 ```
 
 `GET /api/admin/users` rows also carry `claimed: boolean` (`auth_user_id IS NOT NULL`).
@@ -325,6 +325,24 @@ PATCH /api/groups/members/:id/role    # group admin
   body { role: 'admin' | 'member' }
 → 200 { member } · 404 not in my group · 409 would leave the group without an admin
 ```
+
+### Admin dashboard: groups (PR 4)
+
+The admin dashboard stays PIN-gated on the `admin-*` hostname and is the owner's super-admin view over **every** group. It has no member session, so group scoping is an explicit, optional query parameter rather than a session rule.
+
+```
+GET /api/admin/overview | trends | heatmap | users | users/:id/detail | goals/:id/detail | engagement | notifications
+    ?group_id=<uuid>          # optional; omitted = all groups, malformed = 400 { error }
+```
+
+- `groupScope` middleware in `routes/admin.ts` validates `group_id` (single UUID string) and hands it to `services/adminAnalyticsService.ts`. Every analytics function takes an optional `groupId`.
+- Scoping joins through `users.group_id` (goals, progress entries, likes, daily completions and push data go through their user) and is a bound parameter: `($n::uuid IS NULL OR u.group_id = $n::uuid)`, so omitted means global.
+- User and goal detail also filter by group: a user or goal outside the selected group is a 404. `GET /api/admin/users` rows, `users/:id/detail` (`user`) and `goals/:id/detail` (`goal`) carry `group_id` and `group_name`.
+- `GET /api/admin/groups` adds `claimed_count` (`COUNT(users.auth_user_id)`), `created_at` and `last_active_at` (`MAX(users.last_active_at)`).
+- Export is client-side (it calls the endpoints above), so it respects the selected group too; exported rows include a `group` column.
+- The `/api/admin/challenges/*` endpoints were already per group (`group_id` required) and are unchanged.
+
+Client: `AdminLayout` has a group selector ("All groups" plus each group) whose value lives in the URL as `?group=<id>`, so every page is linkable; the last choice is remembered in `localStorage` (`admin.group`, guarded with try/catch) and restored when the URL has none. `hooks/useAdminGroup.ts` exposes `{ groupId, setGroupId, withGroup(path) }`; every admin query hook takes the group and includes it in its react-query key. Sidebar and in-page links go through `withGroup` so the selection survives navigation; changing the group on a user/goal detail page returns to the user list (the detail may belong to another group). `/groups` (`AdminGroups`) lists each group with member/claimed counts and activity; clicking one selects it and opens Overview. `AdminChallenges` manages the selected group and asks you to pick one when "All groups" is selected. `AdminUsers` shows a Group column when "All groups" is selected. On phones the selector lives in the SwipeableDrawer and a chip in the app bar shows (and opens) it.
 
 ## API Response Shapes
 

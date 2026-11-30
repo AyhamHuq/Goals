@@ -12,7 +12,7 @@ router.get('/vapid-public-key', (_req: Request, res: Response): void => {
 });
 
 const subscribeSchema = z.object({
-  userId: z.string().uuid(),
+  userId: z.guid(),
   subscription: z.object({
     endpoint: z.string().url(),
     keys: z.object({

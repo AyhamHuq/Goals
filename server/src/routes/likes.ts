@@ -7,8 +7,8 @@ import { sendPushNotification } from '../services/pushService';
 const router = Router();
 
 const likeBodySchema = z.object({
-  goal_id:       z.string().uuid(),
-  liker_user_id: z.string().uuid(),
+  goal_id:       z.guid(),
+  liker_user_id: z.guid(),
   date:          z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be YYYY-MM-DD'),
 });
 

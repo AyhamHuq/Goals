@@ -18,6 +18,25 @@ const router = Router();
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/**
+ * Optional `?group_id=<uuid>` on the analytics routes. Omitted means all groups (the owner's
+ * super-admin view); present-but-malformed is a 400. The validated id lands in res.locals.groupId.
+ */
+function groupScope(req: Request, res: Response, next: NextFunction): void {
+  const raw = req.query.group_id;
+  if (raw === undefined) {
+    res.locals.groupId = undefined;
+    next();
+    return;
+  }
+  if (typeof raw !== 'string' || !UUID_RE.test(raw)) {
+    res.status(400).json({ error: 'group_id must be a valid UUID' });
+    return;
+  }
+  res.locals.groupId = raw;
+  next();
+}
+
 // POST /api/admin/auth — no guard
 router.post('/auth', (req: Request, res: Response) => {
   adminLogin(req, res);
@@ -40,7 +59,11 @@ router.get('/check', (_req: Request, res: Response) => {
 router.get('/groups', async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { rows } = await pool.query(
-      `SELECT g.id, g.name, COUNT(u.id)::int AS member_count
+      `SELECT g.id, g.name,
+              COUNT(u.id)::int AS member_count,
+              COUNT(u.auth_user_id)::int AS claimed_count,
+              g.created_at,
+              MAX(u.last_active_at) AS last_active_at
        FROM groups g LEFT JOIN users u ON u.group_id = g.id
        GROUP BY g.id, g.name, g.created_at
        ORDER BY g.created_at ASC, g.name ASC`,
@@ -52,10 +75,10 @@ router.get('/groups', async (_req: Request, res: Response, next: NextFunction): 
 });
 
 // GET /api/admin/overview?from=YYYY-MM-DD&to=YYYY-MM-DD
-router.get('/overview', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/overview', groupScope, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { from = defaultFrom(), to = today() } = req.query as Record<string, string>;
-    const data = await analytics.getOverview(from, to);
+    const data = await analytics.getOverview(from, to, res.locals.groupId);
     res.json(data);
   } catch (err) {
     next(err);
@@ -63,11 +86,11 @@ router.get('/overview', async (req: Request, res: Response, next: NextFunction):
 });
 
 // GET /api/admin/trends?from&to&granularity=day|week|month
-router.get('/trends', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/trends', groupScope, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { from = defaultFrom(), to = today(), granularity = 'day' } = req.query as Record<string, string>;
     const g = granularity as 'day' | 'week' | 'month';
-    const data = await analytics.getTrends(from, to, g);
+    const data = await analytics.getTrends(from, to, g, res.locals.groupId);
     res.json(data);
   } catch (err) {
     next(err);
@@ -75,10 +98,10 @@ router.get('/trends', async (req: Request, res: Response, next: NextFunction): P
 });
 
 // GET /api/admin/heatmap?year=2026&user_id=<optional>
-router.get('/heatmap', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/heatmap', groupScope, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { year = String(new Date().getFullYear()), user_id } = req.query as Record<string, string>;
-    const data = await analytics.getHeatmap(Number(year), user_id);
+    const data = await analytics.getHeatmap(Number(year), user_id, res.locals.groupId);
     res.json(data);
   } catch (err) {
     next(err);
@@ -86,10 +109,10 @@ router.get('/heatmap', async (req: Request, res: Response, next: NextFunction): 
 });
 
 // GET /api/admin/users?from&to
-router.get('/users', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/users', groupScope, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { from = defaultFrom(), to = today() } = req.query as Record<string, string>;
-    const data = await analytics.getUsers(from, to);
+    const data = await analytics.getUsers(from, to, res.locals.groupId);
     res.json(data);
   } catch (err) {
     next(err);
@@ -97,10 +120,10 @@ router.get('/users', async (req: Request, res: Response, next: NextFunction): Pr
 });
 
 // GET /api/admin/users/:id/detail?from&to
-router.get('/users/:id/detail', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/users/:id/detail', groupScope, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { from = defaultFrom(), to = today() } = req.query as Record<string, string>;
-    const data = await analytics.getUserDetail(req.params.id, from, to);
+    const data = await analytics.getUserDetail(req.params.id, from, to, res.locals.groupId);
     if (!data) {
       res.status(404).json({ error: 'User not found' });
       return;
@@ -112,9 +135,9 @@ router.get('/users/:id/detail', async (req: Request, res: Response, next: NextFu
 });
 
 // GET /api/admin/goals/:id/detail
-router.get('/goals/:id/detail', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/goals/:id/detail', groupScope, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const data = await analytics.getGoalDetail(req.params.id);
+    const data = await analytics.getGoalDetail(req.params.id, res.locals.groupId);
     if (!data) {
       res.status(404).json({ error: 'Goal not found' });
       return;
@@ -126,10 +149,10 @@ router.get('/goals/:id/detail', async (req: Request, res: Response, next: NextFu
 });
 
 // GET /api/admin/engagement?from&to
-router.get('/engagement', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/engagement', groupScope, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { from = defaultFrom(), to = today() } = req.query as Record<string, string>;
-    const data = await analytics.getEngagement(from, to);
+    const data = await analytics.getEngagement(from, to, res.locals.groupId);
     res.json(data);
   } catch (err) {
     next(err);
@@ -137,9 +160,9 @@ router.get('/engagement', async (req: Request, res: Response, next: NextFunction
 });
 
 // GET /api/admin/notifications
-router.get('/notifications', async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/notifications', groupScope, async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const data = await analytics.getNotificationStats();
+    const data = await analytics.getNotificationStats(res.locals.groupId);
     res.json(data);
   } catch (err) {
     next(err);

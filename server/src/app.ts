@@ -18,6 +18,7 @@ import likesRouter from './routes/likes';
 import adminRouter from './routes/admin';
 import meRouter from './routes/me';
 import claimsRouter from './routes/claims';
+import groupsRouter from './routes/groups';
 
 export const app = express();
 
@@ -66,11 +67,12 @@ app.use('/api/likes', requireMember, likesRouter);
 
 // Open: /api/auth/* (Better Auth, above), /api/me and /api/auth-config (session-optional),
 // /api/claims (needs a session, not a profile), /api/admin (PIN-gated), /api/sandbox
-// (sandbox mode only), and /api/push (public vapid-public-key; the rest applies requireMember itself).
+// (sandbox mode only), /api/groups (per-route auth: some routes are for people without a profile), and /api/push (public vapid-public-key; the rest applies requireMember itself).
 app.use('/api/sandbox', sandboxRouter);
 app.use('/api/push', pushRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api/claims', claimsRouter);
+app.use('/api/groups', groupsRouter); // each route picks requireSession / requireMember / requireGroupAdmin
 app.use('/api', meRouter);
 
 app.use(errorHandler);

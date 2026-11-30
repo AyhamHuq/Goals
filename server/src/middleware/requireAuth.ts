@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import { getCurrentMember } from '../auth/currentMember';
+import { getCurrentMember, type AuthUser } from '../auth/currentMember';
 import type { MemberContext } from '../types';
 
 /**
@@ -58,4 +58,33 @@ export async function requireGroupAdmin(
 export function memberOf(req: Request): MemberContext {
   if (!req.member) throw new Error('memberOf() called on a route without requireMember');
   return req.member;
+}
+
+/**
+ * Requires a session but not a profile: for the routes a freshly signed-up person uses to
+ * create or join a group. Sets `req.authUser`, and `req.member` when the login already has a profile.
+ */
+export async function requireSession(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const { authUser, member } = await getCurrentMember(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    req.authUser = authUser;
+    if (member) req.member = { id: member.id, group_id: member.group_id, role: member.role };
+    next();
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** The login for a request that went through requireSession. */
+export function authUserOf(req: Request): AuthUser {
+  if (!req.authUser) throw new Error('authUserOf() called on a route without requireSession');
+  return req.authUser;
 }

@@ -3,6 +3,7 @@ import { config } from '../config';
 import { pool } from '../db/pool';
 import { DEMO_EMAIL_DOMAIN } from '../services/demoLoginService';
 import { getCurrentMember } from '../auth/currentMember';
+import { getPendingRequest } from '../services/groupService';
 
 const router = Router();
 
@@ -10,9 +11,12 @@ const router = Router();
 router.get('/me', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { authUser, member } = await getCurrentMember(req);
+    // The join request a login without a profile is waiting on
+    const pendingRequest = authUser && !member ? await getPendingRequest(authUser.id) : null;
     res.json({
       authUser: authUser ? { id: authUser.id, email: authUser.email, name: authUser.name } : null,
       member,
+      pendingRequest,
     });
   } catch (err) {
     next(err);

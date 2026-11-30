@@ -25,6 +25,8 @@ const member = {
 
 beforeEach(() => {
   mockGetCurrentMember.mockReset();
+  mockQuery.mockReset();
+  mockQuery.mockResolvedValue({ rows: [] });
 });
 
 describe('GET /api/me', () => {
@@ -32,14 +34,33 @@ describe('GET /api/me', () => {
     mockGetCurrentMember.mockResolvedValueOnce({ authUser: null, member: null });
     const res = await request(app).get('/api/me');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ authUser: null, member: null });
+    expect(res.body).toEqual({ authUser: null, member: null, pendingRequest: null });
   });
 
-  it('returns the auth user and null member when signed in without a profile', async () => {
+  it('returns the auth user, null member and no pending request when signed in without a profile', async () => {
     mockGetCurrentMember.mockResolvedValueOnce({ authUser, member: null });
+    mockQuery.mockResolvedValueOnce({ rows: [] });
     const res = await request(app).get('/api/me');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ authUser, member: null });
+    expect(res.body).toEqual({ authUser, member: null, pendingRequest: null });
+    expect(mockQuery.mock.calls[0][1]).toEqual([authUser.id]);
+  });
+
+  it('includes the join request a profile-less login is waiting on', async () => {
+    const pending = { id: 'r1', group_name: 'The Smiths', created_at: '2026-01-01T00:00:00.000Z' };
+    mockGetCurrentMember.mockResolvedValueOnce({ authUser, member: null });
+    mockQuery.mockResolvedValueOnce({ rows: [pending] });
+    const res = await request(app).get('/api/me');
+    expect(res.body.pendingRequest).toEqual(pending);
+  });
+
+  it('does not look for a pending request when signed out or when a profile exists', async () => {
+    mockGetCurrentMember.mockResolvedValueOnce({ authUser: null, member: null });
+    await request(app).get('/api/me');
+    mockGetCurrentMember.mockResolvedValueOnce({ authUser, member });
+    const res = await request(app).get('/api/me');
+    expect(res.body.pendingRequest).toBeNull();
+    expect(mockQuery).not.toHaveBeenCalled();
   });
 
   it('returns the auth user and linked profile', async () => {

@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { requireMember, requireGroupAdmin, memberOf } from '../requireAuth';
+import { requireMember, requireGroupAdmin, requireSession, authUserOf, memberOf } from '../requireAuth';
 import { mockMember, mockSignedOut, mockNoProfile, ME_ID, MY_GROUP_ID } from '../../test/auth';
 
 jest.mock('../../auth/currentMember', () => ({ getCurrentMember: jest.fn() }));
@@ -102,5 +102,46 @@ describe('memberOf', () => {
 
   it('throws on a route that skipped requireMember', () => {
     expect(() => memberOf(makeReq())).toThrow(/requireMember/);
+  });
+});
+
+describe('requireSession', () => {
+  it('answers 401 without a session', async () => {
+    mockSignedOut();
+    const { res, status } = makeRes();
+    const next = jest.fn();
+    await requireSession(makeReq(), res, next);
+    expect(status).toHaveBeenCalledWith(401);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('lets a login without a profile through and sets req.authUser only', async () => {
+    mockNoProfile();
+    const req = makeReq();
+    const next = jest.fn();
+    await requireSession(req, makeRes().res, next);
+    expect(next).toHaveBeenCalledWith();
+    expect(authUserOf(req).id).toBe('auth-new');
+    expect(req.member).toBeUndefined();
+  });
+
+  it('also sets req.member when the login has a profile', async () => {
+    mockMember({ role: 'admin' });
+    const req = makeReq();
+    await requireSession(req, makeRes().res, jest.fn());
+    expect(req.member).toEqual({ id: ME_ID, group_id: MY_GROUP_ID, role: 'admin' });
+    expect(authUserOf(req).email).toBe('me@example.com');
+  });
+
+  it('forwards lookup failures to the error handler', async () => {
+    const boom = new Error('db down');
+    (getCurrentMember as jest.Mock).mockRejectedValue(boom);
+    const next = jest.fn();
+    await requireSession(makeReq(), makeRes().res, next);
+    expect(next).toHaveBeenCalledWith(boom);
+  });
+
+  it('authUserOf throws on a route that skipped requireSession', () => {
+    expect(() => authUserOf(makeReq())).toThrow(/requireSession/);
   });
 });

@@ -80,7 +80,7 @@ describe('routes that stay open', () => {
   it('GET /api/me answers 200 with nulls', async () => {
     const res = await request(app).get('/api/me');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ authUser: null, member: null });
+    expect(res.body).toEqual({ authUser: null, member: null, pendingRequest: null });
   });
 
   it('GET /api/auth-config needs no session', async () => {

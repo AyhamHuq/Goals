@@ -28,8 +28,8 @@ async function seedGroup(name: string, member: string, entries: number) {
     [g.rows[0].id, member],
   );
   const goal = await pool.query<{ id: string }>(
-    `INSERT INTO goals (user_id, period_key, title, target_value, unit, frequency_type)
-     VALUES ($1, '2026-04', 'Read', 10, 'pages', 'total') RETURNING id`,
+    `INSERT INTO goals (user_id, period_key, title, target_value, unit, frequency_type, created_at)
+     VALUES ($1, '2026-04', 'Read', 10, 'pages', 'total', '2026-04-01') RETURNING id`,
     [u.rows[0].id],
   );
   for (let i = 0; i < entries; i++) {

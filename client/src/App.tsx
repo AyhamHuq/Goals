@@ -21,6 +21,9 @@ const AdminNotifications = lazy(() => import('./components/admin/AdminNotificati
 const AdminExport = lazy(() => import('./components/admin/AdminExport'));
 const AdminChallenges = lazy(() => import('./components/admin/AdminChallenges'));
 
+// Auth screens pull in the Better Auth client, so keep them out of the main bundle
+const ClaimPage = lazy(() => import('./components/auth/ClaimPage'));
+
 const isAdminSubdomain = isAdminHostname(window.location.hostname);
 
 function AdminApp() {
@@ -57,6 +60,14 @@ function MainApp() {
   return (
     <Routes>
       <Route path="/" element={<UserSelectScreen />} />
+      <Route
+        path="/claim/:token"
+        element={
+          <Suspense fallback={<PageLoader />}>
+            <ClaimPage />
+          </Suspense>
+        }
+      />
       <Route
         element={
           <RequireUser>

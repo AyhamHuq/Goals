@@ -105,6 +105,30 @@ cd client && npm install && npm run dev
 
 Frontend: http://localhost:5173 · Backend: http://localhost:3001 · Health: http://localhost:3001/health
 
+### Accounts & sign-in (Better Auth)
+
+Sign-in is built on [Better Auth](https://www.better-auth.com) (free, self-hosted; data lives in the app's Postgres). The old avatar picker still works; accounts are being introduced in stages (see [docs/auth-plan.md](docs/auth-plan.md)). Today, people attach a login to their existing profile through a one-time **claim link**: admin dashboard → Users → **Copy claim link**, then send it to them.
+
+Environment variables (see `.env.example`):
+
+| Variable | Notes |
+|----------|-------|
+| `BETTER_AUTH_SECRET` | Required whenever `NODE_ENV` is not `development`/`test` (the server refuses to start without it). `openssl rand -base64 32`; use a different one per environment |
+| `BETTER_AUTH_URL` | Public origin of the main app, no trailing slash: `https://goals.ayhamhuq.com` (staging: `https://staging-goals.ayhamhuq.com`). Defaults to `http://localhost:5173` in development. Also the host used in claim links, so set it in every deployed environment |
+| `TRUSTED_ORIGINS` | Optional extra comma-separated origins allowed to call the auth API |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional. "Continue with Google" is shown only when both are set. Email + password always works |
+| `ADMIN_USER_ID` | Optional. Profile id of the family admin; gets `role = 'admin'` on startup |
+
+**Creating a free Google OAuth client** (only if you want "Continue with Google"):
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create (or pick) a project.
+2. **APIs & Services → OAuth consent screen**: choose *External*, fill in the app name and your email, and publish it ("In production") so family members outside your test-user list can sign in. Only the default `openid`, `email` and `profile` scopes are used, which need no Google review.
+3. **APIs & Services → Credentials → Create credentials → OAuth client ID**, type *Web application*.
+4. Add **Authorized redirect URIs**: `https://<host>/api/auth/callback/google` for each environment (e.g. `https://goals.ayhamhuq.com/api/auth/callback/google` and `https://staging-goals.ayhamhuq.com/api/auth/callback/google`). For local dev add `http://localhost:5173/api/auth/callback/google`. Authorized JavaScript origins are not needed.
+5. Copy the client ID and secret into `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` in that environment's `.env` and restart the server.
+
+Google sign-in inside an iOS home-screen PWA redirects through Safari; email + password is the dependable fallback there.
+
 ## Deployment
 
 The app runs on a single Hetzner CX23 server with two isolated environments — **staging** and **production** — sharing the same machine via Docker Compose project isolation. Production is served at `https://goals.ayhamhuq.com`.
@@ -139,8 +163,8 @@ Caddy handles TLS automatically via Let's Encrypt and reverse-proxies to the Goa
 ```bash
 # Install Docker, clone repo, create env files
 mkdir -p /opt/goals/prod /opt/goals/staging
-# /opt/goals/prod/.env  — DB_PASSWORD, NODE_ENV=production, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_EMAIL, ADMIN_PIN
-# /opt/goals/staging/.env — DB_PASSWORD, NODE_ENV=staging, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_EMAIL, ADMIN_PIN
+# /opt/goals/prod/.env  — DB_PASSWORD, NODE_ENV=production, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_EMAIL, ADMIN_PIN, BETTER_AUTH_SECRET, BETTER_AUTH_URL (+ optional ADMIN_USER_ID, TRUSTED_ORIGINS, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET)
+# /opt/goals/staging/.env — DB_PASSWORD, NODE_ENV=staging, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_EMAIL, ADMIN_PIN, BETTER_AUTH_SECRET, BETTER_AUTH_URL (+ the same optional vars)
 
 docker compose -p goals-staging --env-file /opt/goals/staging/.env \
   -f docker-compose.yml -f docker-compose.staging.yml up -d --build
@@ -177,11 +201,12 @@ Application endpoints are under `/api`; the server healthcheck is at `/health` o
 | Dashboard | `GET /api/dashboard/personal`, `GET /api/dashboard/group` |
 | History | `GET /api/history`, `GET /api/history/:period_key` |
 | Push | `GET /api/push/vapid-public-key`, `POST /api/push/subscribe`, `DELETE /api/push/unsubscribe` |
-| Admin | `POST /api/admin/auth`, `GET /api/admin/check`, analytics/export endpoints under `/api/admin/*` |
+| Accounts | `ALL /api/auth/*` (Better Auth), `GET /api/me`, `GET /api/auth-config`, `POST /api/claims/:token` |
+| Admin | `POST /api/admin/auth`, `GET /api/admin/check`, `POST /api/admin/claims`, analytics/export endpoints under `/api/admin/*` |
 
 ## Key Design Decisions
 
-- **No authentication**: User selected from a dropdown, persisted in `localStorage`. Trust-based.
+- **Accounts are being phased in**: the avatar picker (user chosen from a list, persisted in `localStorage`) still works and routes are still trust-based. Better Auth identities attach to existing profiles via one-time claim links; enforcement comes in a later PR (see [docs/auth-plan.md](docs/auth-plan.md)).
 - **No cached progress**: `current_value` is always `SUM(progress_entries.value)` — computed server-side.
 - **Pacing computed server-side**: `dashboardService.ts` handles all frequency math so the client is purely presentational.
 - **Migrations on startup**: Server calls `runMigrations()` before `listen()` — zero manual steps in production.
@@ -199,7 +224,7 @@ Application endpoints are under `/api`; the server healthcheck is at `/health` o
 
 - ~~**V2**: Custom domain + Caddy reverse proxy (HTTPS via Let's Encrypt)~~ ✅ Done — `goals.ayhamhuq.com` active in production
 - ~~**V2**: PWA push notifications replacing Twilio SMS~~ ✅ Done — `web-push` + VAPID, service worker, `push_subscriptions` table
-- **V3**: Authentication (OAuth) and stronger admin authorization
+- **V3**: Authentication — 🚧 in progress: Better Auth foundation + profile claiming (PR 1); session enforcement, groups and join requests follow ([docs/auth-plan.md](docs/auth-plan.md)). Stronger admin authorization still to do
 - **V3**: Comments, pacing suggestions
 - **V4**: Category leaderboards, shared group goals
 - **V5**: Charts, heatmaps, PWA offline support

@@ -54,7 +54,8 @@ Both `percentage` and `on_track` (current >= expected) computed in `dashboardSer
 | Progress | `GET/POST /api/progress`, `PUT/DELETE /api/progress/:id` |
 | Dashboard | `GET /api/dashboard/personal`, `GET /api/dashboard/group` |
 | History | `GET /api/history`, `GET /api/history/:period_key` |
-| Admin | `POST /api/admin/auth`, `GET /api/admin/check`, analytics endpoints under `/api/admin/*` |
+| Accounts | `ALL /api/auth/*` (Better Auth), `GET /api/me`, `GET /api/auth-config`, `POST /api/claims/:token` |
+| Admin | `POST /api/admin/auth`, `GET /api/admin/check`, `POST /api/admin/claims`, analytics endpoints under `/api/admin/*` |
 
 ## Frontend Components
 
@@ -83,18 +84,20 @@ Goals/
 ├── docker-compose.prod.yml         # Production web-network alias
 ├── docker-compose.staging.yml      # Staging DB/env + web-network alias
 ├── docker-compose.sandbox.yml      # Override: points server at goals_sandbox DB + sets SANDBOX=true
-├── .env.example                    # All required + optional vars (DB_PASSWORD, VAPID_*, ADMIN_PIN)
+├── .env.example                    # All required + optional vars (DB_PASSWORD, VAPID_*, ADMIN_PIN, BETTER_AUTH_*, GOOGLE_*)
 ├── dev.sh                          # Local development setup script (start|sandbox|stop|reset|...)
 ├── client/                     (Vite + React + MUI)
 │   ├── src/
 │   │   ├── api/                (axios client functions per resource)
 │   │   ├── hooks/              (react-query hooks for all data + mutations)
 │   │   ├── context/            (UserContext, PeriodContext)
+│   │   ├── lib/                (authClient — Better Auth client)
 │   │   ├── components/
 │   │   │   ├── dashboard/      (PersonalDashboard, GroupDashboard, GoalCard)
 │   │   │   ├── goals/          (GoalFormDialog)
 │   │   │   ├── progress/       (ProgressLogDialog, ProgressHistoryDrawer, QuickLogButton)
-│   │   │   └── history/        (HistoryView, ArchivedMonthDetail)
+│   │   │   ├── history/        (HistoryView, ArchivedMonthDetail)
+│   │   │   └── auth/           (AuthScreen, ClaimPage for /claim/:token)
 │   │   ├── utils/              (frequency labels, date helpers)
 │   │   ├── types/              (shared TypeScript interfaces)
 │   │   ├── theme.ts            (MUI theme — indigo/pink, Inter font, 12px radius)
@@ -104,11 +107,12 @@ Goals/
 │   └── nginx.conf              (static files + /api/* proxy to server)
 ├── server/                     (Express + pg)
 │   ├── src/
+│   │   ├── auth/               (auth.ts — Better Auth instance, currentMember.ts — session → profile seam)
 │   │   ├── db/
 │   │   │   ├── pool.ts         (pg.Pool from DATABASE_URL)
 │   │   │   ├── migrate.ts      (runs on startup; idempotent via schema_migrations table)
-│   │   │   └── migrations/     (001_initial.sql — full schema)
-│   │   ├── routes/             (users, categories, goals, progress, dashboard, history)
+│   │   │   └── migrations/     (001_initial.sql — full schema; 010/011 add auth tables, profile claims)
+│   │   ├── routes/             (users, categories, goals, progress, dashboard, history, me, claims)
 │   │   ├── services/
 │   │   │   ├── dashboardService.ts   (aggregation + frequency math)
 │   │   │   ├── frequencyCalc.ts      (pure function; 56 tests)
@@ -137,6 +141,7 @@ Goals/
 | 10 | Unit system overhaul — multi-unit logging, conversion constants, Professional Learning category | ✅ Done |
 | 11 | PWA push notifications — replaced Twilio SMS with Web Push (VAPID, service worker, push_subscriptions, custom DNS + Caddy HTTPS) | ✅ Done |
 | 12 | Admin dashboard — hostname-gated admin UI and `/api/admin/*` analytics protected by `ADMIN_PIN` | ✅ Done |
+| 13 | Accounts — PR 1: Better Auth + profile claiming (identity tables, `/api/me`, claim links, `/claim/:token`; picker unchanged, nothing enforced yet). PRs 2-5 in [docs/auth-plan.md](docs/auth-plan.md) | 🚧 In progress |
 
 ## Verification
 

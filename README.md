@@ -187,6 +187,15 @@ docker compose -p goals-prod exec server node -e "require('./dist/seed')"
 | `HETZNER_SSH_KEY` | Private key contents (ed25519) |
 | `ADMIN_PIN` | PIN injected into prod/staging env files for admin dashboard login |
 
+The account settings are set per GitHub **environment** (`staging` and `production`, Settings → Environments), and every deploy upserts them into `/opt/goals/<env>/.env` (a value that is empty or unset in GitHub leaves the server's existing line alone):
+
+| Name | Kind | Notes |
+|------|------|-------|
+| `BETTER_AUTH_SECRET` | secret | Required. Different value per environment |
+| `BETTER_AUTH_URL` | variable | Required. `https://goals.ayhamhuq.com` / `https://staging-goals.ayhamhuq.com` |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | secrets | Optional (Google sign-in) |
+| `TRUSTED_ORIGINS`, `ADMIN_USER_ID` | variables | Optional |
+
 ## API
 
 Application endpoints are under `/api`; the server healthcheck is at `/health` on the backend origin. Full reference in [ARCHITECTURE.md](./ARCHITECTURE.md).

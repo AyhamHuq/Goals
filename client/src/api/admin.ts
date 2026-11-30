@@ -113,3 +113,9 @@ export async function getChallengeHistory(groupId: string): Promise<Challenge[]>
   const res = await apiClient.get('/admin/challenges/history', { params: { group_id: groupId }, withCredentials: true });
   return res.data;
 }
+
+/** Issues a one-time link that attaches a login to an existing profile. */
+export async function createClaimLink(userId: string): Promise<string> {
+  const res = await apiClient.post<{ url: string }>('/admin/claims', { user_id: userId }, { withCredentials: true });
+  return res.data.url;
+}

@@ -32,6 +32,7 @@ export interface AdminUser {
   last_active_at: string | null;
   created_at: string;
   push_reminders_enabled: boolean;
+  claimed: boolean;
   goals_count: number;
   entries_count: number;
   likes_given: number;

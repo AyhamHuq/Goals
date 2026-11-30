@@ -1,8 +1,10 @@
 name: CI
 
 on:
-  # Any base branch, so stacked PRs (feat/b -> feat/a) get CI too.
+  # Any base branch, so stacked PRs (feat/b -> feat/a) get CI too. `labeled` lets the
+  # deploy-staging label (see deploy-staging below) take effect without a new push.
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
 
@@ -184,8 +186,11 @@ jobs:
   deploy-staging:
     name: Deploy to staging
     runs-on: ubuntu-latest
-    # Only PRs into main deploy: staging is a single shared stack, so a stacked PR must not take it over.
-    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    # Staging is a single shared stack, so by default only PRs into main deploy. A stacked PR can
+    # opt in with the `deploy-staging` label (e.g. the top of a stack, to preview the whole release).
+    if: >-
+      github.event_name == 'pull_request' &&
+      (github.base_ref == 'main' || contains(github.event.pull_request.labels.*.name, 'deploy-staging'))
     environment: staging
     steps:
       - name: Deploy staging via SSH

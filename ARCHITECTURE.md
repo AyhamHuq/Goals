@@ -290,7 +290,7 @@ POST /api/admin/claims                # admin PIN cookie required
   body { user_id: uuid }
 → 201 { url: "<BETTER_AUTH_URL>/claim/<token>" }   # 404 if the profile does not exist
 GET /api/admin/groups                 # admin PIN cookie required (the admin host has no member session)
-→ [{ id, name, member_count, claimed_count, created_at, last_active_at }]   # every group, oldest first
+→ [{ id, name, member_count, claimed_count, pending_requests, created_at, last_active_at }]   # every group, oldest first
 ```
 
 `GET /api/admin/users` rows also carry `claimed: boolean` (`auth_user_id IS NOT NULL`).
@@ -338,7 +338,7 @@ GET /api/admin/overview | trends | heatmap | users | users/:id/detail | goals/:i
 - `groupScope` middleware in `routes/admin.ts` validates `group_id` (single UUID string) and hands it to `services/adminAnalyticsService.ts`. Every analytics function takes an optional `groupId`.
 - Scoping joins through `users.group_id` (goals, progress entries, likes, daily completions and push data go through their user) and is a bound parameter: `($n::uuid IS NULL OR u.group_id = $n::uuid)`, so omitted means global.
 - User and goal detail also filter by group: a user or goal outside the selected group is a 404. `GET /api/admin/users` rows, `users/:id/detail` (`user`) and `goals/:id/detail` (`goal`) carry `group_id` and `group_name`.
-- `GET /api/admin/groups` adds `claimed_count` (`COUNT(users.auth_user_id)`), `created_at` and `last_active_at` (`MAX(users.last_active_at)`).
+- `GET /api/admin/groups` adds `claimed_count` (`COUNT(users.auth_user_id)`), `pending_requests` (pending `group_join_requests` for the group), `created_at` and `last_active_at` (`MAX(users.last_active_at)`).
 - Export is client-side (it calls the endpoints above), so it respects the selected group too; exported rows include a `group` column.
 - The `/api/admin/challenges/*` endpoints were already per group (`group_id` required) and are unchanged.
 

@@ -53,6 +53,10 @@ export default function AdminGroups() {
                       <Typography variant="body2" fontWeight={600}>{g.claimed_count}</Typography>
                     </Box>
                     <Box>
+                      <Typography variant="caption" color="text.secondary" display="block">Pending</Typography>
+                      <Typography variant="body2" fontWeight={600}>{g.pending_requests}</Typography>
+                    </Box>
+                    <Box>
                       <Typography variant="caption" color="text.secondary" display="block">Last active</Typography>
                       <Typography variant="body2">{lastActive(g)}</Typography>
                     </Box>
@@ -70,6 +74,7 @@ export default function AdminGroups() {
                 <TableCell>Group</TableCell>
                 <TableCell>Members</TableCell>
                 <TableCell>Claimed</TableCell>
+                <TableCell>Pending requests</TableCell>
                 <TableCell>Last active</TableCell>
                 <TableCell>Created</TableCell>
               </TableRow>
@@ -80,6 +85,7 @@ export default function AdminGroups() {
                   <TableCell><Typography variant="body2" fontWeight={600}>{g.name}</Typography></TableCell>
                   <TableCell>{g.member_count}</TableCell>
                   <TableCell>{g.claimed_count}</TableCell>
+                  <TableCell>{g.pending_requests}</TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>
                     <Typography variant="caption" color="text.secondary">{lastActive(g)}</Typography>
                   </TableCell>

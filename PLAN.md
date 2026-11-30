@@ -150,7 +150,7 @@ Goals/
 | 11 | PWA push notifications — replaced Twilio SMS with Web Push (VAPID, service worker, push_subscriptions, custom DNS + Caddy HTTPS) | ✅ Done |
 | 12 | Admin dashboard — hostname-gated admin UI and `/api/admin/*` analytics protected by `ADMIN_PIN` | ✅ Done |
 | 13 | Accounts — PR 1: Better Auth + profile claiming (identity tables, `/api/me`, claim links, `/claim/:token`). PR 2: sessions enforced on every route (`requireMember`, group-scoped reads, ownership in SQL, CORS allowlist, `GET /api/admin/groups`), avatar picker replaced by sign-in with one-tap demo accounts, Sign out. PR 3: groups, invite codes and join requests (`/api/groups`, onboarding to create or join a group, `/join/:code` links, waiting-for-approval screen, Members page with approve / approve-and-link / reject, promote and demote). PRs 4-5 in [docs/auth-plan.md](docs/auth-plan.md) | 🚧 In progress |
-| 13 (PR 4) | Accounts — PR 4: multi-group admin dashboard. Optional `group_id` on every `/api/admin/*` analytics endpoint, richer `GET /api/admin/groups`, group selector in `?group=` + localStorage, Groups page, per-group Challenges, Group column on Users | 🚧 In progress |
+| 13 (PR 4) | Accounts — PR 4: multi-group admin dashboard. Optional `group_id` on every `/api/admin/*` analytics endpoint, richer `GET /api/admin/groups` (claimed and pending-request counts), group selector in `?group=` + localStorage, Groups page, per-group Challenges, Group column on Users | 🚧 In progress |
 
 ## Verification
 

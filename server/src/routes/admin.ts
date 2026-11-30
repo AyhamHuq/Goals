@@ -62,6 +62,8 @@ router.get('/groups', async (_req: Request, res: Response, next: NextFunction): 
       `SELECT g.id, g.name,
               COUNT(u.id)::int AS member_count,
               COUNT(u.auth_user_id)::int AS claimed_count,
+              (SELECT COUNT(*)::int FROM group_join_requests r
+                WHERE r.group_id = g.id AND r.status = 'pending') AS pending_requests,
               g.created_at,
               MAX(u.last_active_at) AS last_active_at
        FROM groups g LEFT JOIN users u ON u.group_id = g.id

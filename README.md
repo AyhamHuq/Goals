@@ -158,7 +158,7 @@ Each environment is a fully independent Docker Compose project (`-p goals-prod` 
 
 The admin dashboard is selected by hostname in the React app (`admin.*` or `admin-*`). It must be served from `admin-goals.ayhamhuq.com`; `/admin` on the main hostname will not load the admin UI. The hyphenated admin hostname keeps the DNS name at the first subdomain level so Cloudflare Universal SSL can cover it without Total TLS.
 
-The admin dashboard covers every group. Pick **All groups** or one group in the sidebar selector (kept in the URL as `?group=<id>`, so pages are linkable, and remembered in the browser); the **Groups** page lists every group with its member and claimed counts. Challenges are per group, so select a group to manage its challenge.
+The admin dashboard covers every group. Pick **All groups** or one group in the sidebar selector (kept in the URL as `?group=<id>`, so pages are linkable, and remembered in the browser); the **Groups** page lists every group with its member, claimed and pending-request counts. Challenges are per group, so select a group to manage its challenge.
 
 ### CI/CD Flow
 

@@ -21,8 +21,8 @@ import AdminLayout from '../AdminLayout';
 const FAMILY = '11111111-1111-4111-8111-111111111111';
 const CLUB = '22222222-2222-4222-8222-222222222222';
 const GROUPS = [
-  { id: FAMILY, name: 'Our Family', member_count: 6, claimed_count: 4, created_at: '2026-01-01', last_active_at: null },
-  { id: CLUB, name: 'Book Club', member_count: 3, claimed_count: 1, created_at: '2026-02-01', last_active_at: null },
+  { id: FAMILY, name: 'Our Family', member_count: 6, claimed_count: 4, pending_requests: 0, created_at: '2026-01-01', last_active_at: null },
+  { id: CLUB, name: 'Book Club', member_count: 3, claimed_count: 1, pending_requests: 0, created_at: '2026-02-01', last_active_at: null },
 ];
 
 function Where() {

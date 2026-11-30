@@ -35,6 +35,8 @@ export interface AdminGroup {
   member_count: number;
   /** Members who have attached a login to their profile. */
   claimed_count: number;
+  /** Join requests still waiting for a group admin's decision. */
+  pending_requests: number;
   created_at: string;
   last_active_at: string | null;
 }

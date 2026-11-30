@@ -16,8 +16,8 @@ import AdminGroups from '../AdminGroups';
 const FAMILY = '11111111-1111-4111-8111-111111111111';
 const CLUB = '22222222-2222-4222-8222-222222222222';
 const GROUPS = [
-  { id: FAMILY, name: 'Our Family', member_count: 6, claimed_count: 4, created_at: '2026-01-01T00:00:00Z', last_active_at: '2026-04-10T12:00:00Z' },
-  { id: CLUB, name: 'Book Club', member_count: 3, claimed_count: 0, created_at: '2026-02-01T00:00:00Z', last_active_at: null },
+  { id: FAMILY, name: 'Our Family', member_count: 6, claimed_count: 4, pending_requests: 2, created_at: '2026-01-01T00:00:00Z', last_active_at: '2026-04-10T12:00:00Z' },
+  { id: CLUB, name: 'Book Club', member_count: 3, claimed_count: 0, pending_requests: 1, created_at: '2026-02-01T00:00:00Z', last_active_at: null },
 ];
 
 function Where() {
@@ -58,6 +58,14 @@ describe('AdminGroups', () => {
     expect(within(club).getByText('3')).toBeInTheDocument();
     expect(within(club).getByText('0')).toBeInTheDocument();
     expect(within(club).getByText('Never')).toBeInTheDocument();
+  });
+
+  it('shows pending join requests per group', () => {
+    useAdminGroups.mockReturnValue({ data: GROUPS, isLoading: false });
+    renderPage();
+    expect(screen.getByRole('columnheader', { name: 'Pending requests' })).toBeInTheDocument();
+    expect(within(screen.getByRole('row', { name: /Our Family/ })).getByText('2')).toBeInTheDocument();
+    expect(within(screen.getByRole('row', { name: /Book Club/ })).getByText('1')).toBeInTheDocument();
   });
 
   it('selects the group and opens Overview when a group is clicked', async () => {

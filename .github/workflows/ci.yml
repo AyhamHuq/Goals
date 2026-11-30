@@ -198,11 +198,13 @@ jobs:
           ADMIN_USER_ID: ${{ vars.ADMIN_USER_ID }}
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          EMAIL_FROM: ${{ vars.EMAIL_FROM }}
         with:
           host: ${{ secrets.HETZNER_HOST }}
           username: ${{ secrets.HETZNER_USER }}
           key: ${{ secrets.HETZNER_SSH_KEY }}
-          envs: ADMIN_PIN,BETTER_AUTH_SECRET,BETTER_AUTH_URL,TRUSTED_ORIGINS,ADMIN_USER_ID,GOOGLE_CLIENT_ID,GOOGLE_CLIENT_SECRET
+          envs: ADMIN_PIN,BETTER_AUTH_SECRET,BETTER_AUTH_URL,TRUSTED_ORIGINS,ADMIN_USER_ID,GOOGLE_CLIENT_ID,GOOGLE_CLIENT_SECRET,RESEND_API_KEY,EMAIL_FROM
           script: |
             set -euo pipefail
             cd /opt/goals
@@ -211,7 +213,7 @@ jobs:
             echo "ADMIN_PIN=${ADMIN_PIN}" >> /opt/goals/staging/.env
             # Same upsert for the accounts config, but only for values set in GitHub: an empty value
             # leaves whatever is already in the server .env untouched (optional vars can stay unset).
-            for name in BETTER_AUTH_SECRET BETTER_AUTH_URL TRUSTED_ORIGINS ADMIN_USER_ID GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET; do
+            for name in BETTER_AUTH_SECRET BETTER_AUTH_URL TRUSTED_ORIGINS ADMIN_USER_ID GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET RESEND_API_KEY EMAIL_FROM; do
               value="$(printenv "$name" || true)"
               if [ -n "$value" ]; then
                 sed -i "/^${name}=/d" /opt/goals/staging/.env
@@ -245,11 +247,13 @@ jobs:
           ADMIN_USER_ID: ${{ vars.ADMIN_USER_ID }}
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          EMAIL_FROM: ${{ vars.EMAIL_FROM }}
         with:
           host: ${{ secrets.HETZNER_HOST }}
           username: ${{ secrets.HETZNER_USER }}
           key: ${{ secrets.HETZNER_SSH_KEY }}
-          envs: ADMIN_PIN,BETTER_AUTH_SECRET,BETTER_AUTH_URL,TRUSTED_ORIGINS,ADMIN_USER_ID,GOOGLE_CLIENT_ID,GOOGLE_CLIENT_SECRET
+          envs: ADMIN_PIN,BETTER_AUTH_SECRET,BETTER_AUTH_URL,TRUSTED_ORIGINS,ADMIN_USER_ID,GOOGLE_CLIENT_ID,GOOGLE_CLIENT_SECRET,RESEND_API_KEY,EMAIL_FROM
           script: |
             set -euo pipefail
             cd /opt/goals
@@ -258,7 +262,7 @@ jobs:
             echo "ADMIN_PIN=${ADMIN_PIN}" >> /opt/goals/prod/.env
             # Same upsert for the accounts config, but only for values set in GitHub: an empty value
             # leaves whatever is already in the server .env untouched (optional vars can stay unset).
-            for name in BETTER_AUTH_SECRET BETTER_AUTH_URL TRUSTED_ORIGINS ADMIN_USER_ID GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET; do
+            for name in BETTER_AUTH_SECRET BETTER_AUTH_URL TRUSTED_ORIGINS ADMIN_USER_ID GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET RESEND_API_KEY EMAIL_FROM; do
               value="$(printenv "$name" || true)"
               if [ -n "$value" ]; then
                 sed -i "/^${name}=/d" /opt/goals/prod/.env

@@ -14,7 +14,10 @@ All GitHub operations (push, PR creation, PR review) must use the `goals-claude-
   GITHUB_TOKEN=$(node scripts/github-app-token.mjs) gh pr create ...
   GITHUB_TOKEN=$(node scripts/github-app-token.mjs) gh pr review ...
   ```
-- **`git push`**: the local credential helper is already configured — just run `git push` normally and it will authenticate as the bot
+- **`git push`**: a plain `git push` authenticates as AyhamHuq, not the bot. Git for Windows tries its system Git Credential Manager (`manager`) before the repo's bot helper, and that helper's `/mnt/c/...` path only works under WSL. To push as the bot, pass the helper explicitly (absolute paths, so it also works from a worktree, which has no `.pem`):
+  ```
+  git -c credential.helper= -c "credential.helper=!'C:/Program Files/nodejs/node.exe' 'C:/VS Code/Goals/scripts/github-app-token.mjs' --git-creds" push
+  ```
 - **Commit identity**: local git config is set to `goals-claude-bot[bot]` — no action needed
 
 ## Development Practices

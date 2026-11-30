@@ -113,6 +113,25 @@ To add a migration: create `002_add_something.sql` in the migrations directory. 
 
 ## API Reference
 
+### Access rules
+
+Since accounts PR 2, **every `/api/*` route needs a signed-in member** (`requireMember`): **401** `{ error: 'Unauthorized' }` without a session, **403** `{ error: 'no_profile' }` when the login has no `users` profile yet. The exceptions:
+
+| Route | Auth |
+|-------|------|
+| `/health`, `GET /api/push/vapid-public-key`, `/api/sandbox/*` (sandbox mode only) | none |
+| `/api/auth/*` (Better Auth), `GET /api/me`, `GET /api/auth-config` | session optional |
+| `POST /api/claims/:token` | session required, profile not required |
+| `/api/admin/*` | admin PIN cookie (not a member session) |
+
+Rules every other route follows:
+- **The acting user and group come from the session** (`req.member` = `{ id, group_id, role }`), never from the request. `user_id`, `liker_user_id`, `userId` and `group_id` in a body or query string are optional and **ignored for writes**, so older clients do not get a 400.
+- **Reads of another person's data are allowed only inside my group**; `user_id` defaults to me when omitted.
+- **Ownership lives in the SQL** where possible (`UPDATE goals … WHERE id = $1 AND user_id = $2`), so a goal or entry that is not mine looks the same as one that does not exist.
+- **Other groups' resources answer 404, not 403**, so ids cannot be probed.
+
+Shared helpers: `server/src/middleware/requireAuth.ts` (`requireMember`, `requireGroupAdmin`, `memberOf(req)`) and `server/src/services/accessService.ts` (`userInMyGroup`, `goalInMyGroup`, `categoryInMyGroup`, `resolveReadableUserId`).
+
 ### Health
 
 ```
@@ -126,20 +145,20 @@ Used by the Docker healthcheck and local backend checks. In production, Caddy ro
 
 ```
 GET /api/users
-→ User[]  (ordered by sort_order)
+→ User[]  (my group's members only, ordered by sort_order; auth_user_id is not included)
 
 PATCH /api/users/:id/touch
-→ 204  (updates last_active_at = NOW())
+→ 200 User  (updates last_active_at = NOW(); :id must be me, otherwise 404)
 ```
 
 ### Categories
 
 ```
-GET /api/categories?group_id=<uuid>
-→ Category[]  (ordered by sort_order)
+GET /api/categories
+→ Category[]  (my group's, ordered by sort_order; a group_id param is ignored)
 
 POST /api/categories
-Body: { group_id: uuid, name: string, icon?: string }
+Body: { name: string, icon?: string }   (group_id is ignored: always my group)
 → 201 Category
 ```
 
@@ -147,21 +166,21 @@ Body: { group_id: uuid, name: string, icon?: string }
 
 ```
 GET /api/goals?user_id=<uuid>&period_key=<YYYY-MM>
-→ Goal[]  (with category_name, category_icon joined)
+→ Goal[]  (with category_name, category_icon joined; user_id defaults to me, must be in my group else 404)
 
 POST /api/goals
-Body: { user_id, category_id?, period_key, title, target_value, unit, frequency_type }
-→ 201 Goal
+Body: { category_id?, period_key, title, target_value, unit, frequency_type }   (user_id ignored: the goal is mine)
+→ 201 Goal  (400 if category_id is not one of my group's categories)
 
 PUT /api/goals/:id
 Body: { title?, target_value?, unit?, frequency_type?, category_id? }
-→ Goal  (404 if not found)
+→ Goal  (404 unless it is my goal)
 
 DELETE /api/goals/:id
-→ 204  (404 if not found)
+→ 204  (404 unless it is my goal)
 
 POST /api/goals/copy-from-previous
-Body: { user_id, from_period_key, to_period_key }
+Body: { from_period_key, to_period_key }   (user_id ignored: copies my goals)
 → 201 { copied: number }
 ```
 
@@ -169,61 +188,61 @@ Body: { user_id, from_period_key, to_period_key }
 
 ```
 GET /api/progress?goal_id=<uuid>
-→ ProgressEntry[]
+→ ProgressEntry[]  (404 unless the goal belongs to someone in my group)
 
 POST /api/progress
 Body: { goal_id, value, logged_for (YYYY-MM-DD), note?, logged_unit?, logged_value? }
-→ 201 ProgressEntry
+→ 201 ProgressEntry  (404 unless it is my goal)
 
 PUT /api/progress/:id
 Body: { value?, logged_for?, note?, logged_unit?, logged_value? }
-→ ProgressEntry
+→ ProgressEntry  (404 unless the entry is on my goal)
 
 DELETE /api/progress/:id
-→ 204
+→ 204  (404 unless the entry is on my goal)
 ```
 
 ### Dashboard
 
 ```
 GET /api/dashboard/personal?user_id=<uuid>&period_key=<YYYY-MM>
-→ PersonalDashboardResponse
+→ PersonalDashboardResponse  (user_id defaults to me, must be in my group else 404)
 
-GET /api/dashboard/group?group_id=<uuid>&period_key=<YYYY-MM>
-→ GroupDashboardUserSummary[]
+GET /api/dashboard/group?period_key=<YYYY-MM>
+→ GroupDashboardUserSummary[]  (always my group; a group_id param is ignored)
 ```
 
 ### History
 
 ```
 GET /api/history?user_id=<uuid>
-→ string[]  (distinct period_keys where user has goals, desc)
+→ string[]  (distinct period_keys where user has goals, desc; user_id defaults to me, must be in my group else 404)
 
 GET /api/history/:period_key?user_id=<uuid>
-→ PersonalDashboardResponse  (same shape as personal dashboard, read-only intent)
+→ PersonalDashboardResponse  (same shape as personal dashboard, read-only intent; same user_id rules)
 ```
 
 ### Push Notifications
 
 ```
-GET /api/push/vapid-public-key
+GET /api/push/vapid-public-key          # public, no session needed
 → { publicKey: string }
 
 POST /api/push/subscribe
-Body: { user_id: uuid, endpoint: string, p256dh: string, auth: string }
-→ 201
+Body: { subscription: { endpoint, keys: { p256dh, auth } } }   (userId ignored: the subscription is mine)
+→ 201 { ok: true }
 
 DELETE /api/push/unsubscribe
-Body: { endpoint: string }
-→ 204
+Body: { endpoint: string }                                     (only deletes my own subscription for it)
+→ 200 { ok: true }
 ```
 
 ### User Preferences
 
 ```
 PATCH /api/users/:id/preferences
-Body: { push_reminders_enabled?: boolean, reminder_hour?: number }
-→ 200 User
+Body: { push_reminders_enabled?: boolean }
+→ 200 User  (:id must be me, otherwise 404)
 ```
 
 ### Accounts & Authentication
@@ -234,13 +253,16 @@ ALL /api/auth/*                       # owned by Better Auth (sign-up/email, sig
 GET /api/me
 → { authUser: { id, email, name } | null, member: User | null }   # 200 with nulls when signed out
 GET /api/auth-config
-→ { google: boolean }                 # whether to show "Continue with Google"
+→ { google: boolean, quickLogin: boolean }   # whether to show "Continue with Google" / the "Try as…" row
+→ with quickLogin on, also { demoAccounts: [{ display_name, email, avatar_color }], demoPassword }
 POST /api/claims/:token               # requires a session
 → 200 { member: User }                # login now linked to that profile
 → 401 signed out · 404 unknown token · 410 expired or already used · 409 login already linked to another profile
 POST /api/admin/claims                # admin PIN cookie required
   body { user_id: uuid }
 → 201 { url: "<BETTER_AUTH_URL>/claim/<token>" }   # 404 if the profile does not exist
+GET /api/admin/groups                 # admin PIN cookie required (the admin host has no member session)
+→ [{ id, name, member_count }]        # every group, oldest first; AdminChallenges uses the first until PR 4 adds a selector
 ```
 
 `GET /api/admin/users` rows also carry `claimed: boolean` (`auth_user_id IS NOT NULL`).
@@ -289,7 +311,7 @@ POST /api/admin/claims                # admin PIN cookie required
 
 ## Authentication
 
-Accounts are being rolled out in stages (plan: [docs/auth-plan.md](docs/auth-plan.md)). **PR 1** adds the identity layer and lets the existing family attach logins to their existing profiles. Nothing is enforced yet: the avatar picker at `/` still works and API routes still trust the request.
+Accounts are being rolled out in stages (plan: [docs/auth-plan.md](docs/auth-plan.md)). **PR 1** added the identity layer and the claim flow. **PR 2** (this section) enforces sessions: every API route needs a signed-in member and the avatar picker is gone. The stack ships as one release.
 
 **Identity vs profile.** [Better Auth](https://www.better-auth.com) (free, self-hosted, MIT) owns *identity*: `auth_user`, `auth_session`, `auth_account`, `auth_verification`, stored in the app's Postgres. Our `users` table remains the *profile and membership* record (display name, avatar, group, role) and is linked by `users.auth_user_id`. A login may have no profile and a profile may have no login (not yet claimed).
 
@@ -299,7 +321,7 @@ Accounts are being rolled out in stages (plan: [docs/auth-plan.md](docs/auth-pla
 1. In the admin dashboard, **Users → Copy claim link** calls `POST /api/admin/claims`. A token (32 random bytes, base64url) is created; only its sha256 hash is stored, with a 14-day expiry.
 2. The person opens `/claim/<token>`, signs in or creates an account, and the client calls `POST /api/claims/<token>`.
 3. The server checks the token (unknown 404, expired or used 410), refuses if this login is already linked to a *different* profile (409, token not consumed), then consumes the token and sets `users.auth_user_id` in a single SQL statement.
-4. The client selects that profile and goes to `/dashboard`.
+4. The client re-reads `/api/me` (which now returns that profile) and goes to `/dashboard`.
 
 Re-claiming a profile deliberately replaces its `auth_user_id`; it doubles as the "forgot password" fallback (issue a new link, attach a new login).
 
@@ -310,11 +332,26 @@ Re-claiming a profile deliberately replaces its `auth_user_id`; it doubles as th
 - `server/src/services/claimService.ts`: claim token create/redeem, and `syncAdminRole()`, an idempotent startup step that sets `role='admin'` for `ADMIN_USER_ID`.
 - `config.assertAuthConfig()` runs at startup: `BETTER_AUTH_SECRET` is required whenever `NODE_ENV` is not `development`/`test` (so staging and production fail fast with a clear message).
 
+**Enforcement (PR 2).** `app.ts` mounts `requireMember` in front of the users, categories, goals, progress, dashboard, history, daily-completions and likes routers; `push.ts` applies it itself after the public `vapid-public-key` route. `requireMember` is built on `getCurrentMember(req)`, sets `req.member = { id, group_id, role }` (typed through declaration merging in `server/src/types/express.d.ts`; read it with `memberOf(req)`) and answers 401 / 403 `no_profile`. `requireGroupAdmin` additionally requires `role = 'admin'` (403 otherwise); nothing uses it yet. The per-route rules are in [Access rules](#access-rules).
+
+**CORS.** `app.ts` no longer reflects any origin. Cross-origin requests are allowed (with credentials) only from `getAllowedOrigins()` in `config.ts`: `BETTER_AUTH_URL` + `TRUSTED_ORIGINS`, plus `http://localhost:5173` in development. Requests without an `Origin` header (same-origin, curl, health checks) are unaffected; the same list is Better Auth's `trustedOrigins`.
+
+**Demo, sandbox and local dev ("quick login").** These environments seed fake profiles and used to rely on the avatar picker. They now use real sign-in with one tap:
+- `config.quickLogin` is `true` only when `DEMO_SEED=true`, `SANDBOX=true` or `NODE_ENV=development`. Production and staging never have it on otherwise (covered by `config.test.ts`).
+- When on, the seed services and a startup step (`services/demoLoginService.ts`, `ensureDemoLogins()`) give every profile without a login a Better Auth email/password login `<name>@demo.local` (password `DEMO_PASSWORD`, default `demo-password`) through `auth.api.signUpEmail` and link it via `users.auth_user_id`. It is idempotent (profiles that already have a login are skipped; an existing demo login is reused, e.g. after a sandbox reset). The first seeded profile is made `admin`.
+- `GET /api/auth-config` then returns `quickLogin: true`, the `@demo.local` accounts and the shared password, and `AuthScreen` shows a **Try as…** avatar row that calls the normal `signIn.email`. There is still exactly one authorization path.
+
 **ESM-only dependency in a CommonJS server.** `better-auth` ships ESM only. `server/tsconfig.json` uses `module`/`moduleResolution` `node16` (output stays CommonJS because `package.json` has no `"type": "module"`), which preserves `await import('better-auth')` so it loads on any supported Node. Jest compiles to plain CommonJS (see `jest.config.js`), where `import()` becomes `require()` and `jest.mock` works. Docker and CI use Node 22.
 
 **Schema ownership.** `migrate.ts` is the only thing that changes the schema. `010_auth_tables.sql` mirrors what Better Auth expects; never run `better-auth migrate` against a real database.
 
-**Client.** `client/src/lib/authClient.ts` (`createAuthClient()` from `better-auth/react`, same-origin), `components/auth/AuthScreen.tsx` (sign in / create account / Google), `components/auth/ClaimPage.tsx` (route `/claim/:token`, lazy-loaded), `components/admin/ClaimLinkButton.tsx`.
+**Client.**
+- `lib/authClient.ts`: `createAuthClient()` from `better-auth/react`, same-origin.
+- `hooks/useMe.ts` (`useMe()`, query key `['me']`) and `context/UserContext.tsx`: `useUserContext()` still returns `selectedUser`, `users`, `usersLoading`; `selectedUser` is now the signed-in member from `/api/me` and `users` is the (group-scoped) `GET /api/users`. It also exposes `authUser`, `authLoading` and `refreshMe()`. There is no `setSelectedUser` and no `localStorage` user id.
+- `App.tsx` routes by auth state: signed out → `AuthScreen` at `/`; signed in with a profile → `/dashboard` (`RequireUser` guards the app pages); signed in without a profile → `components/auth/NoProfileScreen.tsx` (placeholder until group onboarding). `/claim/:token` works in every state.
+- `components/TopAppBar.tsx`: the user menu has **Sign out** (`hooks/useSignOut.ts`: Better Auth `signOut`, then drop every cached query and mark `['me']` signed out, then `navigate('/')`).
+- `api/client.ts`: an axios response interceptor reports 401 (and 403 `no_profile`) to the handler UserProvider registers, which flips `['me']` to signed out so the app falls back to sign-in without a reload. `/me`, `/auth-config`, `/claims` and `/admin` are exempt (no loops; the admin host keeps its own PIN flow).
+- `components/auth/AuthScreen.tsx` (sign in / create account / Google / Try as…), `components/auth/ClaimPage.tsx` (route `/claim/:token`, lazy-loaded), `components/admin/ClaimLinkButton.tsx`.
 
 **Reverse proxy.** `client/nginx.conf` appends to `X-Forwarded-For` and forwards Caddy's `X-Forwarded-Proto`, so rate limiting sees real client IPs and cookies are marked Secure.
 
@@ -376,17 +413,11 @@ Exports `sendDailyReminders(currentHour, today)`. Runs via `node-cron` every hou
 
 ### Push Subscription API
 
+See [Push Notifications](#push-notifications) under the API reference: subscribing needs a session and always subscribes the signed-in member; unsubscribing only removes the member's own subscription.
+
 ```
-GET /api/push/vapid-public-key
-→ { publicKey: string }
-
 POST /api/push/subscribe
-Body: { user_id: uuid, endpoint: string, p256dh: string, auth: string }
-→ 201
-
-DELETE /api/push/unsubscribe
-Body: { endpoint: string }
-→ 204
+Body: { subscription: { endpoint, keys: { p256dh, auth } } }
 ```
 
 ### Daily Completions Table
@@ -473,8 +504,8 @@ Defined in `.github/workflows/ci.yml`:
 
 | Trigger | Jobs run |
 |---------|----------|
-| PR to `main` | All test/lint/typecheck/build jobs |
-| PR to `main` | All jobs + `deploy-staging` from the PR branch |
+| PR to any branch (including stacked PRs) | All test/lint/typecheck/build jobs |
+| PR to `main` | Also `deploy-staging` from the PR branch (stacked PRs do not deploy, so they cannot take over the single shared staging stack) |
 | Push to `main` (merged PR) | All jobs + `deploy-prod` |
 
 Deploy jobs SSH into the server, reset `/opt/goals` to the deployed ref (`github.head_ref` for staging, `main` for production), and run `docker compose up -d --build --remove-orphans`.
@@ -495,6 +526,9 @@ Deploy jobs SSH into the server, reset `/opt/goals` to the deployed ref (`github
 | `BETTER_AUTH_URL` | `http://localhost:5173` in development, otherwise unset | Public origin of the main app (e.g. `https://goals.ayhamhuq.com`; staging: `https://staging-goals.ayhamhuq.com`). Used for the Google callback URL, trusted origins, and the host of generated claim links. The admin dashboard is on a different hostname, so set this in every deployed environment |
 | `TRUSTED_ORIGINS` | — | Optional extra comma-separated origins allowed to call `/api/auth` (`http://localhost:5173` is added automatically in development) |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | — | Optional. Enables "Continue with Google". The server starts fine without them |
+| `DEMO_SEED` | — | `true` for the public demo (`docker-compose.demo.yml`): seeds fake users and turns on quick login |
+| `SANDBOX` | — | `true` for the sandbox (`docker-compose.sandbox.yml`, `./dev.sh`): enables `/api/sandbox/reset` and turns on quick login |
+| `DEMO_PASSWORD` | `demo-password` | Shared password of the `<name>@demo.local` quick-login accounts. Only used when quick login is on |
 
 ## Key Dependencies
 

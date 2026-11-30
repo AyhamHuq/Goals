@@ -1,0 +1,134 @@
+export {};
+
+const ENV_KEYS = ['NODE_ENV', 'RESEND_API_KEY', 'EMAIL_FROM'] as const;
+const saved: Record<string, string | undefined> = {};
+const fetchMock = jest.fn();
+const realFetch = global.fetch;
+
+beforeEach(() => {
+  ENV_KEYS.forEach((k) => {
+    saved[k] = process.env[k];
+    delete process.env[k];
+  });
+  process.env.NODE_ENV = 'test';
+  fetchMock.mockReset();
+  global.fetch = fetchMock as unknown as typeof fetch;
+  jest.resetModules();
+  jest.spyOn(console, 'log').mockImplementation(() => undefined);
+  jest.spyOn(console, 'error').mockImplementation(() => undefined);
+});
+afterEach(() => {
+  ENV_KEYS.forEach((k) => {
+    if (saved[k] === undefined) delete process.env[k];
+    else process.env[k] = saved[k];
+  });
+  global.fetch = realFetch;
+  jest.restoreAllMocks();
+});
+
+function load() {
+  return jest.requireActual('../emailService') as typeof import('../emailService');
+}
+function loadTemplates() {
+  return jest.requireActual('../emailTemplates') as typeof import('../emailTemplates');
+}
+
+const message = {
+  to: 'a@example.com',
+  subject: 'Reset your password',
+  html: '<p>Hi</p>',
+  text: 'Hi http://localhost:5173/reset-password?token=abc',
+};
+
+const loggedOutput = (spy: unknown) => (spy as jest.Mock).mock.calls.flat().join(' ');
+
+describe('sendEmail', () => {
+  it('does nothing but log when email is not configured', async () => {
+    const { sendEmail } = load();
+    await sendEmail(message);
+    expect(fetchMock).not.toHaveBeenCalled();
+    const logged = loggedOutput(console.log);
+    expect(logged).toContain('Reset your password');
+    expect(logged).toContain('a@example.com');
+  });
+
+  it('prints the text body in development so links can be clicked locally', async () => {
+    process.env.NODE_ENV = 'development';
+    const { sendEmail } = load();
+    await sendEmail(message);
+    expect(loggedOutput(console.log)).toContain('reset-password?token=abc');
+  });
+
+  it('does not print the body outside development', async () => {
+    const { sendEmail } = load();
+    await sendEmail(message);
+    expect(loggedOutput(console.log)).not.toContain('token=abc');
+  });
+
+  it('does nothing when only the API key is set (no sender address)', async () => {
+    process.env.RESEND_API_KEY = 're_123';
+    const { sendEmail } = load();
+    await sendEmail(message);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('posts to the Resend API when configured', async () => {
+    process.env.RESEND_API_KEY = 're_123';
+    process.env.EMAIL_FROM = 'Family Goals <noreply@ayhamhuq.com>';
+    fetchMock.mockResolvedValue({ ok: true, status: 200, text: async () => '{}' });
+    const { sendEmail } = load();
+    await sendEmail(message);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://api.resend.com/emails');
+    expect(init.method).toBe('POST');
+    expect(init.headers.Authorization).toBe('Bearer re_123');
+    expect(init.headers['Content-Type']).toBe('application/json');
+    expect(JSON.parse(init.body)).toEqual({
+      from: 'Family Goals <noreply@ayhamhuq.com>',
+      to: ['a@example.com'],
+      subject: 'Reset your password',
+      html: '<p>Hi</p>',
+      text: message.text,
+    });
+  });
+
+  it('logs but does not throw when the API returns an error', async () => {
+    process.env.RESEND_API_KEY = 're_123';
+    process.env.EMAIL_FROM = 'Family Goals <noreply@ayhamhuq.com>';
+    fetchMock.mockResolvedValue({ ok: false, status: 403, text: async () => 'domain not verified' });
+    const { sendEmail } = load();
+    await expect(sendEmail(message)).resolves.toBeUndefined();
+    expect(loggedOutput(console.error)).toContain('403');
+  });
+
+  it('logs but does not throw when the network call fails', async () => {
+    process.env.RESEND_API_KEY = 're_123';
+    process.env.EMAIL_FROM = 'Family Goals <noreply@ayhamhuq.com>';
+    fetchMock.mockRejectedValue(new Error('network down'));
+    const { sendEmail } = load();
+    await expect(sendEmail(message)).resolves.toBeUndefined();
+    expect(console.error).toHaveBeenCalled();
+  });
+});
+
+describe('email templates', () => {
+  it('builds a reset-password email containing the link in html and text', () => {
+    const { resetPasswordEmail } = loadTemplates();
+    const url = 'https://goals.example.com/api/auth/reset-password/tok?callbackURL=%2Freset-password';
+    const m = resetPasswordEmail(url);
+    expect(m.subject).toBe('Reset your password');
+    expect(m.html).toContain(`href="${url}"`);
+    expect(m.text).toContain(url);
+    expect(m.html).toContain('Family Goals');
+  });
+
+  it('builds a verify-email email and escapes the link in html', () => {
+    const { verifyEmailEmail } = loadTemplates();
+    const m = verifyEmailEmail('https://x.test/v?a=1&b="2"');
+    expect(m.subject).toBe('Verify your email');
+    expect(m.html).toContain('a=1&amp;b=&quot;2&quot;');
+    expect(m.text).toContain('https://x.test/v?a=1&b="2"');
+  });
+});

@@ -87,12 +87,15 @@ describe('GET /api/auth-config', () => {
     id: config.googleClientId,
     secret: config.googleClientSecret,
     quickLogin: config.quickLogin,
+    emailEnabled: config.emailEnabled,
   };
   beforeEach(() => {
     config.quickLogin = false;
+    config.emailEnabled = false;
     mockQuery.mockReset();
   });
   afterEach(() => {
+    config.emailEnabled = original.emailEnabled;
     config.googleClientId = original.id;
     config.googleClientSecret = original.secret;
     config.quickLogin = original.quickLogin;
@@ -103,21 +106,35 @@ describe('GET /api/auth-config', () => {
     config.googleClientSecret = '';
     const res = await request(app).get('/api/auth-config');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ google: false, quickLogin: false });
+    expect(res.body).toEqual({ google: false, quickLogin: false, passwordReset: false });
   });
 
   it('reports google disabled when only one credential is set', async () => {
     config.googleClientId = 'id';
     config.googleClientSecret = '';
     const res = await request(app).get('/api/auth-config');
-    expect(res.body).toEqual({ google: false, quickLogin: false });
+    expect(res.body).toEqual({ google: false, quickLogin: false, passwordReset: false });
   });
 
   it('reports google enabled when both credentials are set', async () => {
     config.googleClientId = 'id';
     config.googleClientSecret = 'secret';
     const res = await request(app).get('/api/auth-config');
-    expect(res.body).toEqual({ google: true, quickLogin: false });
+    expect(res.body).toEqual({ google: true, quickLogin: false, passwordReset: false });
+  });
+
+  it('reports passwordReset when email is configured', async () => {
+    config.emailEnabled = true;
+    const res = await request(app).get('/api/auth-config');
+    expect(res.body.passwordReset).toBe(true);
+  });
+
+  it('reports passwordReset alongside the demo accounts when quickLogin is on', async () => {
+    config.quickLogin = true;
+    config.emailEnabled = true;
+    mockQuery.mockResolvedValueOnce({ rows: [] });
+    const res = await request(app).get('/api/auth-config');
+    expect(res.body.passwordReset).toBe(true);
   });
 
   it('works without a session and never touches the database when quickLogin is off', async () => {
@@ -140,6 +157,7 @@ describe('GET /api/auth-config', () => {
     expect(res.body).toEqual({
       google: false,
       quickLogin: true,
+      passwordReset: false,
       demoAccounts: accounts,
       demoPassword: config.demoPassword,
     });

@@ -1,0 +1,81 @@
+export {};
+
+const ENV_KEYS = ['RESEND_API_KEY', 'EMAIL_FROM'] as const;
+const saved: Record<string, string | undefined> = {};
+
+beforeEach(() => {
+  ENV_KEYS.forEach((k) => {
+    saved[k] = process.env[k];
+    delete process.env[k];
+  });
+  jest.resetModules();
+});
+afterEach(() => {
+  ENV_KEYS.forEach((k) => {
+    if (saved[k] === undefined) delete process.env[k];
+    else process.env[k] = saved[k];
+  });
+});
+
+/** Loads auth.ts with better-auth and emailService mocked and returns what it handed to betterAuth(). */
+async function buildOptions() {
+  const sendEmail = jest.fn().mockResolvedValue(undefined);
+  const betterAuth = jest.fn((opts: unknown) => ({ opts }));
+  jest.doMock('../../db/pool', () => ({ pool: { query: jest.fn() } }));
+  jest.doMock('../../services/emailService', () => ({ sendEmail }));
+  jest.doMock('better-auth', () => ({ betterAuth }));
+  const { getAuth } = jest.requireActual('../auth') as typeof import('../auth');
+  await getAuth();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const opts = betterAuth.mock.calls[0][0] as any;
+  return { opts, sendEmail };
+}
+
+const user = { id: 'u1', email: 'a@example.com', name: 'Alice' };
+
+describe('auth email wiring', () => {
+  it('sends the reset-password email through emailService', async () => {
+    const { opts, sendEmail } = await buildOptions();
+    await opts.emailAndPassword.sendResetPassword({
+      user,
+      url: 'https://goals.example.com/api/auth/reset-password/tok?callbackURL=%2Freset-password',
+      token: 'tok',
+    });
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    const sent = sendEmail.mock.calls[0][0];
+    expect(sent.to).toBe('a@example.com');
+    expect(sent.subject).toBe('Reset your password');
+    expect(sent.text).toContain('/api/auth/reset-password/tok');
+    expect(sent.html).toContain('/api/auth/reset-password/tok');
+  });
+
+  it('expires reset tokens after about an hour', async () => {
+    const { opts } = await buildOptions();
+    expect(opts.emailAndPassword.resetPasswordTokenExpiresIn).toBe(3600);
+  });
+
+  it('never requires email verification to sign in', async () => {
+    const { opts } = await buildOptions();
+    expect(opts.emailAndPassword.requireEmailVerification).toBe(false);
+  });
+
+  it('does not send a verification email on sign-up when email is not configured', async () => {
+    const { opts } = await buildOptions();
+    expect(opts.emailVerification.sendOnSignUp).toBe(false);
+  });
+
+  it('sends a verification email on sign-up when email is configured', async () => {
+    process.env.RESEND_API_KEY = 're_123';
+    process.env.EMAIL_FROM = 'Family Goals <noreply@ayhamhuq.com>';
+    const { opts, sendEmail } = await buildOptions();
+    expect(opts.emailVerification.sendOnSignUp).toBe(true);
+    await opts.emailVerification.sendVerificationEmail({
+      user,
+      url: 'https://goals.example.com/api/auth/verify-email?token=t&callbackURL=%2F',
+      token: 't',
+    });
+    const sent = sendEmail.mock.calls[0][0];
+    expect(sent.to).toBe('a@example.com');
+    expect(sent.subject).toBe('Verify your email');
+  });
+});

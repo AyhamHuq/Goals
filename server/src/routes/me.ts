@@ -30,8 +30,10 @@ router.get('/me', async (req: Request, res: Response, next: NextFunction): Promi
 router.get('/auth-config', async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const google = Boolean(config.googleClientId && config.googleClientSecret);
+    // "Forgot password?" only works when the server can actually send email.
+    const passwordReset = config.emailEnabled;
     if (!config.quickLogin) {
-      res.json({ google, quickLogin: false });
+      res.json({ google, quickLogin: false, passwordReset });
       return;
     }
     const { rows } = await pool.query<{ display_name: string; email: string; avatar_color: string }>(
@@ -41,7 +43,13 @@ router.get('/auth-config', async (_req: Request, res: Response, next: NextFuncti
        ORDER BY u.sort_order ASC, u.display_name ASC`,
       [`%@${DEMO_EMAIL_DOMAIN}`],
     );
-    res.json({ google, quickLogin: true, demoAccounts: rows, demoPassword: config.demoPassword });
+    res.json({
+      google,
+      quickLogin: true,
+      passwordReset,
+      demoAccounts: rows,
+      demoPassword: config.demoPassword,
+    });
   } catch (err) {
     next(err);
   }

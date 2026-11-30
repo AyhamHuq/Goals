@@ -8,6 +8,8 @@ const ENV_KEYS = [
   'DEMO_SEED',
   'SANDBOX',
   'DEMO_PASSWORD',
+  'RESEND_API_KEY',
+  'EMAIL_FROM',
 ] as const;
 const saved: Record<string, string | undefined> = {};
 
@@ -105,6 +107,21 @@ describe('config.quickLogin', () => {
     jest.resetModules();
     process.env.DEMO_PASSWORD = 'something-else';
     expect(loadConfig().config.demoPassword).toBe('something-else');
+  });
+});
+
+describe('config.emailEnabled', () => {
+  it('is off by default', () => {
+    expect(loadConfig().config.emailEnabled).toBe(false);
+  });
+
+  it('needs both RESEND_API_KEY and EMAIL_FROM', () => {
+    process.env.RESEND_API_KEY = 're_123';
+    expect(loadConfig().config.emailEnabled).toBe(false);
+    jest.resetModules();
+    process.env.EMAIL_FROM = 'Family Goals <noreply@ayhamhuq.com>';
+    expect(loadConfig().config.emailEnabled).toBe(true);
+    expect(loadConfig().config.emailFrom).toBe('Family Goals <noreply@ayhamhuq.com>');
   });
 });
 

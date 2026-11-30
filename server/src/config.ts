@@ -29,6 +29,10 @@ export const config = {
   quickLogin:
     process.env.DEMO_SEED === 'true' || process.env.SANDBOX === 'true' || nodeEnv === 'development',
   demoPassword: process.env.DEMO_PASSWORD || 'demo-password',
+  // Optional email (Resend): forgot-password and email verification. Off unless both are set.
+  resendApiKey: process.env.RESEND_API_KEY || '',
+  emailFrom: process.env.EMAIL_FROM || '',
+  emailEnabled: Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM),
 };
 
 /** Browser origins allowed to call the API cross-origin (CORS) and to submit auth requests. */

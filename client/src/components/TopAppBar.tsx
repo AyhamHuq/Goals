@@ -18,6 +18,7 @@ import {
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import LogoutIcon from '@mui/icons-material/Logout';
+import GroupsIcon from '@mui/icons-material/Groups';
 import LightModeIcon from '@mui/icons-material/LightMode';
 import DarkModeIcon from '@mui/icons-material/DarkMode';
 import SettingsBrightnessIcon from '@mui/icons-material/SettingsBrightness';
@@ -153,6 +154,18 @@ export default function TopAppBar() {
               </Box>
               <Divider />
               <List disablePadding sx={{ px: 1, py: 0.75 }}>
+                <ListItemButton
+                  onClick={() => {
+                    setUserDrawerOpen(false);
+                    navigate('/members');
+                  }}
+                  sx={{ borderRadius: 2, py: 1.25 }}
+                >
+                  <ListItemIcon sx={{ minWidth: 36 }}>
+                    <GroupsIcon fontSize="small" />
+                  </ListItemIcon>
+                  <ListItemText primary="Members" primaryTypographyProps={{ fontWeight: 600, fontSize: '0.9rem' }} />
+                </ListItemButton>
                 <ListItemButton
                   onClick={() => {
                     setUserDrawerOpen(false);

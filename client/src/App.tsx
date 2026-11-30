@@ -1,14 +1,17 @@
 import React, { lazy, Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import AuthScreen from './components/auth/AuthScreen';
-import NoProfileScreen from './components/auth/NoProfileScreen';
+import OnboardingScreen from './components/groups/OnboardingScreen';
+import PendingApprovalScreen from './components/groups/PendingApprovalScreen';
 import Layout from './components/Layout';
 import PersonalDashboard from './components/dashboard/PersonalDashboard';
 import GroupDashboard from './components/dashboard/GroupDashboard';
 import HistoryView from './components/history/HistoryView';
+import MembersPage from './components/groups/MembersPage';
 import { useUserContext } from './context/UserContext';
 import { CircularProgress, Box } from '@mui/material';
 import { isAdminHostname } from './utils/adminHost';
+import { recallInviteCode } from './utils/pendingInvite';
 
 // Admin pages (lazy-loaded, only bundled when accessed)
 const AdminAuthGate = lazy(() => import('./components/admin/AdminAuthGate'));
@@ -24,6 +27,7 @@ const AdminChallenges = lazy(() => import('./components/admin/AdminChallenges'))
 
 // Auth screens pull in the Better Auth client, so keep them out of the main bundle
 const ClaimPage = lazy(() => import('./components/auth/ClaimPage'));
+const JoinPage = lazy(() => import('./components/groups/JoinPage'));
 
 const isAdminSubdomain = isAdminHostname(window.location.hostname);
 
@@ -51,15 +55,18 @@ function AdminApp() {
 }
 
 /**
- * What "/" shows depends on who is signed in: the sign-in screen, the "no profile yet"
- * screen (a login that is not attached to a group), or - with a profile - the dashboard.
+ * What "/" shows depends on who is signed in: the sign-in screen, onboarding (a login that is
+ * not in a group: create one or join one), the waiting screen (join request sent), or - with a
+ * profile - the dashboard.
  */
 function Home() {
-  const { authLoading, authUser, selectedUser, refreshMe } = useUserContext();
+  const { authLoading, authUser, selectedUser, pendingRequest, refreshMe } = useUserContext();
   if (authLoading) return <PageLoader />;
   if (!authUser) return <AuthScreen onSuccess={() => void refreshMe()} />;
-  if (!selectedUser) return <NoProfileScreen />;
-  return <Navigate to="/dashboard" replace />;
+  if (selectedUser) return <Navigate to="/dashboard" replace />;
+  if (pendingRequest) return <PendingApprovalScreen />;
+  // An invite link opened earlier in this tab (before signing in) pre-fills the join step
+  return <OnboardingScreen initialCode={recallInviteCode() ?? undefined} />;
 }
 
 /** Only for signed-in members; everyone else is sent back to "/" to sign in (or see why not). */
@@ -83,6 +90,14 @@ function MainApp() {
         }
       />
       <Route
+        path="/join/:code"
+        element={
+          <Suspense fallback={<PageLoader />}>
+            <JoinPage />
+          </Suspense>
+        }
+      />
+      <Route
         element={
           <RequireUser>
             <Layout />
@@ -92,6 +107,7 @@ function MainApp() {
         <Route path="/dashboard" element={<PersonalDashboard />} />
         <Route path="/group" element={<GroupDashboard />} />
         <Route path="/history" element={<HistoryView />} />
+        <Route path="/members" element={<MembersPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

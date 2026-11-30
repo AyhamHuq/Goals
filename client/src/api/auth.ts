@@ -1,5 +1,6 @@
 import apiClient from './client';
 import { User } from '../types';
+import type { PendingRequest } from './groups';
 
 export interface DemoAccount {
   display_name: string;
@@ -25,6 +26,8 @@ export interface AuthUser {
 export interface MeResponse {
   authUser: AuthUser | null;
   member: User | null;
+  /** The join request a signed-in login without a profile is waiting on. */
+  pendingRequest?: PendingRequest | null;
 }
 
 export async function getAuthConfig(): Promise<AuthConfig> {

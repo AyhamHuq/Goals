@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { User } from '../types';
 import { getUsers, touchUser } from '../api/users';
 import { AuthUser } from '../api/auth';
+import type { PendingRequest } from '../api/groups';
 import { setAuthLostHandler } from '../api/client';
 import { ME_QUERY_KEY, resetToSignedOut, useMe } from '../hooks/useMe';
 
@@ -15,6 +16,8 @@ interface UserContextValue {
   usersLoading: boolean;
   /** The login behind the session; null when signed out. */
   authUser: AuthUser | null;
+  /** The join request this login is waiting on (signed in, no profile yet); null otherwise. */
+  pendingRequest: PendingRequest | null;
   /** True until /api/me has answered for the first time. */
   authLoading: boolean;
   /** Re-reads /api/me, e.g. after signing in or claiming a profile. */
@@ -28,6 +31,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   const me = useMe();
   const member = me.data?.member ?? null;
   const authUser = me.data?.authUser ?? null;
+  const pendingRequest = me.data?.pendingRequest ?? null;
 
   // Same key as useUsers(), so the member list is fetched once and shared.
   const usersQuery = useQuery({
@@ -65,10 +69,11 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       users: usersQuery.data ?? [],
       usersLoading: me.isLoading || (Boolean(member) && usersQuery.isLoading),
       authUser,
+      pendingRequest,
       authLoading: me.isLoading,
       refreshMe,
     }),
-    [member, usersQuery.data, usersQuery.isLoading, me.isLoading, authUser, refreshMe],
+    [member, usersQuery.data, usersQuery.isLoading, me.isLoading, authUser, pendingRequest, refreshMe],
   );
 
   return <UserContext.Provider value={value}>{children}</UserContext.Provider>;

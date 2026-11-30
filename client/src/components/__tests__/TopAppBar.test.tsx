@@ -1,7 +1,7 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 import type { User } from '../../types';
 
@@ -43,6 +43,22 @@ describe('TopAppBar user menu', () => {
 
     expect(await screen.findByText('Sign out')).toBeInTheDocument();
     expect(screen.queryByText('Switch user')).not.toBeInTheDocument();
+  });
+
+  it('opens the members page from the menu', async () => {
+    render(
+      <MemoryRouter initialEntries={['/dashboard']}>
+        <TopAppBar />
+        <Routes>
+          <Route path="/members" element={<div>members page</div>} />
+          <Route path="*" element={null} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByText('A'));
+    await userEvent.click(await screen.findByText('Members'));
+
+    expect(await screen.findByText('members page')).toBeInTheDocument();
   });
 
   it('signs out when Sign out is chosen', async () => {

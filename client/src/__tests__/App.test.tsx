@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 import type { User } from '../types';
@@ -14,6 +14,20 @@ vi.mock('../components/auth/AuthScreen', () => ({
 }));
 vi.mock('../components/auth/ClaimPage', () => ({
   default: () => <div>claim page</div>,
+}));
+vi.mock('../components/groups/JoinPage', () => ({
+  default: () => <div>join page</div>,
+}));
+vi.mock('../components/groups/OnboardingScreen', () => ({
+  default: ({ initialCode }: { initialCode?: string }) => (
+    <div>onboarding screen{initialCode ? ` for ${initialCode}` : ''}</div>
+  ),
+}));
+vi.mock('../components/groups/PendingApprovalScreen', () => ({
+  default: () => <div>pending approval screen</div>,
+}));
+vi.mock('../components/groups/MembersPage', () => ({
+  default: () => <div>members page</div>,
 }));
 vi.mock('../components/Layout', async () => {
   const { Outlet } = await import('react-router-dom');
@@ -40,6 +54,7 @@ const base = {
   users: [],
   usersLoading: false,
   authUser: null,
+  pendingRequest: null,
   authLoading: false,
   refreshMe,
 };
@@ -48,6 +63,11 @@ const states = {
   loading: { ...base, authLoading: true, usersLoading: true },
   signedOut: base,
   noProfile: { ...base, authUser },
+  pending: {
+    ...base,
+    authUser,
+    pendingRequest: { id: 'r1', group_name: 'The Smiths', created_at: '2026-01-01T00:00:00Z' },
+  },
   member: { ...base, authUser, selectedUser: member, users: [member] },
 };
 
@@ -62,6 +82,7 @@ function renderAt(path: string) {
 beforeEach(() => {
   userContext.mockReset();
   signOut.mockReset();
+  sessionStorage.clear();
 });
 
 describe('App routing by auth state', () => {
@@ -93,29 +114,64 @@ describe('App routing by auth state', () => {
       renderAt('/claim/abc');
       expect(await screen.findByText('claim page')).toBeInTheDocument();
     });
+
+    it('still serves /join/:code', async () => {
+      renderAt('/join/ABCD2345');
+      expect(await screen.findByText('join page')).toBeInTheDocument();
+    });
   });
 
   describe('signed in without a profile', () => {
     beforeEach(() => userContext.mockReturnValue(states.noProfile));
 
-    it('explains the account is not linked yet and offers sign out', async () => {
+    it('shows onboarding at /', () => {
       renderAt('/');
-      expect(screen.getByText(/isn.t linked to a group yet/i)).toBeInTheDocument();
-      expect(screen.getByText(/open the claim link you were sent, or ask your group admin/i)).toBeInTheDocument();
-      expect(screen.getByText(/alice@example.com/)).toBeInTheDocument();
-      screen.getByRole('button', { name: 'Sign out' }).click();
-      expect(signOut).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('onboarding screen')).toBeInTheDocument();
+    });
+
+    it('opens the join step with the code remembered from an invite link', () => {
+      sessionStorage.setItem('pendingInviteCode', 'ABCD2345');
+      renderAt('/');
+      expect(screen.getByText('onboarding screen for ABCD2345')).toBeInTheDocument();
+    });
+
+    it.each(['/dashboard', '/members'])('keeps %s out of reach', (path) => {
+      renderAt(path);
+      expect(screen.getByText('onboarding screen')).toBeInTheDocument();
+      expect(screen.queryByText('personal dashboard')).not.toBeInTheDocument();
+      expect(screen.queryByText('members page')).not.toBeInTheDocument();
+    });
+
+    it('still serves /claim/:token and /join/:code', async () => {
+      renderAt('/claim/abc');
+      expect(await screen.findByText('claim page')).toBeInTheDocument();
+      cleanup();
+      renderAt('/join/ABCD2345');
+      expect(await screen.findByText('join page')).toBeInTheDocument();
+    });
+  });
+
+  describe('signed in with a join request pending', () => {
+    beforeEach(() => userContext.mockReturnValue(states.pending));
+
+    it('shows the waiting screen at /, not onboarding', () => {
+      renderAt('/');
+      expect(screen.getByText('pending approval screen')).toBeInTheDocument();
+      expect(screen.queryByText(/onboarding screen/)).not.toBeInTheDocument();
     });
 
     it('keeps the app pages out of reach', () => {
-      renderAt('/dashboard');
-      expect(screen.getByText(/isn.t linked to a group yet/i)).toBeInTheDocument();
-      expect(screen.queryByText('personal dashboard')).not.toBeInTheDocument();
+      renderAt('/group');
+      expect(screen.getByText('pending approval screen')).toBeInTheDocument();
+      expect(screen.queryByText('group dashboard')).not.toBeInTheDocument();
     });
 
-    it('still serves /claim/:token', async () => {
+    it('still serves /claim/:token and /join/:code', async () => {
       renderAt('/claim/abc');
       expect(await screen.findByText('claim page')).toBeInTheDocument();
+      cleanup();
+      renderAt('/join/ABCD2345');
+      expect(await screen.findByText('join page')).toBeInTheDocument();
     });
   });
 
@@ -130,6 +186,16 @@ describe('App routing by auth state', () => {
     it('serves the app pages', () => {
       renderAt('/group');
       expect(screen.getByText('group dashboard')).toBeInTheDocument();
+    });
+
+    it('serves the members page', () => {
+      renderAt('/members');
+      expect(screen.getByText('members page')).toBeInTheDocument();
+    });
+
+    it('still serves /join/:code (it explains you are already in a group)', async () => {
+      renderAt('/join/ABCD2345');
+      expect(await screen.findByText('join page')).toBeInTheDocument();
     });
 
     it('still serves /claim/:token', async () => {

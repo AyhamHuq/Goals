@@ -1,6 +1,9 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { adminLogin, adminLogout, adminGuard } from '../middleware/adminAuth';
 import * as analytics from '../services/adminAnalyticsService';
+import { pool } from '../db/pool';
+import { config } from '../config';
+import { createClaimToken } from '../services/claimService';
 import {
   createChallenge,
   getActiveChallenge,
@@ -266,6 +269,30 @@ router.get('/challenges/history', async (req: Request, res: Response, next: Next
     }
     const history = await getChallengeHistory(group_id);
     res.json(history);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/admin/claims — issue a one-time link that attaches a login to an existing profile
+router.post('/claims', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const { user_id } = req.body;
+    if (!user_id || typeof user_id !== 'string' || !UUID_RE.test(user_id)) {
+      res.status(400).json({ error: 'Valid user_id (UUID) is required' });
+      return;
+    }
+    const { rows } = await pool.query('SELECT id FROM users WHERE id = $1', [user_id]);
+    if (rows.length === 0) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    const token = await createClaimToken(user_id);
+    // The admin dashboard lives on its own subdomain, so the link must point at the main app.
+    const origin =
+      config.betterAuthUrl ||
+      `${req.get('x-forwarded-proto') || req.protocol}://${req.get('host')}`;
+    res.status(201).json({ url: `${origin.replace(/\/+$/, '')}/claim/${token}` });
   } catch (err) {
     next(err);
   }

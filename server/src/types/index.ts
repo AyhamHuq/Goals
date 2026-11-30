@@ -17,6 +17,8 @@ export interface User {
   created_at: Date;
   push_reminders_enabled: boolean;
   reminder_hour: number;
+  auth_user_id: string | null;
+  role: 'admin' | 'member';
 }
 
 export interface Category {

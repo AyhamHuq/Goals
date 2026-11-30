@@ -35,6 +35,7 @@ export interface AdminUser {
   last_active_at: string | null;
   created_at: string;
   push_reminders_enabled: boolean;
+  claimed: boolean;
   goals_count: number;
   entries_count: number;
   likes_given: number;
@@ -269,6 +270,7 @@ export async function getUsers(from: string, to: string): Promise<AdminUser[]> {
     SELECT
       u.id, u.display_name, u.avatar_color, u.last_active_at, u.created_at,
       u.push_reminders_enabled,
+      (u.auth_user_id IS NOT NULL) AS claimed,
       COUNT(DISTINCT g.id) AS goals_count,
       COUNT(DISTINCT pe.id) AS entries_count,
       COUNT(DISTINCT lg.id) AS likes_given,
@@ -316,6 +318,7 @@ export async function getUsers(from: string, to: string): Promise<AdminUser[]> {
       last_active_at: row.last_active_at,
       created_at: row.created_at,
       push_reminders_enabled: row.push_reminders_enabled,
+      claimed: row.claimed,
       goals_count: Number(row.goals_count),
       entries_count: Number(row.entries_count),
       likes_given: Number(row.likes_given),

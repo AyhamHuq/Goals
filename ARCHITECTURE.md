@@ -92,6 +92,29 @@ CREATE TABLE profile_claims (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Groups, invite codes and join requests (migration 012). See "Groups, invites & join requests" below.
+-- generate_invite_code() is a SQL function (8 chars from ABCDEFGHJKMNPQRSTUVWXYZ23456789); it
+-- backfills existing groups and is the column default, so inserts that name no code (the seeds) get one.
+ALTER TABLE groups
+    ADD COLUMN invite_code VARCHAR(12) NOT NULL DEFAULT generate_invite_code(),
+    ADD COLUMN created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    ADD CONSTRAINT groups_invite_code_key UNIQUE (invite_code);
+
+CREATE TABLE group_join_requests (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    group_id        UUID NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    auth_user_id    TEXT NOT NULL REFERENCES auth_user(id) ON DELETE CASCADE,
+    display_name    VARCHAR(100) NOT NULL,
+    status          VARCHAR(10) NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ('pending', 'approved', 'rejected', 'cancelled')),
+    linked_user_id  UUID REFERENCES users(id) ON DELETE SET NULL,  -- the profile the requester got (new, or an existing one)
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    decided_at      TIMESTAMPTZ,
+    decided_by      UUID REFERENCES users(id) ON DELETE SET NULL
+);
+-- one open request per login; after a decision or a cancel the same login may ask again
+CREATE UNIQUE INDEX group_join_requests_one_pending_idx ON group_join_requests(auth_user_id) WHERE status = 'pending';
+
 -- Internal migration tracking (managed by migrate.ts, not part of app schema)
 CREATE TABLE IF NOT EXISTS schema_migrations (
     filename    VARCHAR(255) PRIMARY KEY,
@@ -122,6 +145,9 @@ Since accounts PR 2, **every `/api/*` route needs a signed-in member** (`require
 | `/health`, `GET /api/push/vapid-public-key`, `/api/sandbox/*` (sandbox mode only) | none |
 | `/api/auth/*` (Better Auth), `GET /api/me`, `GET /api/auth-config` | session optional |
 | `POST /api/claims/:token` | session required, profile not required |
+| `POST /api/groups`, `GET /api/groups/lookup/:code`, `POST/DELETE /api/groups/join` | session required, profile not required (`requireSession`) |
+| `GET /api/groups/current` | member (`requireMember`) |
+| `GET /api/groups/requests`, `POST /api/groups/requests/:id/approve\|reject`, `POST /api/groups/invite-code/regenerate`, `PATCH /api/groups/members/:id/role` | group admin (`requireGroupAdmin`) |
 | `/api/admin/*` | admin PIN cookie (not a member session) |
 
 Rules every other route follows:
@@ -130,7 +156,7 @@ Rules every other route follows:
 - **Ownership lives in the SQL** where possible (`UPDATE goals … WHERE id = $1 AND user_id = $2`), so a goal or entry that is not mine looks the same as one that does not exist.
 - **Other groups' resources answer 404, not 403**, so ids cannot be probed.
 
-Shared helpers: `server/src/middleware/requireAuth.ts` (`requireMember`, `requireGroupAdmin`, `memberOf(req)`) and `server/src/services/accessService.ts` (`userInMyGroup`, `goalInMyGroup`, `categoryInMyGroup`, `resolveReadableUserId`).
+Shared helpers: `server/src/middleware/requireAuth.ts` (`requireMember`, `requireGroupAdmin`, `requireSession`, `memberOf(req)`, `authUserOf(req)`) and `server/src/services/accessService.ts` (`userInMyGroup`, `goalInMyGroup`, `categoryInMyGroup`, `resolveReadableUserId`).
 
 ### Health
 
@@ -251,7 +277,9 @@ Body: { push_reminders_enabled?: boolean }
 ALL /api/auth/*                       # owned by Better Auth (sign-up/email, sign-in/email,
                                       # sign-in/social, sign-out, get-session, callback/google, ...)
 GET /api/me
-→ { authUser: { id, email, name } | null, member: User | null }   # 200 with nulls when signed out
+→ { authUser: { id, email, name } | null, member: User | null,
+    pendingRequest: { id, group_name, created_at } | null }   # 200 with nulls when signed out
+# pendingRequest is only ever set for a signed-in login without a profile that has a join request waiting
 GET /api/auth-config
 → { google: boolean, quickLogin: boolean }   # whether to show "Continue with Google" / the "Try as…" row
 → with quickLogin on, also { demoAccounts: [{ display_name, email, avatar_color }], demoPassword }
@@ -266,6 +294,37 @@ GET /api/admin/groups                 # admin PIN cookie required (the admin hos
 ```
 
 `GET /api/admin/users` rows also carry `claimed: boolean` (`auth_user_id IS NOT NULL`).
+
+### Groups
+
+```
+POST /api/groups                      # session, no profile yet (else 409)
+  body { name, display_name }         # both 1-100 chars
+→ 201 { group: { id, name, invite_code }, member: User }   # I am its admin; default categories are seeded
+GET /api/groups/lookup/:code          # session; code is case-insensitive
+→ 200 { name, member_count } · 404 unknown code
+POST /api/groups/join                 # session, no profile, no pending request
+  body { code, display_name }
+→ 201 { request, group_name } · 404 unknown code · 409 already in a group or already waiting
+  # every admin of the group gets a fire-and-forget push: "<name> wants to join <group>"
+DELETE /api/groups/join               # cancel my pending request
+→ 204 · 404 nothing pending
+GET /api/groups/current               # member
+→ { id, name, members: [{ id, display_name, avatar_color, role, claimed }], invite_code? }   # invite_code for admins only
+GET /api/groups/requests              # group admin
+→ { requests: [{ id, display_name, email, created_at }], unclaimed_profiles: [{ id, display_name, avatar_color }] }
+POST /api/groups/requests/:id/approve # group admin; request must be in my group
+  body { link_user_id? }              # an unclaimed profile of my group to attach the login to
+→ 200 { member: User } · 400 link target is not an unclaimed profile of my group · 404 not in my group
+  · 409 request no longer pending, or the requester already has a profile
+POST /api/groups/requests/:id/reject  # group admin
+→ 204 · 404 not in my group · 409 no longer pending
+POST /api/groups/invite-code/regenerate   # group admin
+→ { invite_code }                     # the old code and link stop working
+PATCH /api/groups/members/:id/role    # group admin
+  body { role: 'admin' | 'member' }
+→ 200 { member } · 404 not in my group · 409 would leave the group without an admin
+```
 
 ## API Response Shapes
 
@@ -311,7 +370,7 @@ GET /api/admin/groups                 # admin PIN cookie required (the admin hos
 
 ## Authentication
 
-Accounts are being rolled out in stages (plan: [docs/auth-plan.md](docs/auth-plan.md)). **PR 1** added the identity layer and the claim flow. **PR 2** (this section) enforces sessions: every API route needs a signed-in member and the avatar picker is gone. The stack ships as one release.
+Accounts are being rolled out in stages (plan: [docs/auth-plan.md](docs/auth-plan.md)). **PR 1** added the identity layer and the claim flow. **PR 2** enforces sessions: every API route needs a signed-in member and the avatar picker is gone. **PR 3** adds groups, invite codes and join requests (next section). The stack ships as one release.
 
 **Identity vs profile.** [Better Auth](https://www.better-auth.com) (free, self-hosted, MIT) owns *identity*: `auth_user`, `auth_session`, `auth_account`, `auth_verification`, stored in the app's Postgres. Our `users` table remains the *profile and membership* record (display name, avatar, group, role) and is linked by `users.auth_user_id`. A login may have no profile and a profile may have no login (not yet claimed).
 
@@ -332,7 +391,7 @@ Re-claiming a profile deliberately replaces its `auth_user_id`; it doubles as th
 - `server/src/services/claimService.ts`: claim token create/redeem, and `syncAdminRole()`, an idempotent startup step that sets `role='admin'` for `ADMIN_USER_ID`.
 - `config.assertAuthConfig()` runs at startup: `BETTER_AUTH_SECRET` is required whenever `NODE_ENV` is not `development`/`test` (so staging and production fail fast with a clear message).
 
-**Enforcement (PR 2).** `app.ts` mounts `requireMember` in front of the users, categories, goals, progress, dashboard, history, daily-completions and likes routers; `push.ts` applies it itself after the public `vapid-public-key` route. `requireMember` is built on `getCurrentMember(req)`, sets `req.member = { id, group_id, role }` (typed through declaration merging in `server/src/types/express.d.ts`; read it with `memberOf(req)`) and answers 401 / 403 `no_profile`. `requireGroupAdmin` additionally requires `role = 'admin'` (403 otherwise); nothing uses it yet. The per-route rules are in [Access rules](#access-rules).
+**Enforcement (PR 2).** `app.ts` mounts `requireMember` in front of the users, categories, goals, progress, dashboard, history, daily-completions and likes routers; `push.ts` applies it itself after the public `vapid-public-key` route. `requireMember` is built on `getCurrentMember(req)`, sets `req.member = { id, group_id, role }` (typed through declaration merging in `server/src/types/express.d.ts`; read it with `memberOf(req)`) and answers 401 / 403 `no_profile`. `requireGroupAdmin` additionally requires `role = 'admin'` (403 otherwise); the admin routes of `/api/groups` use it. `requireSession` (PR 3) only needs a login, for the routes a person without a profile uses to create or join a group; it sets `req.authUser` (read with `authUserOf(req)`) and also `req.member` when a profile exists. The per-route rules are in [Access rules](#access-rules).
 
 **CORS.** `app.ts` no longer reflects any origin. Cross-origin requests are allowed (with credentials) only from `getAllowedOrigins()` in `config.ts`: `BETTER_AUTH_URL` + `TRUSTED_ORIGINS`, plus `http://localhost:5173` in development. Requests without an `Origin` header (same-origin, curl, health checks) are unaffected; the same list is Better Auth's `trustedOrigins`.
 
@@ -348,10 +407,33 @@ Re-claiming a profile deliberately replaces its `auth_user_id`; it doubles as th
 **Client.**
 - `lib/authClient.ts`: `createAuthClient()` from `better-auth/react`, same-origin.
 - `hooks/useMe.ts` (`useMe()`, query key `['me']`) and `context/UserContext.tsx`: `useUserContext()` still returns `selectedUser`, `users`, `usersLoading`; `selectedUser` is now the signed-in member from `/api/me` and `users` is the (group-scoped) `GET /api/users`. It also exposes `authUser`, `authLoading` and `refreshMe()`. There is no `setSelectedUser` and no `localStorage` user id.
-- `App.tsx` routes by auth state: signed out → `AuthScreen` at `/`; signed in with a profile → `/dashboard` (`RequireUser` guards the app pages); signed in without a profile → `components/auth/NoProfileScreen.tsx` (placeholder until group onboarding). `/claim/:token` works in every state.
+- `App.tsx` routes by auth state: signed out → `AuthScreen` at `/`; signed in with a profile → `/dashboard` (`RequireUser` guards the app pages); signed in without a profile → `OnboardingScreen`, or `PendingApprovalScreen` when a join request is waiting (see "Groups, invites & join requests"). `/claim/:token` and `/join/:code` work in every state.
 - `components/TopAppBar.tsx`: the user menu has **Sign out** (`hooks/useSignOut.ts`: Better Auth `signOut`, then drop every cached query and mark `['me']` signed out, then `navigate('/')`).
 - `api/client.ts`: an axios response interceptor reports 401 (and 403 `no_profile`) to the handler UserProvider registers, which flips `['me']` to signed out so the app falls back to sign-in without a reload. `/me`, `/auth-config`, `/claims` and `/admin` are exempt (no loops; the admin host keeps its own PIN flow).
 - `components/auth/AuthScreen.tsx` (sign in / create account / Google / Try as…), `components/auth/ClaimPage.tsx` (route `/claim/:token`, lazy-loaded), `components/admin/ClaimLinkButton.tsx`.
+
+## Groups, invites & join requests
+
+**Model: one group per person.** A person has at most one `users` profile, so `users.group_id` stays NOT NULL. Signing up creates only a login; the profile appears when the person **creates a group** (they become its admin) or an admin **approves** their join request. Everyone else in a group is a plain `member` until promoted.
+
+**Invite codes.** Every group has an 8-character `invite_code` from the alphabet `ABCDEFGHJKMNPQRSTUVWXYZ23456789` (no 0/O/1/I/L), generated with `crypto.randomInt` (`groupService.generateInviteCode`) and stored upper-case; lookups upper-case and trim the input, so codes are case-insensitive. The shareable link is `<origin>/join/<code>`. Admins can regenerate the code (the old one stops working immediately). Existing groups got random codes in migration 012. Only admins ever receive the code from the API.
+
+**Flow.**
+1. *Create:* `POST /api/groups` runs in one transaction: group (with a fresh code), the creator's profile as `admin` with the first palette colour, `groups.created_by`, and the generic `DEFAULT_CATEGORIES` (`server/src/constants/defaultCategories.ts`: Fitness, Health, Reading, Learning, Professional Learning, Mindfulness). The family seed list in `seedService.ts` is unchanged.
+2. *Join:* the person enters a code (or opens `/join/<code>`); `GET /api/groups/lookup/:code` shows the group name and size; `POST /api/groups/join` stores a `pending` row in `group_join_requests` (partial unique index: one pending request per login) and pushes every admin of that group. `/api/me` now reports the `pendingRequest`, so the client shows the waiting screen, which re-checks on focus and every ~20 s. `DELETE /api/groups/join` cancels.
+3. *Decide:* an admin sees pending requests on the Members page. **Approve as new member** inserts a profile (next palette colour, next `sort_order`). **Approve & link to existing profile** takes an *unclaimed* profile of the admin's group (`auth_user_id IS NULL`) and sets its `auth_user_id` to the requester's login, so goal history is kept; this is the way for an existing family member who signed up without their claim link to get their old profile back. Both run in a transaction that locks the request row (`FOR UPDATE`), re-checks it is still `pending` and that the login has no profile yet, and records `status`, `linked_user_id`, `decided_at`, `decided_by`. **Reject** only records the decision; the person may ask again.
+4. *Roles:* admins can promote or demote members of their own group. `setMemberRole` locks the group row first so two admins cannot demote each other at once; the last admin cannot be demoted (409).
+
+Requests whose login got a profile some other way (e.g. a claim link) are hidden from the admin list. Requests and profiles of *other* groups answer 404.
+
+**Server.** `routes/groups.ts` is mounted at `/api/groups` with no blanket middleware; each route picks `requireSession`, `requireMember` or `requireGroupAdmin`. Logic lives in `services/groupService.ts`. `GET /api/me` calls `getPendingRequest` for a login without a profile.
+
+**Client.**
+- `components/groups/OnboardingScreen.tsx`: choose **Create a group** or **Join with an invite code** (code, then the looked-up group name, then your display name, then send); hint "Already part of a group on Family Goals? Use the claim link your admin sent you."; Sign out. Takes `initialCode` to open on the join step.
+- `components/groups/PendingApprovalScreen.tsx`: "Waiting for <group> to approve you"; refetches `['me']` on window focus / visibility and every 20 s; Cancel request; Sign out.
+- `components/groups/JoinPage.tsx` (route `/join/:code`, lazy): signed out → `AuthScreen` (code kept in `sessionStorage` via `utils/pendingInvite.ts`, Google returns to `/join/<code>`); signed in without a profile → onboarding on the join step; request already sent → the waiting screen; already a member → a friendly "you're already in a group" message. `Home` also pre-fills the join step from the remembered code.
+- `components/groups/MembersPage.tsx` (route `/members`, inside `Layout`; **Members** in the user menu of `TopAppBar`): everyone sees the member list (avatar, name, role, "hasn't signed in yet"); admins also get the invite link (Copy, Share when `navigator.share` exists, Regenerate with confirmation), pending requests (Approve as new member, Approve & link to existing profile in a full-screen-on-mobile dialog with a select of unclaimed profiles, Reject) and Make admin / Remove admin.
+- `api/groups.ts` and `hooks/useGroups.ts` (react-query; `['group']`, `['group-requests']`; onboarding mutations invalidate `['me']`). `UserContext` also exposes `pendingRequest`.
 
 **Reverse proxy.** `client/nginx.conf` appends to `X-Forwarded-For` and forwards Caddy's `X-Forwarded-Proto`, so rate limiting sees real client IPs and cookies are marked Secure.
 

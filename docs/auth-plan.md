@@ -84,6 +84,8 @@ Client:
 
 ## PR 3: Groups, invite codes & join requests
 
+> **As built** (differences from the plan below): migration `012_groups.sql` (the plan folded this into 011, but 011 shipped in PR 1 without it). `groups.invite_code` is `NOT NULL UNIQUE` with a SQL default (`generate_invite_code()`), so the seeds that insert a group without a code keep working; the app generates codes with `crypto.randomInt`. `group_join_requests` also has `cancelled` status and `linked_user_id`. **One group per person.** Whoever creates a group is its admin. Extras beyond the plan: approve can **link** the requester to an *unclaimed* profile of the admin's group (`link_user_id`), `DELETE /api/groups/join` (cancel), `GET /api/groups/current`, `PATCH /api/groups/members/:id/role` (last admin protected), `pendingRequest` on `/api/me`, a `requireSession` middleware for routes that need a login but no profile, and a `/members` page instead of an admin-only panel (everyone sees the list). Details: ARCHITECTURE.md "Groups, invites & join requests".
+
 - `server/src/routes/groups.ts` + `services/groupService.ts`:
   - `POST /api/groups { name, display_name }`: creates the group plus my profile as `admin`, and seeds default categories (extract the list from `seedService.ts` into a shared `DEFAULT_CATEGORIES`, made generic for non-family groups)
   - `GET /api/groups/lookup/:code` → group name (for the join screen)

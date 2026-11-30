@@ -109,7 +109,16 @@ Frontend: http://localhost:5173 · Backend: http://localhost:3001 · Health: htt
 
 ### Accounts & sign-in (Better Auth)
 
-Sign-in is built on [Better Auth](https://www.better-auth.com) (free, self-hosted; data lives in the app's Postgres). **Every API route now needs a signed-in member**; the avatar picker is gone. Accounts are being introduced in stages (see [docs/auth-plan.md](docs/auth-plan.md)). People attach a login to their existing profile through a one-time **claim link**: admin dashboard → Users → **Copy claim link**, then send it to them. A login that is not attached to a profile sees a "your account isn't linked to a group yet" screen.
+Sign-in is built on [Better Auth](https://www.better-auth.com) (free, self-hosted; data lives in the app's Postgres). **Every API route now needs a signed-in member**; the avatar picker is gone. Accounts are being introduced in stages (see [docs/auth-plan.md](docs/auth-plan.md)). People attach a login to their existing profile through a one-time **claim link**: admin dashboard → Users → **Copy claim link**, then send it to them. A login that is not attached to a profile sees the **onboarding** screen: create a new group, or join one with an invite code.
+
+#### Groups and invites
+
+- **Create a group**: sign up, choose *Create a group*, give it a name and your display name. You become its admin and the group starts with a few default categories.
+- **Invite people**: open the user menu → **Members**. Admins see an invite link (`<your-site>/join/<code>`) with **Copy** and **Share** buttons. **Regenerate** replaces the code; the old link stops working.
+- **Join**: the invitee opens the link (or chooses *Join with an invite code* and types the code), signs in or creates an account, enters their name and sends a request. Admins get a push notification, and the invitee sees "Waiting for <group> to approve you" until someone decides.
+- **Approve**: on the Members page an admin chooses **Approve as new member**, **Approve & link to existing profile** (for someone who already has a profile with history but signed up without their claim link: pick their old, not-yet-signed-in profile) or **Reject**.
+- **Roles**: admins can promote members to admin and demote admins; a group always keeps at least one admin.
+- One group per person for now. Existing profiles still join through claim links as before.
 
 Environment variables (see `.env.example`):
 
@@ -217,13 +226,14 @@ Application endpoints are under `/api`; the server healthcheck is at `/health` o
 | History | `GET /api/history`, `GET /api/history/:period_key` |
 | Push | `GET /api/push/vapid-public-key`, `POST /api/push/subscribe`, `DELETE /api/push/unsubscribe` |
 | Accounts | `ALL /api/auth/*` (Better Auth), `GET /api/me`, `GET /api/auth-config`, `POST /api/claims/:token` |
+| Groups | `POST /api/groups`, `GET /api/groups/lookup/:code`, `POST/DELETE /api/groups/join`, `GET /api/groups/current`, `GET /api/groups/requests`, `POST /api/groups/requests/:id/approve\|reject`, `POST /api/groups/invite-code/regenerate`, `PATCH /api/groups/members/:id/role` |
 | Admin | `POST /api/admin/auth`, `GET /api/admin/check`, `GET /api/admin/groups`, `POST /api/admin/claims`, analytics/export endpoints under `/api/admin/*` |
 
-Everything except the Accounts, Admin, `/health`, `/api/sandbox` and `GET /api/push/vapid-public-key` rows needs a session: **401** without one, **403** `no_profile` for a login without a profile. The acting user always comes from the session; `user_id` / `liker_user_id` / `group_id` in requests are ignored for writes, other people's data is readable only inside your own group, and anything outside it is a **404**. See [ARCHITECTURE.md](./ARCHITECTURE.md#access-rules).
+Everything except the Accounts, Groups (per-route rules in ARCHITECTURE.md), Admin, `/health`, `/api/sandbox` and `GET /api/push/vapid-public-key` rows needs a session: **401** without one, **403** `no_profile` for a login without a profile. The acting user always comes from the session; `user_id` / `liker_user_id` / `group_id` in requests are ignored for writes, other people's data is readable only inside your own group, and anything outside it is a **404**. See [ARCHITECTURE.md](./ARCHITECTURE.md#access-rules).
 
 ## Key Design Decisions
 
-- **Sessions are enforced**: the acting user comes from the Better Auth session on every route (`requireMember`), never from the request. Existing profiles get a login via one-time claim links. Groups and join requests follow in later PRs (see [docs/auth-plan.md](docs/auth-plan.md)).
+- **Sessions are enforced**: the acting user comes from the Better Auth session on every route (`requireMember`), never from the request. Existing profiles get a login via one-time claim links. Groups are self-service: create one or join with an invite code, and an admin approves each request (see [docs/auth-plan.md](docs/auth-plan.md)).
 - **No cached progress**: `current_value` is always `SUM(progress_entries.value)` — computed server-side.
 - **Pacing computed server-side**: `dashboardService.ts` handles all frequency math so the client is purely presentational.
 - **Migrations on startup**: Server calls `runMigrations()` before `listen()` — zero manual steps in production.
@@ -241,7 +251,7 @@ Everything except the Accounts, Admin, `/health`, `/api/sandbox` and `GET /api/p
 
 - ~~**V2**: Custom domain + Caddy reverse proxy (HTTPS via Let's Encrypt)~~ ✅ Done — `goals.ayhamhuq.com` active in production
 - ~~**V2**: PWA push notifications replacing Twilio SMS~~ ✅ Done — `web-push` + VAPID, service worker, `push_subscriptions` table
-- **V3**: Authentication — 🚧 in progress: Better Auth foundation + profile claiming (PR 1), session enforcement on every route (PR 2); groups and join requests follow ([docs/auth-plan.md](docs/auth-plan.md)). Stronger admin authorization still to do
+- **V3**: Authentication — 🚧 in progress: Better Auth foundation + profile claiming (PR 1), session enforcement on every route (PR 2), groups, invite codes and join requests (PR 3); the admin dashboard and email follow ([docs/auth-plan.md](docs/auth-plan.md)). Stronger admin authorization still to do
 - **V3**: Comments, pacing suggestions
 - **V4**: Category leaderboards, shared group goals
 - **V5**: Charts, heatmaps, PWA offline support

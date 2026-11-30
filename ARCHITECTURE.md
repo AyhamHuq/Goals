@@ -71,6 +71,27 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 );
 CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions(user_id);
 
+-- Accounts (migrations 010 + 011). See "Authentication" below.
+-- Better Auth identity tables (hand-written in 010_auth_tables.sql; column names are Better
+-- Auth's own quoted camelCase). Renamed from user/session/account/verification via modelName.
+--   auth_user          (id TEXT PK, name, email UNIQUE, "emailVerified", image, "createdAt", "updatedAt")
+--   auth_session       (id TEXT PK, "expiresAt", token UNIQUE, "ipAddress", "userAgent", "userId" -> auth_user ON DELETE CASCADE, ...)
+--   auth_account       (id TEXT PK, "accountId", "providerId", "userId" -> auth_user ON DELETE CASCADE, password, OAuth tokens, ...)
+--   auth_verification  (id TEXT PK, identifier, value, "expiresAt", ...)
+
+ALTER TABLE users
+    ADD COLUMN auth_user_id TEXT UNIQUE REFERENCES auth_user(id) ON DELETE SET NULL,  -- NULL = profile not yet claimed
+    ADD COLUMN role VARCHAR(10) NOT NULL DEFAULT 'member' CHECK (role IN ('admin', 'member'));
+
+CREATE TABLE profile_claims (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash  TEXT NOT NULL UNIQUE,            -- sha256 hex of the token; the token itself is never stored
+    expires_at  TIMESTAMPTZ NOT NULL,            -- 14 days after creation
+    used_at     TIMESTAMPTZ,                     -- set when redeemed (single use)
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Internal migration tracking (managed by migrate.ts, not part of app schema)
 CREATE TABLE IF NOT EXISTS schema_migrations (
     filename    VARCHAR(255) PRIMARY KEY,
@@ -205,6 +226,25 @@ Body: { push_reminders_enabled?: boolean, reminder_hour?: number }
 → 200 User
 ```
 
+### Accounts & Authentication
+
+```
+ALL /api/auth/*                       # owned by Better Auth (sign-up/email, sign-in/email,
+                                      # sign-in/social, sign-out, get-session, callback/google, ...)
+GET /api/me
+→ { authUser: { id, email, name } | null, member: User | null }   # 200 with nulls when signed out
+GET /api/auth-config
+→ { google: boolean }                 # whether to show "Continue with Google"
+POST /api/claims/:token               # requires a session
+→ 200 { member: User }                # login now linked to that profile
+→ 401 signed out · 404 unknown token · 410 expired or already used · 409 login already linked to another profile
+POST /api/admin/claims                # admin PIN cookie required
+  body { user_id: uuid }
+→ 201 { url: "<BETTER_AUTH_URL>/claim/<token>" }   # 404 if the profile does not exist
+```
+
+`GET /api/admin/users` rows also carry `claimed: boolean` (`auth_user_id IS NOT NULL`).
+
 ## API Response Shapes
 
 ### PersonalDashboardResponse
@@ -246,6 +286,37 @@ Body: { push_reminders_enabled?: boolean, reminder_hour?: number }
   }
 }
 ```
+
+## Authentication
+
+Accounts are being rolled out in stages (plan: [docs/auth-plan.md](docs/auth-plan.md)). **PR 1** adds the identity layer and lets the existing family attach logins to their existing profiles. Nothing is enforced yet: the avatar picker at `/` still works and API routes still trust the request.
+
+**Identity vs profile.** [Better Auth](https://www.better-auth.com) (free, self-hosted, MIT) owns *identity*: `auth_user`, `auth_session`, `auth_account`, `auth_verification`, stored in the app's Postgres. Our `users` table remains the *profile and membership* record (display name, avatar, group, role) and is linked by `users.auth_user_id`. A login may have no profile and a profile may have no login (not yet claimed).
+
+**Sign-in methods.** Email + password always works (including in the iOS home-screen PWA). "Continue with Google" appears only when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are both set. Sessions last ~60 days. The session cookie is first-party because nginx serves the SPA and proxies `/api` from the same origin.
+
+**Claim flow** (moves an existing profile and its history onto a login):
+1. In the admin dashboard, **Users → Copy claim link** calls `POST /api/admin/claims`. A token (32 random bytes, base64url) is created; only its sha256 hash is stored, with a 14-day expiry.
+2. The person opens `/claim/<token>`, signs in or creates an account, and the client calls `POST /api/claims/<token>`.
+3. The server checks the token (unknown 404, expired or used 410), refuses if this login is already linked to a *different* profile (409, token not consumed), then consumes the token and sets `users.auth_user_id` in a single SQL statement.
+4. The client selects that profile and goes to `/dashboard`.
+
+Re-claiming a profile deliberately replaces its `auth_user_id`; it doubles as the "forgot password" fallback (issue a new link, attach a new login).
+
+**Server wiring.**
+- `server/src/auth/auth.ts`: `getAuth()` lazily builds the `betterAuth({...})` instance (pg pool, `modelName` renames, 60-day sessions, `trustedOrigins` from `BETTER_AUTH_URL` + `TRUSTED_ORIGINS`, Google only when configured, client IP taken from `X-Forwarded-For` skipping the private Caddy/nginx hops).
+- `app.ts` mounts `app.all('/api/auth/*', …)` **before** `express.json()` (Better Auth parses its own bodies).
+- `server/src/auth/currentMember.ts`: `getCurrentMember(req)` → `{ authUser, member }` (session via `auth.api.getSession`, then `users` by `auth_user_id`). This is the single seam route tests mock (`jest.mock('../../auth/currentMember')`).
+- `server/src/services/claimService.ts`: claim token create/redeem, and `syncAdminRole()`, an idempotent startup step that sets `role='admin'` for `ADMIN_USER_ID`.
+- `config.assertAuthConfig()` runs at startup: `BETTER_AUTH_SECRET` is required whenever `NODE_ENV` is not `development`/`test` (so staging and production fail fast with a clear message).
+
+**ESM-only dependency in a CommonJS server.** `better-auth` ships ESM only. `server/tsconfig.json` uses `module`/`moduleResolution` `node16` (output stays CommonJS because `package.json` has no `"type": "module"`), which preserves `await import('better-auth')` so it loads on any supported Node. Jest compiles to plain CommonJS (see `jest.config.js`), where `import()` becomes `require()` and `jest.mock` works. Docker and CI use Node 22.
+
+**Schema ownership.** `migrate.ts` is the only thing that changes the schema. `010_auth_tables.sql` mirrors what Better Auth expects; never run `better-auth migrate` against a real database.
+
+**Client.** `client/src/lib/authClient.ts` (`createAuthClient()` from `better-auth/react`, same-origin), `components/auth/AuthScreen.tsx` (sign in / create account / Google), `components/auth/ClaimPage.tsx` (route `/claim/:token`, lazy-loaded), `components/admin/ClaimLinkButton.tsx`.
+
+**Reverse proxy.** `client/nginx.conf` appends to `X-Forwarded-For` and forwards Caddy's `X-Forwarded-Proto`, so rate limiting sees real client IPs and cookies are marked Secure.
 
 ## Frequency Calculation Logic
 
@@ -419,6 +490,11 @@ Deploy jobs SSH into the server, reset `/opt/goals` to the deployed ref (`github
 | `VAPID_EMAIL` | — | Contact email sent with Web Push requests (e.g. `mailto:you@example.com`) |
 | `TZ` | `America/New_York` | Server timezone for reminder scheduling |
 | `ADMIN_PIN` | — | PIN required by `/api/admin/auth` for the admin dashboard |
+| `ADMIN_USER_ID` | — | Profile id of the family admin. Sets `users.role = 'admin'` on startup and receives challenge notifications |
+| `BETTER_AUTH_SECRET` | — | Signs sessions/cookies. **Required** unless `NODE_ENV` is `development`/`test`. Generate with `openssl rand -base64 32`; use a different value per environment |
+| `BETTER_AUTH_URL` | `http://localhost:5173` in development, otherwise unset | Public origin of the main app (e.g. `https://goals.ayhamhuq.com`; staging: `https://staging-goals.ayhamhuq.com`). Used for the Google callback URL, trusted origins, and the host of generated claim links. The admin dashboard is on a different hostname, so set this in every deployed environment |
+| `TRUSTED_ORIGINS` | — | Optional extra comma-separated origins allowed to call `/api/auth` (`http://localhost:5173` is added automatically in development) |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | — | Optional. Enables "Continue with Google". The server starts fine without them |
 
 ## Key Dependencies
 
@@ -429,6 +505,7 @@ Deploy jobs SSH into the server, reset `/opt/goals` to the deployed ref (`github
 - date-fns (date math in frequency calc)
 - web-push (Web Push / VAPID notifications)
 - node-cron (hourly reminder scheduler)
+- better-auth (accounts: email + password, Google OAuth, sessions; ESM-only, loaded via dynamic `import()`)
 - typescript, tsx (dev), ts-jest + jest + supertest (tests)
 
 ### Client
@@ -436,6 +513,7 @@ Deploy jobs SSH into the server, reset `/opt/goals` to the deployed ref (`github
 - @mui/material v5, @mui/icons-material, @emotion/react, @emotion/styled
 - @tanstack/react-query v5
 - axios
+- better-auth (`better-auth/react` client for sign-in / sign-up / session)
 - date-fns
 - Inter font (Google Fonts CDN)
 - PWA manifest + service worker (`public/sw.js`) for push notification support

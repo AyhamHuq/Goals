@@ -135,6 +135,27 @@ Environment variables (see `.env.example`):
 
 Google sign-in inside an iOS home-screen PWA redirects through Safari; email + password is the dependable fallback there.
 
+### Email (optional)
+
+Email adds **Forgot password?** (a reset link that works for one hour) and a verification email on sign-up. It is off by default and nothing depends on it: without it, "Forgot password?" tells people to ask their group admin for a new claim link, and sign-in never requires a verified address. Mail is sent through [Resend](https://resend.com) (free tier, 100 emails/day) with plain `fetch`, no SDK.
+
+| Variable | Notes |
+|----------|-------|
+| `RESEND_API_KEY` | Resend API key. Email is on only when this **and** `EMAIL_FROM` are set |
+| `EMAIL_FROM` | Sender, on a domain verified in Resend, e.g. `Family Goals <noreply@ayhamhuq.com>` |
+
+Without them the server just logs the recipient and subject of each email it would have sent (in development it also prints the text body, so you can click the reset link from the server console).
+
+Setup:
+
+1. Create a free account at [resend.com](https://resend.com) and open **Domains → Add Domain**. Enter `ayhamhuq.com` (a subdomain such as `mail.ayhamhuq.com` also works).
+2. Resend shows DNS records (a DKIM `TXT`, plus an SPF `TXT` and `MX` for the `send` subdomain). Add each one in the Cloudflare dashboard under **DNS → Records**, with the proxy **off** (grey cloud, "DNS only") and exactly the names and values Resend shows. Then click **Verify** in Resend (takes a few minutes).
+3. **API Keys → Create API Key** (permission *Sending access*, restricted to that domain). Copy it once.
+4. In GitHub, for both the `staging` and `production` environments (Settings → Environments): add the secret `RESEND_API_KEY` and the variable `EMAIL_FROM` (e.g. `Family Goals <noreply@ayhamhuq.com>`). The next deploy writes them to `/opt/goals/<env>/.env`.
+5. Locally, put both in `.env` and restart the server.
+
+Emailed links are built from `BETTER_AUTH_URL`, so make sure it is set correctly in each environment.
+
 ## Deployment
 
 The app runs on a single Hetzner CX23 server with two isolated environments — **staging** and **production** — sharing the same machine via Docker Compose project isolation. Production is served at `https://goals.ayhamhuq.com`.
@@ -201,6 +222,8 @@ The account settings are set per GitHub **environment** (`staging` and `producti
 | `BETTER_AUTH_URL` | variable | Required. `https://goals.ayhamhuq.com` / `https://staging-goals.ayhamhuq.com` |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | secrets | Optional (Google sign-in) |
 | `TRUSTED_ORIGINS`, `ADMIN_USER_ID` | variables | Optional |
+| `RESEND_API_KEY` | secret | Optional (forgot-password email, see [Email (optional)](#email-optional)) |
+| `EMAIL_FROM` | variable | Optional, needed together with `RESEND_API_KEY` |
 
 ## API
 

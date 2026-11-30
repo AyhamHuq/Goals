@@ -255,6 +255,7 @@ GET /api/me
 GET /api/auth-config
 → { google: boolean, quickLogin: boolean }   # whether to show "Continue with Google" / the "Try as…" row
 → with quickLogin on, also { demoAccounts: [{ display_name, email, avatar_color }], demoPassword }
+→ also { passwordReset: boolean }            # true when email is configured: the client offers "Forgot password?" by email
 POST /api/claims/:token               # requires a session
 → 200 { member: User }                # login now linked to that profile
 → 401 signed out · 404 unknown token · 410 expired or already used · 409 login already linked to another profile
@@ -340,6 +341,12 @@ Re-claiming a profile deliberately replaces its `auth_user_id`; it doubles as th
 - `config.quickLogin` is `true` only when `DEMO_SEED=true`, `SANDBOX=true` or `NODE_ENV=development`. Production and staging never have it on otherwise (covered by `config.test.ts`).
 - When on, the seed services and a startup step (`services/demoLoginService.ts`, `ensureDemoLogins()`) give every profile without a login a Better Auth email/password login `<name>@demo.local` (password `DEMO_PASSWORD`, default `demo-password`) through `auth.api.signUpEmail` and link it via `users.auth_user_id`. It is idempotent (profiles that already have a login are skipped; an existing demo login is reused, e.g. after a sandbox reset). The first seeded profile is made `admin`.
 - `GET /api/auth-config` then returns `quickLogin: true`, the `@demo.local` accounts and the shared password, and `AuthScreen` shows a **Try as…** avatar row that calls the normal `signIn.email`. There is still exactly one authorization path.
+
+**Email (optional, PR 5).** Forgot-password and email verification through [Resend](https://resend.com), off unless both `RESEND_API_KEY` and `EMAIL_FROM` are set (`config.emailEnabled`).
+- `services/emailService.ts`: `sendEmail({ to, subject, html, text })` posts to `https://api.resend.com/emails` with Node's global `fetch` (no SDK). When email is not configured it only logs the recipient and subject (and the text body when `NODE_ENV=development`, so reset links can be clicked from the console). It never throws: API errors and network failures are logged so a failed email cannot fail a request. `services/emailTemplates.ts` holds the branded "Reset your password" and "Verify your email" templates (HTML + text, colors from `client/src/theme/tokens.ts`).
+- `auth/auth.ts` wires Better Auth: `emailAndPassword.sendResetPassword` (token lifetime `resetPasswordTokenExpiresIn` = 1 hour), `emailVerification.sendVerificationEmail` with `sendOnSignUp: config.emailEnabled`, and `requireEmailVerification: false` so nobody is ever locked out.
+- **Reset flow.** `AuthScreen` → **Forgot password?** → `ForgotPasswordScreen`. With `passwordReset: true` it calls `authClient.requestPasswordReset({ email, redirectTo: '/reset-password' })` (Better Auth `POST /api/auth/request-password-reset`) and always answers "If an account exists, we've emailed a link", whether or not the address is known (it also treats server errors other than rate limiting as success). With `passwordReset: false` it says to ask the group admin for a new claim link (the previous fallback). The emailed link is `<BETTER_AUTH_URL>/api/auth/reset-password/<token>?callbackURL=%2Freset-password`, which Better Auth validates and redirects to `/reset-password?token=…` (or `?error=INVALID_TOKEN`). `ResetPasswordPage` (`/reset-password`, lazy, works signed out) asks for a new password twice (min 8 characters), calls `authClient.resetPassword({ newPassword, token })`, then returns to `/` with a "Password updated" notice (passed as router state to `AuthScreen`). Invalid or expired links show an explanation and a way back to sign-in.
+- Google-only users never need a reset. Without email configured, re-issuing a claim link remains the way to recover a login.
 
 **ESM-only dependency in a CommonJS server.** `better-auth` ships ESM only. `server/tsconfig.json` uses `module`/`moduleResolution` `node16` (output stays CommonJS because `package.json` has no `"type": "module"`), which preserves `await import('better-auth')` so it loads on any supported Node. Jest compiles to plain CommonJS (see `jest.config.js`), where `import()` becomes `require()` and `jest.mock` works. Docker and CI use Node 22.
 
@@ -529,6 +536,8 @@ Deploy jobs SSH into the server, reset `/opt/goals` to the deployed ref (`github
 | `DEMO_SEED` | — | `true` for the public demo (`docker-compose.demo.yml`): seeds fake users and turns on quick login |
 | `SANDBOX` | — | `true` for the sandbox (`docker-compose.sandbox.yml`, `./dev.sh`): enables `/api/sandbox/reset` and turns on quick login |
 | `DEMO_PASSWORD` | `demo-password` | Shared password of the `<name>@demo.local` quick-login accounts. Only used when quick login is on |
+| `RESEND_API_KEY` | — | Optional. Resend API key for forgot-password / verification email. Email is on only when this and `EMAIL_FROM` are both set |
+| `EMAIL_FROM` | — | Optional. Sender on a Resend-verified domain, e.g. `Family Goals <noreply@ayhamhuq.com>` |
 
 ## Key Dependencies
 

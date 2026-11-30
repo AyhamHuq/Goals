@@ -146,6 +146,7 @@ Goals/
 | 11 | PWA push notifications — replaced Twilio SMS with Web Push (VAPID, service worker, push_subscriptions, custom DNS + Caddy HTTPS) | ✅ Done |
 | 12 | Admin dashboard — hostname-gated admin UI and `/api/admin/*` analytics protected by `ADMIN_PIN` | ✅ Done |
 | 13 | Accounts — PR 1: Better Auth + profile claiming (identity tables, `/api/me`, claim links, `/claim/:token`). PR 2: sessions enforced on every route (`requireMember`, group-scoped reads, ownership in SQL, CORS allowlist, `GET /api/admin/groups`), avatar picker replaced by sign-in with one-tap demo accounts, Sign out. PRs 3-5 in [docs/auth-plan.md](docs/auth-plan.md) | 🚧 In progress |
+| 13 (PR 5) | Optional email via Resend — forgot-password (`ForgotPasswordScreen`, `/reset-password`) and verification email on sign-up; `emailService`, `RESEND_API_KEY` / `EMAIL_FROM`, `passwordReset` flag in `GET /api/auth-config`. Off by default: without it "Forgot password?" points to a new claim link | 🚧 In progress |
 
 ## Verification
 

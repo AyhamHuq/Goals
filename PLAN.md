@@ -167,7 +167,7 @@ Goals/
 
 ## Future Enhancements (V2+)
 
-- Authentication (OAuth/email+password)
+- Authentication (OAuth/email+password) — in progress, see [docs/auth-plan.md](docs/auth-plan.md)
 - ~~Twilio SMS notifications~~ ✅ Replaced by PWA Web Push — `pushService.ts`, `reminderService.ts`, node-cron scheduler, `push_subscriptions` table
 - ~~Streak tracking~~ ✅ Implemented — `streakService.ts`, driven by `daily_completions` table; retroactive repair supported
 - ~~Day-focused navigation~~ ✅ Implemented — day navigator in TopAppBar replaces month picker; dashboard filtered by selected day; "Done for today" button

@@ -1,8 +1,8 @@
 name: CI
 
 on:
+  # Any base branch, so stacked PRs (feat/b -> feat/a) get CI too.
   pull_request:
-    branches: [main]
   push:
     branches: [main]
 
@@ -184,7 +184,8 @@ jobs:
   deploy-staging:
     name: Deploy to staging
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
+    # Only PRs into main deploy: staging is a single shared stack, so a stacked PR must not take it over.
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
     environment: staging
     steps:
       - name: Deploy staging via SSH

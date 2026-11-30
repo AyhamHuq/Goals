@@ -101,6 +101,7 @@ describe('AuthScreen', () => {
   });
 
   it('shows the Google button when configured and sends the user back to callbackURL', async () => {
+    window.history.replaceState({}, '', '/claim/abc');
     getAuthConfig.mockResolvedValue({ google: true });
     signInSocial.mockResolvedValue({});
     render(<AuthScreen callbackURL="/claim/abc" />);
@@ -108,7 +109,47 @@ describe('AuthScreen', () => {
     const google = await screen.findByRole('button', { name: /continue with google/i });
     await userEvent.click(google);
 
-    expect(signInSocial).toHaveBeenCalledWith({ provider: 'google', callbackURL: '/claim/abc' });
+    // Failures come back to this same page rather than Better Auth's bare error page
+    expect(signInSocial).toHaveBeenCalledWith({
+      provider: 'google',
+      callbackURL: '/claim/abc',
+      errorCallbackURL: '/claim/abc',
+    });
+  });
+});
+
+describe('AuthScreen Google sign-in errors', () => {
+  beforeEach(() => {
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('explains an email that already has a password login, and clears it from the URL', () => {
+    window.history.replaceState({}, '', '/join/ABCD2345?error=account_not_linked&error_description=x');
+    render(<AuthScreen />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/already has an account with a password/i);
+    expect(window.location.pathname).toBe('/join/ABCD2345');
+    expect(window.location.search).toBe('');
+  });
+
+  it('says so when the user cancels on Google', () => {
+    window.history.replaceState({}, '', '/?error=access_denied');
+    render(<AuthScreen />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/cancelled/i);
+  });
+
+  it('falls back to a general message for other codes', () => {
+    window.history.replaceState({}, '', '/?error=unable_to_get_user_info');
+    render(<AuthScreen />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/didn't work/i);
+  });
+
+  it('shows nothing without an error code', () => {
+    render(<AuthScreen />);
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });
 

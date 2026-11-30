@@ -14,6 +14,7 @@ import GoogleIcon from '@mui/icons-material/Google';
 import AuthShell from './AuthShell';
 import DemoAccountPicker from './DemoAccountPicker';
 import ForgotPasswordScreen from './ForgotPasswordScreen';
+import { takeOAuthError } from './oauthErrors';
 import { COLORS } from '../../theme/tokens';
 import { authClient } from '../../lib/authClient';
 import { DemoAccount, getAuthConfig } from '../../api/auth';
@@ -51,7 +52,8 @@ export default function AuthScreen({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // A failed Google sign-in lands back here with ?error=<code>
+  const [error, setError] = useState<string | null>(takeOAuthError);
   const [googleEnabled, setGoogleEnabled] = useState(false);
   const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>([]);
   const [demoPassword, setDemoPassword] = useState('');
@@ -109,8 +111,13 @@ export default function AuthScreen({
     setBusy(true);
     setError(null);
     try {
-      // Redirects away on success, so there is nothing to do afterwards.
-      await authClient.signIn.social({ provider: 'google', callbackURL });
+      // Redirects away on success, so there is nothing to do afterwards. On failure Better Auth
+      // sends the browser back to this same page with ?error=<code> instead of its own error page.
+      await authClient.signIn.social({
+        provider: 'google',
+        callbackURL,
+        errorCallbackURL: window.location.pathname,
+      });
     } catch {
       setError('Could not start Google sign-in. Try email and password instead.');
       setBusy(false);

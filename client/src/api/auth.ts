@@ -10,6 +10,8 @@ export interface DemoAccount {
 
 export interface AuthConfig {
   google: boolean;
+  /** The server can email password reset links (Resend is configured). */
+  passwordReset?: boolean;
   /** One-tap demo sign-in is on (demo, sandbox, local dev). */
   quickLogin?: boolean;
   demoAccounts?: DemoAccount[];

@@ -1,5 +1,5 @@
 import React, { lazy, Suspense } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import AuthScreen from './components/auth/AuthScreen';
 import OnboardingScreen from './components/groups/OnboardingScreen';
 import PendingApprovalScreen from './components/groups/PendingApprovalScreen';
@@ -29,6 +29,7 @@ const AdminGroups = lazy(() => import('./components/admin/AdminGroups'));
 // Auth screens pull in the Better Auth client, so keep them out of the main bundle
 const ClaimPage = lazy(() => import('./components/auth/ClaimPage'));
 const JoinPage = lazy(() => import('./components/groups/JoinPage'));
+const ResetPasswordPage = lazy(() => import('./components/auth/ResetPasswordPage'));
 
 const isAdminSubdomain = isAdminHostname(window.location.hostname);
 
@@ -63,8 +64,12 @@ function AdminApp() {
  */
 function Home() {
   const { authLoading, authUser, selectedUser, pendingRequest, refreshMe } = useUserContext();
+  // e.g. { notice: 'Password updated...' } handed over by the reset-password page
+  const location = useLocation() as { state: { notice?: string } | null };
   if (authLoading) return <PageLoader />;
-  if (!authUser) return <AuthScreen onSuccess={() => void refreshMe()} />;
+  if (!authUser) {
+    return <AuthScreen notice={location.state?.notice} onSuccess={() => void refreshMe()} />;
+  }
   if (selectedUser) return <Navigate to="/dashboard" replace />;
   if (pendingRequest) return <PendingApprovalScreen />;
   // An invite link opened earlier in this tab (before signing in) pre-fills the join step
@@ -96,6 +101,15 @@ function MainApp() {
         element={
           <Suspense fallback={<PageLoader />}>
             <JoinPage />
+          </Suspense>
+        }
+      />
+      {/* Works in every auth state: the emailed link is opened signed out, often on another device */}
+      <Route
+        path="/reset-password"
+        element={
+          <Suspense fallback={<PageLoader />}>
+            <ResetPasswordPage />
           </Suspense>
         }
       />

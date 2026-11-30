@@ -13,6 +13,8 @@ import {
 import GoogleIcon from '@mui/icons-material/Google';
 import AuthShell from './AuthShell';
 import DemoAccountPicker from './DemoAccountPicker';
+import ForgotPasswordScreen from './ForgotPasswordScreen';
+import { COLORS } from '../../theme/tokens';
 import { authClient } from '../../lib/authClient';
 import { DemoAccount, getAuthConfig } from '../../api/auth';
 
@@ -29,6 +31,8 @@ interface AuthScreenProps {
   /** Show the "Try as..." row when the server offers demo accounts (not wanted on /claim). */
   showDemoAccounts?: boolean;
   onSuccess?: () => void;
+  /** One-off success message above the form (e.g. after a password reset). */
+  notice?: string;
 }
 
 export default function AuthScreen({
@@ -38,8 +42,11 @@ export default function AuthScreen({
   defaultMode = 'signin',
   showDemoAccounts = true,
   onSuccess,
+  notice,
 }: AuthScreenProps) {
   const [mode, setMode] = useState<Mode>(defaultMode);
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [passwordReset, setPasswordReset] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -55,6 +62,7 @@ export default function AuthScreen({
       .then((cfg) => {
         if (cancelled) return;
         setGoogleEnabled(cfg.google);
+        setPasswordReset(Boolean(cfg.passwordReset));
         if (cfg.quickLogin && cfg.demoAccounts?.length && cfg.demoPassword) {
           setDemoAccounts(cfg.demoAccounts);
           setDemoPassword(cfg.demoPassword);
@@ -135,6 +143,10 @@ export default function AuthScreen({
     setError(null);
   };
 
+  if (forgotOpen) {
+    return <ForgotPasswordScreen passwordReset={passwordReset} onBack={() => setForgotOpen(false)} />;
+  }
+
   return (
     <AuthShell title={title} subtitle={subtitle}>
       <Paper
@@ -162,6 +174,11 @@ export default function AuthScreen({
           noValidate
           sx={{ p: 2.5, display: 'grid', gap: 2 }}
         >
+          {notice && !error && (
+            <Alert severity="success" role="status">
+              {notice}
+            </Alert>
+          )}
           {error && (
             <Alert severity="error" role="alert">
               {error}
@@ -198,6 +215,18 @@ export default function AuthScreen({
             fullWidth
             required
           />
+          {!isSignUp && (
+            <Box sx={{ mt: -1, display: 'flex', justifyContent: 'flex-end' }}>
+              <Button
+                variant="text"
+                size="small"
+                onClick={() => setForgotOpen(true)}
+                sx={{ fontWeight: 700, color: COLORS.primary }}
+              >
+                Forgot password?
+              </Button>
+            </Box>
+          )}
 
           <Button
             type="submit"

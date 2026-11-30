@@ -6,7 +6,7 @@ import { validate } from '../middleware/validate';
 const router = Router();
 
 const createProgressSchema = z.object({
-  goal_id: z.string().uuid(),
+  goal_id: z.guid(),
   value: z.number(),
   logged_for: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'logged_for must be YYYY-MM-DD'),
   note: z.string().max(500).optional(),

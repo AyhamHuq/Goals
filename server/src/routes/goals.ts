@@ -7,8 +7,8 @@ const router = Router();
 
 const createGoalSchema = z
   .object({
-    user_id: z.string().uuid(),
-    category_id: z.string().uuid().optional(),
+    user_id: z.guid(),
+    category_id: z.guid().optional(),
     period_key: z.string().regex(/^\d{4}-\d{2}$/),
     title: z.string().max(255).default(''),
     target_value: z.number().positive(),
@@ -29,11 +29,11 @@ const updateGoalSchema = z.object({
   frequency_type: z.enum(['total', 'daily', 'weekly']).optional(),
   goal_type: z.enum(['accumulation', 'measurement']).optional(),
   start_value: z.number().positive().nullable().optional(),
-  category_id: z.string().uuid().nullable().optional(),
+  category_id: z.guid().nullable().optional(),
 });
 
 const copyGoalsSchema = z.object({
-  user_id: z.string().uuid(),
+  user_id: z.guid(),
   from_period_key: z.string().regex(/^\d{4}-\d{2}$/),
   to_period_key: z.string().regex(/^\d{4}-\d{2}$/),
 });

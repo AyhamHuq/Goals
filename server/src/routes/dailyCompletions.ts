@@ -6,7 +6,7 @@ import { validate } from '../middleware/validate';
 const router = Router();
 
 const createSchema = z.object({
-  user_id: z.string().uuid(),
+  user_id: z.guid(),
   completed_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 });
 

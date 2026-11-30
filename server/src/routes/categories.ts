@@ -6,7 +6,7 @@ import { validate } from '../middleware/validate';
 const router = Router();
 
 const createCategorySchema = z.object({
-  group_id: z.string().uuid(),
+  group_id: z.guid(),
   name: z.string().min(1).max(100),
   icon: z.string().max(50).optional(),
 });

@@ -36,6 +36,21 @@ router.get('/check', (_req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
+// GET /api/admin/groups — every group, for pickers (the admin host has no member session)
+router.get('/groups', async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT g.id, g.name, COUNT(u.id)::int AS member_count
+       FROM groups g LEFT JOIN users u ON u.group_id = g.id
+       GROUP BY g.id, g.name, g.created_at
+       ORDER BY g.created_at ASC, g.name ASC`,
+    );
+    res.json(rows);
+  } catch (err) {
+    next(err);
+  }
+});
+
 // GET /api/admin/overview?from=YYYY-MM-DD&to=YYYY-MM-DD
 router.get('/overview', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {

@@ -1,20 +1,23 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { pool } from '../db/pool';
 import { getPersonalDashboard } from '../services/dashboardService';
+import { memberOf } from '../middleware/requireAuth';
+import { resolveReadableUserId } from '../services/accessService';
 
 const router = Router();
 
-// GET /api/history?user_id= — returns distinct period_keys sorted desc
+// GET /api/history?user_id= — returns distinct period_keys sorted desc.
+// user_id defaults to me; anyone in my group is readable.
 router.get('/', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { user_id } = req.query;
-    if (!user_id || typeof user_id !== 'string') {
-      res.status(400).json({ error: 'user_id query parameter is required' });
+    const userId = await resolveReadableUserId(memberOf(req), req.query.user_id);
+    if (!userId) {
+      res.status(404).json({ error: 'User not found' });
       return;
     }
     const result = await pool.query(
       `SELECT DISTINCT period_key FROM goals WHERE user_id = $1 ORDER BY period_key DESC`,
-      [user_id],
+      [userId],
     );
     res.json(result.rows.map((r: { period_key: string }) => r.period_key));
   } catch (err) {
@@ -26,12 +29,12 @@ router.get('/', async (req: Request, res: Response, next: NextFunction): Promise
 router.get('/:period_key', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { period_key } = req.params;
-    const { user_id } = req.query;
-    if (!user_id || typeof user_id !== 'string') {
-      res.status(400).json({ error: 'user_id query parameter is required' });
+    const userId = await resolveReadableUserId(memberOf(req), req.query.user_id);
+    if (!userId) {
+      res.status(404).json({ error: 'User not found' });
       return;
     }
-    const data = await getPersonalDashboard(user_id, period_key);
+    const data = await getPersonalDashboard(userId, period_key);
     res.json(data);
   } catch (err) {
     next(err);

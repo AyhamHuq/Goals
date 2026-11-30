@@ -1,4 +1,5 @@
 import { pool } from '../db/pool';
+import { ensureDemoLogins } from './demoLoginService';
 
 // Seeded pseudo-random number generator for reproducible demo data
 function mulberry32(seed: number) {
@@ -51,9 +52,9 @@ export async function seedDemoDatabase(): Promise<void> {
     const userIds: string[] = [];
     for (let i = 0; i < names.length; i++) {
       const res = await client.query<{ id: string }>(
-        `INSERT INTO users (group_id, display_name, avatar_color, sort_order)
-         VALUES ($1, $2, $3, $4) RETURNING id`,
-        [groupId, names[i], palette[i % palette.length], i]
+        `INSERT INTO users (group_id, display_name, avatar_color, sort_order, role)
+         VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+        [groupId, names[i], palette[i % palette.length], i, i === 0 ? 'admin' : 'member']
       );
       userIds.push(res.rows[0].id);
     }
@@ -377,4 +378,7 @@ export async function seedDemoDatabase(): Promise<void> {
   } finally {
     client.release();
   }
+
+  // Demo, sandbox and local dev: give the seeded profiles real one-tap logins (no-op elsewhere)
+  await ensureDemoLogins();
 }

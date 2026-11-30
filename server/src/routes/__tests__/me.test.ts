@@ -5,6 +5,8 @@ import { config } from '../../config';
 jest.mock('../../db/pool', () => ({
   pool: { query: jest.fn() },
 }));
+import { pool } from '../../db/pool';
+const mockQuery = pool.query as jest.Mock;
 jest.mock('../../auth/currentMember', () => ({
   getCurrentMember: jest.fn(),
 }));
@@ -60,10 +62,19 @@ describe('GET /api/me', () => {
 });
 
 describe('GET /api/auth-config', () => {
-  const original = { id: config.googleClientId, secret: config.googleClientSecret };
+  const original = {
+    id: config.googleClientId,
+    secret: config.googleClientSecret,
+    quickLogin: config.quickLogin,
+  };
+  beforeEach(() => {
+    config.quickLogin = false;
+    mockQuery.mockReset();
+  });
   afterEach(() => {
     config.googleClientId = original.id;
     config.googleClientSecret = original.secret;
+    config.quickLogin = original.quickLogin;
   });
 
   it('reports google disabled when no credentials are configured', async () => {
@@ -71,20 +82,46 @@ describe('GET /api/auth-config', () => {
     config.googleClientSecret = '';
     const res = await request(app).get('/api/auth-config');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ google: false });
+    expect(res.body).toEqual({ google: false, quickLogin: false });
   });
 
   it('reports google disabled when only one credential is set', async () => {
     config.googleClientId = 'id';
     config.googleClientSecret = '';
     const res = await request(app).get('/api/auth-config');
-    expect(res.body).toEqual({ google: false });
+    expect(res.body).toEqual({ google: false, quickLogin: false });
   });
 
   it('reports google enabled when both credentials are set', async () => {
     config.googleClientId = 'id';
     config.googleClientSecret = 'secret';
     const res = await request(app).get('/api/auth-config');
-    expect(res.body).toEqual({ google: true });
+    expect(res.body).toEqual({ google: true, quickLogin: false });
+  });
+
+  it('works without a session and never touches the database when quickLogin is off', async () => {
+    const res = await request(app).get('/api/auth-config');
+    expect(res.status).toBe(200);
+    expect(res.body.demoAccounts).toBeUndefined();
+    expect(res.body.demoPassword).toBeUndefined();
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  it('lists the demo accounts and password when quickLogin is on', async () => {
+    config.quickLogin = true;
+    const accounts = [
+      { display_name: 'Alex', email: 'alex@demo.local', avatar_color: '#1976d2' },
+      { display_name: 'Jordan', email: 'jordan@demo.local', avatar_color: '#388e3c' },
+    ];
+    mockQuery.mockResolvedValueOnce({ rows: accounts });
+    const res = await request(app).get('/api/auth-config');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      google: false,
+      quickLogin: true,
+      demoAccounts: accounts,
+      demoPassword: config.demoPassword,
+    });
+    expect(mockQuery.mock.calls[0][1]).toEqual(['%@demo.local']);
   });
 });

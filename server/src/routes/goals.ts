@@ -2,12 +2,16 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { pool } from '../db/pool';
 import { validate } from '../middleware/validate';
+import { memberOf } from '../middleware/requireAuth';
+import { categoryInMyGroup, resolveReadableUserId } from '../services/accessService';
 
 const router = Router();
 
+// user_id is accepted (old clients still send it) but ignored: goals are always created for
+// the signed-in member.
 const createGoalSchema = z
   .object({
-    user_id: z.guid(),
+    user_id: z.string().optional(),
     category_id: z.guid().optional(),
     period_key: z.string().regex(/^\d{4}-\d{2}$/),
     title: z.string().max(255).default(''),
@@ -33,21 +37,22 @@ const updateGoalSchema = z.object({
 });
 
 const copyGoalsSchema = z.object({
-  user_id: z.guid(),
+  user_id: z.string().optional(), // ignored, see createGoalSchema
   from_period_key: z.string().regex(/^\d{4}-\d{2}$/),
   to_period_key: z.string().regex(/^\d{4}-\d{2}$/),
 });
 
-// GET /api/goals?user_id=&period_key=
+// GET /api/goals?user_id=&period_key= — user_id defaults to me; anyone in my group is readable
 router.get('/', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { user_id, period_key } = req.query;
-    if (!user_id || typeof user_id !== 'string') {
-      res.status(400).json({ error: 'user_id query parameter is required' });
-      return;
-    }
+    const { period_key } = req.query;
     if (!period_key || typeof period_key !== 'string') {
       res.status(400).json({ error: 'period_key query parameter is required' });
+      return;
+    }
+    const userId = await resolveReadableUserId(memberOf(req), req.query.user_id);
+    if (!userId) {
+      res.status(404).json({ error: 'User not found' });
       return;
     }
     const result = await pool.query(
@@ -56,7 +61,7 @@ router.get('/', async (req: Request, res: Response, next: NextFunction): Promise
        LEFT JOIN categories c ON g.category_id = c.id
        WHERE g.user_id = $1 AND g.period_key = $2
        ORDER BY g.created_at ASC`,
-      [user_id, period_key],
+      [userId, period_key],
     );
     res.json(result.rows);
   } catch (err) {
@@ -70,13 +75,13 @@ router.post(
   validate(copyGoalsSchema),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const { user_id, from_period_key, to_period_key } =
-        req.body as z.infer<typeof copyGoalsSchema>;
+      const { from_period_key, to_period_key } = req.body as z.infer<typeof copyGoalsSchema>;
+      const me = memberOf(req);
 
-      // Fetch goals from source period
+      // Fetch my goals from the source period
       const source = await pool.query(
         `SELECT * FROM goals WHERE user_id = $1 AND period_key = $2 AND is_archived = FALSE`,
-        [user_id, from_period_key],
+        [me.id, from_period_key],
       );
 
       const goals = source.rows;
@@ -87,7 +92,7 @@ router.post(
           `INSERT INTO goals (user_id, category_id, period_key, title, target_value, unit, frequency_type, goal_type, start_value)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
           [
-            goal.user_id,
+            me.id,
             goal.category_id,
             to_period_key,
             goal.title,
@@ -114,13 +119,18 @@ router.post(
   validate(createGoalSchema),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const { user_id, category_id, period_key, title, target_value, unit, frequency_type, goal_type, start_value } =
+      const { category_id, period_key, title, target_value, unit, frequency_type, goal_type, start_value } =
         req.body as z.infer<typeof createGoalSchema>;
+      const me = memberOf(req);
+      if (category_id && !(await categoryInMyGroup(me, category_id))) {
+        res.status(400).json({ error: 'Unknown category' });
+        return;
+      }
       const result = await pool.query(
         `INSERT INTO goals (user_id, category_id, period_key, title, target_value, unit, frequency_type, goal_type, start_value)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          RETURNING *`,
-        [user_id, category_id ?? null, period_key, title, target_value, unit, frequency_type, goal_type, start_value ?? null],
+        [me.id, category_id ?? null, period_key, title, target_value, unit, frequency_type, goal_type, start_value ?? null],
       );
       res.status(201).json(result.rows[0]);
     } catch (err) {
@@ -129,13 +139,14 @@ router.post(
   },
 );
 
-// PUT /api/goals/:id
+// PUT /api/goals/:id — only my own goals
 router.put(
   '/:id',
   validate(updateGoalSchema),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { id } = req.params;
+      const me = memberOf(req);
       const fields = req.body as z.infer<typeof updateGoalSchema>;
 
       const setClauses: string[] = [];
@@ -167,6 +178,10 @@ router.put(
         values.push(fields.start_value);
       }
       if (fields.category_id !== undefined) {
+        if (fields.category_id !== null && !(await categoryInMyGroup(me, fields.category_id))) {
+          res.status(400).json({ error: 'Unknown category' });
+          return;
+        }
         setClauses.push(`category_id = $${paramIdx++}`);
         values.push(fields.category_id);
       }
@@ -177,10 +192,11 @@ router.put(
       }
 
       setClauses.push(`updated_at = NOW()`);
-      values.push(id);
+      values.push(id, me.id);
 
       const result = await pool.query(
-        `UPDATE goals SET ${setClauses.join(', ')} WHERE id = $${paramIdx} RETURNING *`,
+        `UPDATE goals SET ${setClauses.join(', ')}
+         WHERE id = $${paramIdx} AND user_id = $${paramIdx + 1} RETURNING *`,
         values,
       );
 
@@ -195,11 +211,14 @@ router.put(
   },
 );
 
-// DELETE /api/goals/:id
+// DELETE /api/goals/:id — only my own goals
 router.delete('/:id', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { id } = req.params;
-    const result = await pool.query('DELETE FROM goals WHERE id = $1 RETURNING id', [id]);
+    const result = await pool.query(
+      'DELETE FROM goals WHERE id = $1 AND user_id = $2 RETURNING id',
+      [id, memberOf(req).id],
+    );
     if (result.rows.length === 0) {
       res.status(404).json({ error: 'Goal not found' });
       return;

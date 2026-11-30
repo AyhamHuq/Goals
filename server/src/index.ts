@@ -8,6 +8,7 @@ import { seedDatabase } from './services/seedService';
 import { sendDailyReminders } from './services/reminderService';
 import { transitionExpiredChallenges } from './services/challengeService';
 import { syncAdminRole } from './services/claimService';
+import { ensureDemoLogins } from './services/demoLoginService';
 
 async function start() {
   assertAuthConfig(); // fail fast with a clear message rather than on the first sign-in
@@ -26,6 +27,9 @@ async function start() {
       console.log('Database seeded.');
     }
   }
+
+  // Profiles that predate quick sign-in (an existing demo, sandbox or dev database) get logins too
+  await ensureDemoLogins();
 
   // Run push reminder check every hour at :00
   cron.schedule('0 * * * *', async () => {

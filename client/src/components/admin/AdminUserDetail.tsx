@@ -14,18 +14,20 @@ import TimeRangeFilter, { daysAgo, today } from './shared/TimeRangeFilter';
 import CalendarHeatmap from './charts/CalendarHeatmap';
 import { TrendLineChart } from './charts/TrendChart';
 import { useAdminUserDetail, useAdminHeatmap } from '../../hooks/useAdmin';
+import { useAdminGroup } from '../../hooks/useAdminGroup';
 import type { TimeRange, TrendPoint } from '../../types/admin';
 
 export default function AdminUserDetail() {
   const { id = '' } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { groupId, withGroup } = useAdminGroup();
   const [range, setRange] = useState<TimeRange>('1y');
   const [from, setFrom] = useState(() => daysAgo(365));
   const [to, setTo] = useState(today);
   const year = new Date().getFullYear();
 
-  const { data, isLoading } = useAdminUserDetail(id, from, to);
-  const { data: heatmap } = useAdminHeatmap(year, id);
+  const { data, isLoading } = useAdminUserDetail(id, from, to, groupId);
+  const { data: heatmap } = useAdminHeatmap(year, id, groupId);
 
   const activityAsTrend: TrendPoint[] = (data?.activityByDay ?? []).map(d => ({
     date: d.date,
@@ -39,7 +41,7 @@ export default function AdminUserDetail() {
   return (
     <Box>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
-        <IconButton onClick={() => navigate('/users')} size="small">
+        <IconButton onClick={() => navigate(withGroup('/users'))} size="small">
           <ArrowBack />
         </IconButton>
         <Typography variant="h5" fontWeight={700}>User Detail</Typography>
@@ -63,6 +65,9 @@ export default function AdminUserDetail() {
             </Avatar>
             <Box sx={{ flex: 1 }}>
               <Typography variant="h6" fontWeight={700}>{data.user.display_name}</Typography>
+              {data.user.group_name && (
+                <Typography variant="caption" color="text.secondary" display="block">{data.user.group_name}</Typography>
+              )}
               <Typography variant="body2" color="text.secondary">
                 Joined {format(new Date(data.user.created_at), 'MMM d, yyyy')}
                 {data.user.last_active_at && ` · Last active ${formatDistanceToNow(new Date(data.user.last_active_at), { addSuffix: true })}`}
@@ -186,7 +191,7 @@ export default function AdminUserDetail() {
                   <TableRow
                     key={goal.id}
                     hover
-                    onClick={() => navigate(`/goals/${goal.id}`)}
+                    onClick={() => navigate(withGroup(`/goals/${goal.id}`))}
                     sx={{ cursor: 'pointer', opacity: goal.is_archived ? 0.5 : 1 }}
                   >
                     <TableCell>

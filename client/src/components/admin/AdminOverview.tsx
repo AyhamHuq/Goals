@@ -10,6 +10,7 @@ import TimeRangeFilter, { daysAgo, today } from './shared/TimeRangeFilter';
 import { TrendLineChart } from './charts/TrendChart';
 import CalendarHeatmap from './charts/CalendarHeatmap';
 import { useAdminOverview, useAdminTrends, useAdminHeatmap } from '../../hooks/useAdmin';
+import { useAdminGroup } from '../../hooks/useAdminGroup';
 import type { TimeRange } from '../../types/admin';
 
 export default function AdminOverview() {
@@ -18,10 +19,11 @@ export default function AdminOverview() {
   const [to, setTo] = useState(today);
   const [granularity, setGranularity] = useState<'day' | 'week' | 'month'>('day');
   const year = new Date().getFullYear();
+  const { groupId } = useAdminGroup();
 
-  const { data: overview, isLoading: overviewLoading } = useAdminOverview(from, to);
-  const { data: trends, isLoading: trendsLoading } = useAdminTrends(from, to, granularity);
-  const { data: heatmap } = useAdminHeatmap(year);
+  const { data: overview, isLoading: overviewLoading } = useAdminOverview(from, to, groupId);
+  const { data: trends, isLoading: trendsLoading } = useAdminTrends(from, to, granularity, groupId);
+  const { data: heatmap } = useAdminHeatmap(year, undefined, groupId);
 
   const handleRangeChange = (r: TimeRange, f: string, t: string) => {
     setRange(r);

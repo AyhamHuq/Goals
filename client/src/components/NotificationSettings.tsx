@@ -55,7 +55,7 @@ export default function NotificationSettings({ open, onClose, user }: Props) {
         const vapidKey = await getVapidPublicKey();
         const subscription = await subscribeToPush(swReg, vapidKey);
         if (!subscription) { setToggling(false); return; }
-        await subscribeUser(user.id, subscription);
+        await subscribeUser(subscription);
         setEnabled(true);
         mutate({ id: user.id, prefs: { push_reminders_enabled: true } });
       } else {

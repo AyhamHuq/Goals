@@ -1,29 +1,45 @@
 import request from 'supertest';
 import { app } from '../../app';
 
-// Mock the pool module
 jest.mock('../../db/pool', () => ({
   pool: { query: jest.fn() },
 }));
+jest.mock('../../auth/currentMember', () => ({ getCurrentMember: jest.fn() }));
 
 import { pool } from '../../db/pool';
+import { mockMember, ME_ID, MY_GROUP_ID, TEAMMATE_ID } from '../../test/auth';
+
 const mockQuery = pool.query as jest.Mock;
 
 beforeEach(() => {
   mockQuery.mockReset();
+  mockMember();
 });
 
 describe('GET /api/users', () => {
-  it('returns list of users ordered by sort_order', async () => {
+  it('returns the members of my group ordered by sort_order', async () => {
     const users = [
-      { id: 'uuid-1', display_name: 'Alice', sort_order: 0 },
-      { id: 'uuid-2', display_name: 'Bob', sort_order: 1 },
+      { id: ME_ID, display_name: 'Alice', sort_order: 0 },
+      { id: TEAMMATE_ID, display_name: 'Bob', sort_order: 1 },
     ];
     mockQuery.mockResolvedValueOnce({ rows: users });
 
     const res = await request(app).get('/api/users');
     expect(res.status).toBe(200);
     expect(res.body).toEqual(users);
+    expect(mockQuery.mock.calls[0][1]).toEqual([MY_GROUP_ID]);
+  });
+
+  it('does not select auth_user_id', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [] });
+    await request(app).get('/api/users');
+    expect(mockQuery.mock.calls[0][0]).not.toMatch(/auth_user_id/);
+  });
+
+  it('ignores a group_id query param (always my group)', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [] });
+    await request(app).get('/api/users?group_id=99999999-9999-4999-8999-999999999999');
+    expect(mockQuery.mock.calls[0][1]).toEqual([MY_GROUP_ID]);
   });
 
   it('returns empty array when no users', async () => {
@@ -35,53 +51,59 @@ describe('GET /api/users', () => {
 });
 
 describe('PATCH /api/users/:id/touch', () => {
-  it('updates last_active_at and returns updated user', async () => {
-    const user = { id: 'uuid-1', last_active_at: new Date().toISOString() };
+  it('updates last_active_at for me', async () => {
+    const user = { id: ME_ID, last_active_at: new Date().toISOString() };
     mockQuery.mockResolvedValueOnce({ rows: [user] });
 
-    const res = await request(app).patch('/api/users/uuid-1/touch');
+    const res = await request(app).patch(`/api/users/${ME_ID}/touch`);
     expect(res.status).toBe(200);
-    expect(res.body.id).toBe('uuid-1');
+    expect(res.body.id).toBe(ME_ID);
+    expect(mockQuery.mock.calls[0][1]).toEqual([ME_ID]);
   });
 
-  it('returns 404 when user not found', async () => {
+  it("returns 404 for someone else's id without touching the database", async () => {
+    const res = await request(app).patch(`/api/users/${TEAMMATE_ID}/touch`);
+    expect(res.status).toBe(404);
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  it('returns 404 when my row has gone', async () => {
     mockQuery.mockResolvedValueOnce({ rows: [] });
-    const res = await request(app).patch('/api/users/nonexistent/touch');
+    const res = await request(app).patch(`/api/users/${ME_ID}/touch`);
     expect(res.status).toBe(404);
   });
 });
 
 describe('PATCH /api/users/:id/preferences', () => {
-  it('updates push_reminders_enabled and returns updated user', async () => {
-    const updated = { id: 'uuid-1', push_reminders_enabled: true, reminder_hour: 20 };
+  it('updates push_reminders_enabled for me', async () => {
+    const updated = { id: ME_ID, push_reminders_enabled: true, reminder_hour: 20 };
     mockQuery.mockResolvedValueOnce({ rows: [updated] });
 
     const res = await request(app)
-      .patch('/api/users/uuid-1/preferences')
+      .patch(`/api/users/${ME_ID}/preferences`)
       .send({ push_reminders_enabled: true });
     expect(res.status).toBe(200);
     expect(res.body.push_reminders_enabled).toBe(true);
+    expect(mockQuery.mock.calls[0][1]).toEqual([true, ME_ID]);
+  });
+
+  it("returns 404 for someone else's id without touching the database", async () => {
+    const res = await request(app)
+      .patch(`/api/users/${TEAMMATE_ID}/preferences`)
+      .send({ push_reminders_enabled: true });
+    expect(res.status).toBe(404);
+    expect(mockQuery).not.toHaveBeenCalled();
   });
 
   it('returns 400 when sending unknown field reminder_hour', async () => {
     const res = await request(app)
-      .patch('/api/users/uuid-1/preferences')
+      .patch(`/api/users/${ME_ID}/preferences`)
       .send({ reminder_hour: 9 });
     expect(res.status).toBe(400);
   });
 
-  it('returns 404 when user not found', async () => {
-    mockQuery.mockResolvedValueOnce({ rows: [] });
-    const res = await request(app)
-      .patch('/api/users/nonexistent/preferences')
-      .send({ push_reminders_enabled: true });
-    expect(res.status).toBe(404);
-  });
-
   it('returns 400 when body is empty', async () => {
-    const res = await request(app)
-      .patch('/api/users/uuid-1/preferences')
-      .send({});
+    const res = await request(app).patch(`/api/users/${ME_ID}/preferences`).send({});
     expect(res.status).toBe(400);
   });
 });

@@ -21,49 +21,55 @@ import { pool } from '../../db/pool';
 import { runMigrations } from '../../db/migrate';
 import { seedDatabase } from '../../services/seedService';
 
-const mockConnect = pool.connect as jest.Mock;
+const mockQuery = pool.query as jest.Mock;
 const mockRunMigrations = runMigrations as jest.Mock;
 const mockSeedDatabase = seedDatabase as jest.Mock;
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockRunMigrations.mockResolvedValue(undefined);
+  mockQuery.mockResolvedValue({ rows: [] });
   mockSeedDatabase.mockResolvedValue(undefined);
 });
 
 describe('POST /api/sandbox/reset', () => {
-  it('truncates all tables, re-migrates, and re-seeds', async () => {
-    const mockQuery = jest.fn().mockResolvedValue({ rows: [] });
-    const mockRelease = jest.fn();
-    mockConnect.mockResolvedValue({ query: mockQuery, release: mockRelease });
-
+  it('empties every data table, including logins and join requests, then re-seeds', async () => {
     const res = await request(app).post('/api/sandbox/reset');
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ ok: true });
-    expect(mockQuery).toHaveBeenCalledWith(expect.stringContaining('TRUNCATE'));
-    expect(mockQuery).toHaveBeenCalledWith(expect.stringContaining('schema_migrations'));
-    expect(mockRelease).toHaveBeenCalledTimes(1);
-    expect(mockRunMigrations).toHaveBeenCalledTimes(1);
+    const sql = mockQuery.mock.calls[0][0] as string;
+    expect(sql).toMatch(/^TRUNCATE /);
+    for (const table of [
+      'users',
+      'groups',
+      'goals',
+      'auth_user',
+      'auth_verification',
+      'group_join_requests',
+      'profile_claims',
+    ]) {
+      expect(sql).toContain(table);
+    }
     expect(mockSeedDatabase).toHaveBeenCalledTimes(1);
   });
 
-  it('releases connection and forwards error when DB truncate fails', async () => {
-    const mockRelease = jest.fn();
-    const mockQuery = jest.fn().mockRejectedValue(new Error('DB error'));
-    mockConnect.mockResolvedValue({ query: mockQuery, release: mockRelease });
+  it('keeps the schema: no migration history wipe, no re-run of migrations', async () => {
+    await request(app).post('/api/sandbox/reset');
+
+    for (const [sql] of mockQuery.mock.calls) expect(sql).not.toContain('schema_migrations');
+    expect(mockRunMigrations).not.toHaveBeenCalled();
+  });
+
+  it('forwards the error and does not re-seed when the truncate fails', async () => {
+    mockQuery.mockRejectedValue(new Error('DB error'));
 
     const res = await request(app).post('/api/sandbox/reset');
 
     expect(res.status).toBe(500);
-    expect(mockRelease).toHaveBeenCalledTimes(1);
-    expect(mockRunMigrations).not.toHaveBeenCalled();
+    expect(mockSeedDatabase).not.toHaveBeenCalled();
   });
 
-  it('forwards error when re-seed fails', async () => {
-    const mockQuery = jest.fn().mockResolvedValue({ rows: [] });
-    const mockRelease = jest.fn();
-    mockConnect.mockResolvedValue({ query: mockQuery, release: mockRelease });
+  it('forwards the error when the re-seed fails', async () => {
     mockSeedDatabase.mockRejectedValue(new Error('seed error'));
 
     const res = await request(app).post('/api/sandbox/reset');

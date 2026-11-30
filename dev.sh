@@ -37,7 +37,7 @@ COMPOSE_FILES=(
 check_deps() {
   local missing=()
   command -v docker >/dev/null 2>&1 || missing+=("docker")
-  command -v node   >/dev/null 2>&1 || missing+=("node (20+)")
+  command -v node   >/dev/null 2>&1 || missing+=("node (22+)")
   command -v npm    >/dev/null 2>&1 || missing+=("npm")
   if [[ ${#missing[@]} -gt 0 ]]; then
     error "Missing required tools: ${missing[*]}"
@@ -45,8 +45,8 @@ check_deps() {
 
   local node_major
   node_major=$(node -e "process.stdout.write(process.versions.node.split('.')[0])")
-  if [[ "$node_major" -lt 20 ]]; then
-    error "Node 20+ required (found v$(node --version))"
+  if [[ "$node_major" -lt 22 ]]; then
+    error "Node 22+ required (found v$(node --version))"
   fi
 }
 

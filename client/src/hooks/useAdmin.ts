@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
+  getAdminGroups,
   getAdminOverview,
   getAdminTrends,
   getAdminHeatmap,
@@ -17,66 +18,77 @@ import {
   getChallengeHistory,
 } from '../api/admin';
 
-export function useAdminOverview(from: string, to: string) {
+export function useAdminGroups() {
   return useQuery({
-    queryKey: ['admin', 'overview', from, to],
-    queryFn: () => getAdminOverview(from, to),
+    queryKey: ['admin', 'groups'],
+    queryFn: getAdminGroups,
     staleTime: 60_000,
   });
 }
 
-export function useAdminTrends(from: string, to: string, granularity: 'day' | 'week' | 'month') {
+// Analytics hooks take the selected group (undefined = all groups) as their last argument and
+// put it in the query key, so switching groups refetches instead of showing the previous group.
+
+export function useAdminOverview(from: string, to: string, groupId?: string) {
   return useQuery({
-    queryKey: ['admin', 'trends', from, to, granularity],
-    queryFn: () => getAdminTrends(from, to, granularity),
+    queryKey: ['admin', 'overview', from, to, groupId],
+    queryFn: () => getAdminOverview(from, to, groupId),
     staleTime: 60_000,
   });
 }
 
-export function useAdminHeatmap(year: number, userId?: string) {
+export function useAdminTrends(from: string, to: string, granularity: 'day' | 'week' | 'month', groupId?: string) {
   return useQuery({
-    queryKey: ['admin', 'heatmap', year, userId],
-    queryFn: () => getAdminHeatmap(year, userId),
+    queryKey: ['admin', 'trends', from, to, granularity, groupId],
+    queryFn: () => getAdminTrends(from, to, granularity, groupId),
     staleTime: 60_000,
   });
 }
 
-export function useAdminUsers(from: string, to: string) {
+export function useAdminHeatmap(year: number, userId?: string, groupId?: string) {
   return useQuery({
-    queryKey: ['admin', 'users', from, to],
-    queryFn: () => getAdminUsers(from, to),
+    queryKey: ['admin', 'heatmap', year, userId, groupId],
+    queryFn: () => getAdminHeatmap(year, userId, groupId),
     staleTime: 60_000,
   });
 }
 
-export function useAdminUserDetail(userId: string, from: string, to: string) {
+export function useAdminUsers(from: string, to: string, groupId?: string) {
   return useQuery({
-    queryKey: ['admin', 'user-detail', userId, from, to],
-    queryFn: () => getAdminUserDetail(userId, from, to),
+    queryKey: ['admin', 'users', from, to, groupId],
+    queryFn: () => getAdminUsers(from, to, groupId),
     staleTime: 60_000,
   });
 }
 
-export function useAdminGoalDetail(goalId: string) {
+export function useAdminUserDetail(userId: string, from: string, to: string, groupId?: string) {
   return useQuery({
-    queryKey: ['admin', 'goal-detail', goalId],
-    queryFn: () => getAdminGoalDetail(goalId),
+    queryKey: ['admin', 'user-detail', userId, from, to, groupId],
+    queryFn: () => getAdminUserDetail(userId, from, to, groupId),
     staleTime: 60_000,
   });
 }
 
-export function useAdminEngagement(from: string, to: string) {
+export function useAdminGoalDetail(goalId: string, groupId?: string) {
   return useQuery({
-    queryKey: ['admin', 'engagement', from, to],
-    queryFn: () => getAdminEngagement(from, to),
+    queryKey: ['admin', 'goal-detail', goalId, groupId],
+    queryFn: () => getAdminGoalDetail(goalId, groupId),
     staleTime: 60_000,
   });
 }
 
-export function useAdminNotifications() {
+export function useAdminEngagement(from: string, to: string, groupId?: string) {
   return useQuery({
-    queryKey: ['admin', 'notifications'],
-    queryFn: getAdminNotifications,
+    queryKey: ['admin', 'engagement', from, to, groupId],
+    queryFn: () => getAdminEngagement(from, to, groupId),
+    staleTime: 60_000,
+  });
+}
+
+export function useAdminNotifications(groupId?: string) {
+  return useQuery({
+    queryKey: ['admin', 'notifications', groupId],
+    queryFn: () => getAdminNotifications(groupId),
     staleTime: 60_000,
   });
 }

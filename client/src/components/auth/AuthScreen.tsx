@@ -1,0 +1,281 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Alert,
+  Box,
+  Button,
+  Divider,
+  Paper,
+  Tab,
+  Tabs,
+  TextField,
+  Typography,
+} from '@mui/material';
+import GoogleIcon from '@mui/icons-material/Google';
+import AuthShell from './AuthShell';
+import DemoAccountPicker from './DemoAccountPicker';
+import ForgotPasswordScreen from './ForgotPasswordScreen';
+import { takeOAuthError } from './oauthErrors';
+import { COLORS } from '../../theme/tokens';
+import { authClient } from '../../lib/authClient';
+import { DemoAccount, getAuthConfig } from '../../api/auth';
+
+type Mode = 'signin' | 'signup';
+
+const MIN_PASSWORD_LENGTH = 8;
+
+interface AuthScreenProps {
+  title?: string;
+  subtitle?: string;
+  /** Where Google sends the browser back to after consent (same-origin path or URL). */
+  callbackURL?: string;
+  defaultMode?: Mode;
+  /** Show the "Try as..." row when the server offers demo accounts (not wanted on /claim). */
+  showDemoAccounts?: boolean;
+  onSuccess?: () => void;
+  /** One-off success message above the form (e.g. after a password reset). */
+  notice?: string;
+}
+
+export default function AuthScreen({
+  title = 'Family Goals',
+  subtitle = 'Track what matters, together.',
+  callbackURL = '/',
+  defaultMode = 'signin',
+  showDemoAccounts = true,
+  onSuccess,
+  notice,
+}: AuthScreenProps) {
+  const [mode, setMode] = useState<Mode>(defaultMode);
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [passwordReset, setPasswordReset] = useState(false);
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  // A failed Google sign-in lands back here with ?error=<code>
+  const [error, setError] = useState<string | null>(takeOAuthError);
+  const [googleEnabled, setGoogleEnabled] = useState(false);
+  const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>([]);
+  const [demoPassword, setDemoPassword] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    getAuthConfig()
+      .then((cfg) => {
+        if (cancelled) return;
+        setGoogleEnabled(cfg.google);
+        setPasswordReset(Boolean(cfg.passwordReset));
+        if (cfg.quickLogin && cfg.demoAccounts?.length && cfg.demoPassword) {
+          setDemoAccounts(cfg.demoAccounts);
+          setDemoPassword(cfg.demoPassword);
+        }
+      })
+      .catch(() => {
+        /* email + password always works, so a failed probe just hides the Google button */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const isSignUp = mode === 'signup';
+  const canSubmit =
+    email.trim() !== '' && password !== '' && (!isSignUp || name.trim() !== '') && !busy;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canSubmit) return;
+    if (isSignUp && password.length < MIN_PASSWORD_LENGTH) {
+      setError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const result = isSignUp
+        ? await authClient.signUp.email({ email: email.trim(), password, name: name.trim() })
+        : await authClient.signIn.email({ email: email.trim(), password });
+      if (result.error) {
+        setError(result.error.message || 'Something went wrong. Please try again.');
+      } else {
+        onSuccess?.();
+      }
+    } catch {
+      setError('Could not reach the server. Check your connection and try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGoogle = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      // Redirects away on success, so there is nothing to do afterwards. On failure Better Auth
+      // sends the browser back to this same page with ?error=<code> instead of its own error page.
+      await authClient.signIn.social({
+        provider: 'google',
+        callbackURL,
+        errorCallbackURL: window.location.pathname,
+      });
+    } catch {
+      setError('Could not start Google sign-in. Try email and password instead.');
+      setBusy(false);
+    }
+  };
+
+  // "Try as...": a real email + password sign-in with the shared demo password
+  const handleDemo = async (account: DemoAccount) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await authClient.signIn.email({
+        email: account.email,
+        password: demoPassword,
+      });
+      if (result.error) {
+        setError(result.error.message || 'Could not sign in as that demo user.');
+      } else {
+        onSuccess?.();
+      }
+    } catch {
+      setError('Could not reach the server. Check your connection and try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const switchMode = (_: React.SyntheticEvent, value: Mode) => {
+    setMode(value);
+    setError(null);
+  };
+
+  if (forgotOpen) {
+    return <ForgotPasswordScreen passwordReset={passwordReset} onBack={() => setForgotOpen(false)} />;
+  }
+
+  return (
+    <AuthShell title={title} subtitle={subtitle}>
+      <Paper
+        elevation={0}
+        sx={{
+          width: '100%',
+          borderRadius: 4,
+          overflow: 'hidden',
+          boxShadow: '0 12px 40px rgba(0,0,0,0.25)',
+        }}
+      >
+        <Tabs
+          value={mode}
+          onChange={switchMode}
+          variant="fullWidth"
+          aria-label="Sign in or create account"
+        >
+          <Tab value="signin" label="Sign in" sx={{ minHeight: 52, fontWeight: 700 }} />
+          <Tab value="signup" label="Create account" sx={{ minHeight: 52, fontWeight: 700 }} />
+        </Tabs>
+
+        <Box
+          component="form"
+          onSubmit={handleSubmit}
+          noValidate
+          sx={{ p: 2.5, display: 'grid', gap: 2 }}
+        >
+          {notice && !error && (
+            <Alert severity="success" role="status">
+              {notice}
+            </Alert>
+          )}
+          {error && (
+            <Alert severity="error" role="alert">
+              {error}
+            </Alert>
+          )}
+
+          {isSignUp && (
+            <TextField
+              label="Display name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              autoComplete="name"
+              fullWidth
+              required
+            />
+          )}
+          <TextField
+            label="Email"
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            autoComplete="email"
+            inputProps={{ inputMode: 'email', autoCapitalize: 'none', autoCorrect: 'off' }}
+            fullWidth
+            required
+          />
+          <TextField
+            label="Password"
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete={isSignUp ? 'new-password' : 'current-password'}
+            helperText={isSignUp ? `At least ${MIN_PASSWORD_LENGTH} characters` : undefined}
+            fullWidth
+            required
+          />
+          {!isSignUp && (
+            <Box sx={{ mt: -1, display: 'flex', justifyContent: 'flex-end' }}>
+              <Button
+                variant="text"
+                size="small"
+                onClick={() => setForgotOpen(true)}
+                sx={{ fontWeight: 700, color: COLORS.primary }}
+              >
+                Forgot password?
+              </Button>
+            </Box>
+          )}
+
+          <Button
+            type="submit"
+            variant="contained"
+            size="large"
+            disabled={!canSubmit}
+            sx={{
+              py: 1.5,
+              fontWeight: 800,
+              borderRadius: 3,
+              bgcolor: '#6C5CE7',
+              '&:hover': { bgcolor: '#5A4BD1' },
+            }}
+          >
+            {busy ? 'Please wait…' : isSignUp ? 'Create account' : 'Sign in'}
+          </Button>
+
+          {googleEnabled && (
+            <>
+              <Divider>
+                <Typography variant="caption" color="text.secondary">
+                  or
+                </Typography>
+              </Divider>
+              <Button
+                variant="outlined"
+                size="large"
+                startIcon={<GoogleIcon />}
+                onClick={handleGoogle}
+                disabled={busy}
+                sx={{ py: 1.5, fontWeight: 700, borderRadius: 3 }}
+              >
+                Continue with Google
+              </Button>
+            </>
+          )}
+        </Box>
+      </Paper>
+
+      {showDemoAccounts && demoAccounts.length > 0 && (
+        <DemoAccountPicker accounts={demoAccounts} disabled={busy} onPick={handleDemo} />
+      )}
+    </AuthShell>
+  );
+}

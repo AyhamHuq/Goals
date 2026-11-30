@@ -71,6 +71,50 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 );
 CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions(user_id);
 
+-- Accounts (migrations 010 + 011). See "Authentication" below.
+-- Better Auth identity tables (hand-written in 010_auth_tables.sql; column names are Better
+-- Auth's own quoted camelCase). Renamed from user/session/account/verification via modelName.
+--   auth_user          (id TEXT PK, name, email UNIQUE, "emailVerified", image, "createdAt", "updatedAt")
+--   auth_session       (id TEXT PK, "expiresAt", token UNIQUE, "ipAddress", "userAgent", "userId" -> auth_user ON DELETE CASCADE, ...)
+--   auth_account       (id TEXT PK, "accountId", "providerId", "userId" -> auth_user ON DELETE CASCADE, password, OAuth tokens, ...)
+--   auth_verification  (id TEXT PK, identifier, value, "expiresAt", ...)
+
+ALTER TABLE users
+    ADD COLUMN auth_user_id TEXT UNIQUE REFERENCES auth_user(id) ON DELETE SET NULL,  -- NULL = profile not yet claimed
+    ADD COLUMN role VARCHAR(10) NOT NULL DEFAULT 'member' CHECK (role IN ('admin', 'member'));
+
+CREATE TABLE profile_claims (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash  TEXT NOT NULL UNIQUE,            -- sha256 hex of the token; the token itself is never stored
+    expires_at  TIMESTAMPTZ NOT NULL,            -- 14 days after creation
+    used_at     TIMESTAMPTZ,                     -- set when redeemed (single use)
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Groups, invite codes and join requests (migration 012). See "Groups, invites & join requests" below.
+-- generate_invite_code() is a SQL function (8 chars from ABCDEFGHJKMNPQRSTUVWXYZ23456789); it
+-- backfills existing groups and is the column default, so inserts that name no code (the seeds) get one.
+ALTER TABLE groups
+    ADD COLUMN invite_code VARCHAR(12) NOT NULL DEFAULT generate_invite_code(),
+    ADD COLUMN created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    ADD CONSTRAINT groups_invite_code_key UNIQUE (invite_code);
+
+CREATE TABLE group_join_requests (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    group_id        UUID NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    auth_user_id    TEXT NOT NULL REFERENCES auth_user(id) ON DELETE CASCADE,
+    display_name    VARCHAR(100) NOT NULL,
+    status          VARCHAR(10) NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ('pending', 'approved', 'rejected', 'cancelled')),
+    linked_user_id  UUID REFERENCES users(id) ON DELETE SET NULL,  -- the profile the requester got (new, or an existing one)
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    decided_at      TIMESTAMPTZ,
+    decided_by      UUID REFERENCES users(id) ON DELETE SET NULL
+);
+-- one open request per login; after a decision or a cancel the same login may ask again
+CREATE UNIQUE INDEX group_join_requests_one_pending_idx ON group_join_requests(auth_user_id) WHERE status = 'pending';
+
 -- Internal migration tracking (managed by migrate.ts, not part of app schema)
 CREATE TABLE IF NOT EXISTS schema_migrations (
     filename    VARCHAR(255) PRIMARY KEY,
@@ -92,6 +136,28 @@ To add a migration: create `002_add_something.sql` in the migrations directory. 
 
 ## API Reference
 
+### Access rules
+
+Since accounts PR 2, **every `/api/*` route needs a signed-in member** (`requireMember`): **401** `{ error: 'Unauthorized' }` without a session, **403** `{ error: 'no_profile' }` when the login has no `users` profile yet. The exceptions:
+
+| Route | Auth |
+|-------|------|
+| `/health`, `GET /api/push/vapid-public-key`, `/api/sandbox/*` (sandbox mode only) | none |
+| `/api/auth/*` (Better Auth), `GET /api/me`, `GET /api/auth-config` | session optional |
+| `POST /api/claims/:token` | session required, profile not required |
+| `POST /api/groups`, `GET /api/groups/lookup/:code`, `POST/DELETE /api/groups/join` | session required, profile not required (`requireSession`) |
+| `GET /api/groups/current` | member (`requireMember`) |
+| `GET /api/groups/requests`, `POST /api/groups/requests/:id/approve\|reject`, `POST /api/groups/invite-code/regenerate`, `PATCH /api/groups/members/:id/role` | group admin (`requireGroupAdmin`) |
+| `/api/admin/*` | admin PIN cookie (not a member session) |
+
+Rules every other route follows:
+- **The acting user and group come from the session** (`req.member` = `{ id, group_id, role }`), never from the request. `user_id`, `liker_user_id`, `userId` and `group_id` in a body or query string are optional and **ignored for writes**, so older clients do not get a 400.
+- **Reads of another person's data are allowed only inside my group**; `user_id` defaults to me when omitted.
+- **Ownership lives in the SQL** where possible (`UPDATE goals … WHERE id = $1 AND user_id = $2`), so a goal or entry that is not mine looks the same as one that does not exist.
+- **Other groups' resources answer 404, not 403**, so ids cannot be probed.
+
+Shared helpers: `server/src/middleware/requireAuth.ts` (`requireMember`, `requireGroupAdmin`, `requireSession`, `memberOf(req)`, `authUserOf(req)`) and `server/src/services/accessService.ts` (`userInMyGroup`, `goalInMyGroup`, `categoryInMyGroup`, `resolveReadableUserId`).
+
 ### Health
 
 ```
@@ -105,20 +171,20 @@ Used by the Docker healthcheck and local backend checks. In production, Caddy ro
 
 ```
 GET /api/users
-→ User[]  (ordered by sort_order)
+→ User[]  (my group's members only, ordered by sort_order; auth_user_id is not included)
 
 PATCH /api/users/:id/touch
-→ 204  (updates last_active_at = NOW())
+→ 200 User  (updates last_active_at = NOW(); :id must be me, otherwise 404)
 ```
 
 ### Categories
 
 ```
-GET /api/categories?group_id=<uuid>
-→ Category[]  (ordered by sort_order)
+GET /api/categories
+→ Category[]  (my group's, ordered by sort_order; a group_id param is ignored)
 
 POST /api/categories
-Body: { group_id: uuid, name: string, icon?: string }
+Body: { name: string, icon?: string }   (group_id is ignored: always my group)
 → 201 Category
 ```
 
@@ -126,21 +192,21 @@ Body: { group_id: uuid, name: string, icon?: string }
 
 ```
 GET /api/goals?user_id=<uuid>&period_key=<YYYY-MM>
-→ Goal[]  (with category_name, category_icon joined)
+→ Goal[]  (with category_name, category_icon joined; user_id defaults to me, must be in my group else 404)
 
 POST /api/goals
-Body: { user_id, category_id?, period_key, title, target_value, unit, frequency_type }
-→ 201 Goal
+Body: { category_id?, period_key, title, target_value, unit, frequency_type }   (user_id ignored: the goal is mine)
+→ 201 Goal  (400 if category_id is not one of my group's categories)
 
 PUT /api/goals/:id
 Body: { title?, target_value?, unit?, frequency_type?, category_id? }
-→ Goal  (404 if not found)
+→ Goal  (404 unless it is my goal)
 
 DELETE /api/goals/:id
-→ 204  (404 if not found)
+→ 204  (404 unless it is my goal)
 
 POST /api/goals/copy-from-previous
-Body: { user_id, from_period_key, to_period_key }
+Body: { from_period_key, to_period_key }   (user_id ignored: copies my goals)
 → 201 { copied: number }
 ```
 
@@ -148,62 +214,136 @@ Body: { user_id, from_period_key, to_period_key }
 
 ```
 GET /api/progress?goal_id=<uuid>
-→ ProgressEntry[]
+→ ProgressEntry[]  (404 unless the goal belongs to someone in my group)
 
 POST /api/progress
 Body: { goal_id, value, logged_for (YYYY-MM-DD), note?, logged_unit?, logged_value? }
-→ 201 ProgressEntry
+→ 201 ProgressEntry  (404 unless it is my goal)
 
 PUT /api/progress/:id
 Body: { value?, logged_for?, note?, logged_unit?, logged_value? }
-→ ProgressEntry
+→ ProgressEntry  (404 unless the entry is on my goal)
 
 DELETE /api/progress/:id
-→ 204
+→ 204  (404 unless the entry is on my goal)
 ```
 
 ### Dashboard
 
 ```
 GET /api/dashboard/personal?user_id=<uuid>&period_key=<YYYY-MM>
-→ PersonalDashboardResponse
+→ PersonalDashboardResponse  (user_id defaults to me, must be in my group else 404)
 
-GET /api/dashboard/group?group_id=<uuid>&period_key=<YYYY-MM>
-→ GroupDashboardUserSummary[]
+GET /api/dashboard/group?period_key=<YYYY-MM>
+→ GroupDashboardUserSummary[]  (always my group; a group_id param is ignored)
 ```
 
 ### History
 
 ```
 GET /api/history?user_id=<uuid>
-→ string[]  (distinct period_keys where user has goals, desc)
+→ string[]  (distinct period_keys where user has goals, desc; user_id defaults to me, must be in my group else 404)
 
 GET /api/history/:period_key?user_id=<uuid>
-→ PersonalDashboardResponse  (same shape as personal dashboard, read-only intent)
+→ PersonalDashboardResponse  (same shape as personal dashboard, read-only intent; same user_id rules)
 ```
 
 ### Push Notifications
 
 ```
-GET /api/push/vapid-public-key
+GET /api/push/vapid-public-key          # public, no session needed
 → { publicKey: string }
 
 POST /api/push/subscribe
-Body: { user_id: uuid, endpoint: string, p256dh: string, auth: string }
-→ 201
+Body: { subscription: { endpoint, keys: { p256dh, auth } } }   (userId ignored: the subscription is mine)
+→ 201 { ok: true }
 
 DELETE /api/push/unsubscribe
-Body: { endpoint: string }
-→ 204
+Body: { endpoint: string }                                     (only deletes my own subscription for it)
+→ 200 { ok: true }
 ```
 
 ### User Preferences
 
 ```
 PATCH /api/users/:id/preferences
-Body: { push_reminders_enabled?: boolean, reminder_hour?: number }
-→ 200 User
+Body: { push_reminders_enabled?: boolean }
+→ 200 User  (:id must be me, otherwise 404)
 ```
+
+### Accounts & Authentication
+
+```
+ALL /api/auth/*                       # owned by Better Auth (sign-up/email, sign-in/email,
+                                      # sign-in/social, sign-out, get-session, callback/google, ...)
+GET /api/me
+→ { authUser: { id, email, name } | null, member: User | null,
+    pendingRequest: { id, group_name, created_at } | null }   # 200 with nulls when signed out
+# pendingRequest is only ever set for a signed-in login without a profile that has a join request waiting
+GET /api/auth-config
+→ { google: boolean, quickLogin: boolean }   # whether to show "Continue with Google" / the "Try as…" row
+→ with quickLogin on, also { demoAccounts: [{ display_name, email, avatar_color }], demoPassword }
+→ also { passwordReset: boolean }            # true when email is configured: the client offers "Forgot password?" by email
+POST /api/claims/:token               # requires a session
+→ 200 { member: User }                # login now linked to that profile
+→ 401 signed out · 404 unknown token · 410 expired or already used · 409 login already linked to another profile
+POST /api/admin/claims                # admin PIN cookie required
+  body { user_id: uuid }
+→ 201 { url: "<BETTER_AUTH_URL>/claim/<token>" }   # 404 if the profile does not exist
+GET /api/admin/groups                 # admin PIN cookie required (the admin host has no member session)
+→ [{ id, name, member_count, claimed_count, pending_requests, created_at, last_active_at }]   # every group, oldest first
+```
+
+`GET /api/admin/users` rows also carry `claimed: boolean` (`auth_user_id IS NOT NULL`).
+
+### Groups
+
+```
+POST /api/groups                      # session, no profile yet (else 409)
+  body { name, display_name }         # both 1-100 chars
+→ 201 { group: { id, name, invite_code }, member: User }   # I am its admin; default categories are seeded
+GET /api/groups/lookup/:code          # session; code is case-insensitive
+→ 200 { name, member_count } · 404 unknown code
+POST /api/groups/join                 # session, no profile, no pending request
+  body { code, display_name }
+→ 201 { request, group_name } · 404 unknown code · 409 already in a group or already waiting
+  # every admin of the group gets a fire-and-forget push: "<name> wants to join <group>"
+DELETE /api/groups/join               # cancel my pending request
+→ 204 · 404 nothing pending
+GET /api/groups/current               # member
+→ { id, name, members: [{ id, display_name, avatar_color, role, claimed }], invite_code? }   # invite_code for admins only
+GET /api/groups/requests              # group admin
+→ { requests: [{ id, display_name, email, created_at }], unclaimed_profiles: [{ id, display_name, avatar_color }] }
+POST /api/groups/requests/:id/approve # group admin; request must be in my group
+  body { link_user_id? }              # an unclaimed profile of my group to attach the login to
+→ 200 { member: User } · 400 link target is not an unclaimed profile of my group · 404 not in my group
+  · 409 request no longer pending, or the requester already has a profile
+POST /api/groups/requests/:id/reject  # group admin
+→ 204 · 404 not in my group · 409 no longer pending
+POST /api/groups/invite-code/regenerate   # group admin
+→ { invite_code }                     # the old code and link stop working
+PATCH /api/groups/members/:id/role    # group admin
+  body { role: 'admin' | 'member' }
+→ 200 { member } · 404 not in my group · 409 would leave the group without an admin
+```
+
+### Admin dashboard: groups (PR 4)
+
+The admin dashboard stays PIN-gated on the `admin-*` hostname and is the owner's super-admin view over **every** group. It has no member session, so group scoping is an explicit, optional query parameter rather than a session rule.
+
+```
+GET /api/admin/overview | trends | heatmap | users | users/:id/detail | goals/:id/detail | engagement | notifications
+    ?group_id=<uuid>          # optional; omitted = all groups, malformed = 400 { error }
+```
+
+- `groupScope` middleware in `routes/admin.ts` validates `group_id` (single UUID string) and hands it to `services/adminAnalyticsService.ts`. Every analytics function takes an optional `groupId`.
+- Scoping joins through `users.group_id` (goals, progress entries, likes, daily completions and push data go through their user) and is a bound parameter: `($n::uuid IS NULL OR u.group_id = $n::uuid)`, so omitted means global.
+- User and goal detail also filter by group: a user or goal outside the selected group is a 404. `GET /api/admin/users` rows, `users/:id/detail` (`user`) and `goals/:id/detail` (`goal`) carry `group_id` and `group_name`.
+- `GET /api/admin/groups` adds `claimed_count` (`COUNT(users.auth_user_id)`), `pending_requests` (pending `group_join_requests` for the group), `created_at` and `last_active_at` (`MAX(users.last_active_at)`).
+- Export is client-side (it calls the endpoints above), so it respects the selected group too; exported rows include a `group` column.
+- The `/api/admin/challenges/*` endpoints were already per group (`group_id` required) and are unchanged.
+
+Client: `AdminLayout` has a group selector ("All groups" plus each group) whose value lives in the URL as `?group=<id>`, so every page is linkable; the last choice is remembered in `localStorage` (`admin.group`, guarded with try/catch) and restored when the URL has none. `hooks/useAdminGroup.ts` exposes `{ groupId, setGroupId, withGroup(path) }`; every admin query hook takes the group and includes it in its react-query key. Sidebar and in-page links go through `withGroup` so the selection survives navigation; changing the group on a user/goal detail page returns to the user list (the detail may belong to another group). `/groups` (`AdminGroups`) lists each group with member/claimed counts and activity; clicking one selects it and opens Overview. `AdminChallenges` manages the selected group and asks you to pick one when "All groups" is selected. `AdminUsers` shows a Group column when "All groups" is selected. On phones the selector lives in the SwipeableDrawer and a chip in the app bar shows (and opens) it.
 
 ## API Response Shapes
 
@@ -246,6 +386,81 @@ Body: { push_reminders_enabled?: boolean, reminder_hour?: number }
   }
 }
 ```
+
+## Authentication
+
+Accounts are being rolled out in stages (plan: [docs/auth-plan.md](docs/auth-plan.md)). **PR 1** added the identity layer and the claim flow. **PR 2** enforces sessions: every API route needs a signed-in member and the avatar picker is gone. **PR 3** adds groups, invite codes and join requests (next section). The stack ships as one release.
+
+**Identity vs profile.** [Better Auth](https://www.better-auth.com) (free, self-hosted, MIT) owns *identity*: `auth_user`, `auth_session`, `auth_account`, `auth_verification`, stored in the app's Postgres. Our `users` table remains the *profile and membership* record (display name, avatar, group, role) and is linked by `users.auth_user_id`. A login may have no profile and a profile may have no login (not yet claimed).
+
+**Sign-in methods.** Email + password always works (including in the iOS home-screen PWA). "Continue with Google" appears only when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are both set. Sessions last ~60 days. The session cookie is first-party because nginx serves the SPA and proxies `/api` from the same origin.
+
+**Claim flow** (moves an existing profile and its history onto a login):
+1. In the admin dashboard, **Users → Copy claim link** calls `POST /api/admin/claims`. A token (32 random bytes, base64url) is created; only its sha256 hash is stored, with a 14-day expiry.
+2. The person opens `/claim/<token>`, signs in or creates an account, and the client calls `POST /api/claims/<token>`.
+3. The server checks the token (unknown 404, expired or used 410), refuses if this login is already linked to a *different* profile (409, token not consumed), then consumes the token and sets `users.auth_user_id` in a single SQL statement.
+4. The client re-reads `/api/me` (which now returns that profile) and goes to `/dashboard`.
+
+Re-claiming a profile deliberately replaces its `auth_user_id`; it doubles as the "forgot password" fallback (issue a new link, attach a new login).
+
+**Server wiring.**
+- `server/src/auth/auth.ts`: `getAuth()` lazily builds the `betterAuth({...})` instance (pg pool, `modelName` renames, 60-day sessions, `trustedOrigins` from `BETTER_AUTH_URL` + `TRUSTED_ORIGINS`, Google only when configured, client IP taken from `X-Forwarded-For` skipping the private Caddy/nginx hops).
+- `app.ts` mounts `app.all('/api/auth/*', …)` **before** `express.json()` (Better Auth parses its own bodies).
+- `server/src/auth/currentMember.ts`: `getCurrentMember(req)` → `{ authUser, member }` (session via `auth.api.getSession`, then `users` by `auth_user_id`). This is the single seam route tests mock (`jest.mock('../../auth/currentMember')`).
+- `server/src/services/claimService.ts`: claim token create/redeem, and `syncAdminRole()`, an idempotent startup step that sets `role='admin'` for `ADMIN_USER_ID`.
+- `config.assertAuthConfig()` runs at startup: `BETTER_AUTH_SECRET` is required whenever `NODE_ENV` is not `development`/`test` (so staging and production fail fast with a clear message).
+
+**Enforcement (PR 2).** `app.ts` mounts `requireMember` in front of the users, categories, goals, progress, dashboard, history, daily-completions and likes routers; `push.ts` applies it itself after the public `vapid-public-key` route. `requireMember` is built on `getCurrentMember(req)`, sets `req.member = { id, group_id, role }` (typed through declaration merging in `server/src/types/express.d.ts`; read it with `memberOf(req)`) and answers 401 / 403 `no_profile`. `requireGroupAdmin` additionally requires `role = 'admin'` (403 otherwise); the admin routes of `/api/groups` use it. `requireSession` (PR 3) only needs a login, for the routes a person without a profile uses to create or join a group; it sets `req.authUser` (read with `authUserOf(req)`) and also `req.member` when a profile exists. The per-route rules are in [Access rules](#access-rules).
+
+**CORS.** `app.ts` no longer reflects any origin. Cross-origin requests are allowed (with credentials) only from `getAllowedOrigins()` in `config.ts`: `BETTER_AUTH_URL` + `TRUSTED_ORIGINS`, plus `http://localhost:5173` in development. Requests without an `Origin` header (same-origin, curl, health checks) are unaffected; the same list is Better Auth's `trustedOrigins`.
+
+**Demo, sandbox and local dev ("quick login").** These environments seed fake profiles and used to rely on the avatar picker. They now use real sign-in with one tap:
+- `config.quickLogin` is `true` only when `DEMO_SEED=true`, `SANDBOX=true` or `NODE_ENV=development`. Production and staging never have it on otherwise (covered by `config.test.ts`).
+- When on, the seed services and a startup step (`services/demoLoginService.ts`, `ensureDemoLogins()`) give every profile without a login a Better Auth email/password login `<name>@demo.local` (password `DEMO_PASSWORD`, default `demo-password`) through `auth.api.signUpEmail` and link it via `users.auth_user_id`. It is idempotent (profiles that already have a login are skipped; an existing demo login is reused, e.g. after a sandbox reset). The first seeded profile is made `admin`.
+- `GET /api/auth-config` then returns `quickLogin: true`, the `@demo.local` accounts and the shared password, and `AuthScreen` shows a **Try as…** avatar row that calls the normal `signIn.email`. There is still exactly one authorization path.
+
+**Email (optional, PR 5).** Forgot-password and email verification through [Resend](https://resend.com), off unless both `RESEND_API_KEY` and `EMAIL_FROM` are set (`config.emailEnabled`).
+- `services/emailService.ts`: `sendEmail({ to, subject, html, text })` posts to `https://api.resend.com/emails` with Node's global `fetch` (no SDK). When email is not configured it only logs the recipient and subject (and the text body when `NODE_ENV=development`, so reset links can be clicked from the console). It never throws: API errors and network failures are logged so a failed email cannot fail a request. `services/emailTemplates.ts` holds the branded "Reset your password" and "Verify your email" templates (HTML + text, colors from `client/src/theme/tokens.ts`).
+- `auth/auth.ts` wires Better Auth: `emailAndPassword.sendResetPassword` (token lifetime `resetPasswordTokenExpiresIn` = 1 hour), `emailVerification.sendVerificationEmail` with `sendOnSignUp: config.emailEnabled`, and `requireEmailVerification: false` so nobody is ever locked out. Both callbacks call `void sendEmail(...)` without awaiting it: Better Auth only runs the reset callback when the account exists, so waiting on the Resend round trip would make "account exists" measurably slower and leak it.
+- **Reset flow.** `AuthScreen` → **Forgot password?** → `ForgotPasswordScreen`. With `passwordReset: true` it calls `authClient.requestPasswordReset({ email, redirectTo: '/reset-password' })` (Better Auth `POST /api/auth/request-password-reset`) and always answers "If an account exists, we've emailed a link", whether or not the address is known (it also treats server errors other than rate limiting as success). With `passwordReset: false` it says to ask the group admin for a new claim link (the previous fallback). The emailed link is `<BETTER_AUTH_URL>/api/auth/reset-password/<token>?callbackURL=%2Freset-password`, which Better Auth validates and redirects to `/reset-password?token=…` (or `?error=INVALID_TOKEN`). `ResetPasswordPage` (`/reset-password`, lazy, works signed out) asks for a new password twice (min 8 characters), calls `authClient.resetPassword({ newPassword, token })`, then returns to `/` with a "Password updated" notice (passed as router state to `AuthScreen`). Invalid or expired links show an explanation and a way back to sign-in.
+- Google-only users never need a reset. Without email configured, re-issuing a claim link remains the way to recover a login.
+
+**ESM-only dependency in a CommonJS server.** `better-auth` ships ESM only. `server/tsconfig.json` uses `module`/`moduleResolution` `node16` (output stays CommonJS because `package.json` has no `"type": "module"`), which preserves `await import('better-auth')` so it loads on any supported Node. Jest compiles to plain CommonJS (see `jest.config.js`), where `import()` becomes `require()` and `jest.mock` works. Docker and CI use Node 22.
+
+**Schema ownership.** `migrate.ts` is the only thing that changes the schema. `010_auth_tables.sql` mirrors what Better Auth expects; never run `better-auth migrate` against a real database.
+
+**Client.**
+- `lib/authClient.ts`: `createAuthClient()` from `better-auth/react`, same-origin.
+- `hooks/useMe.ts` (`useMe()`, query key `['me']`) and `context/UserContext.tsx`: `useUserContext()` still returns `selectedUser`, `users`, `usersLoading`; `selectedUser` is now the signed-in member from `/api/me` and `users` is the (group-scoped) `GET /api/users`. It also exposes `authUser`, `authLoading` and `refreshMe()`. There is no `setSelectedUser` and no `localStorage` user id.
+- `App.tsx` routes by auth state: signed out → `AuthScreen` at `/`; signed in with a profile → `/dashboard` (`RequireUser` guards the app pages); signed in without a profile → `OnboardingScreen`, or `PendingApprovalScreen` when a join request is waiting (see "Groups, invites & join requests"). `/claim/:token` and `/join/:code` work in every state.
+- `components/TopAppBar.tsx`: the user menu has **Sign out** (`hooks/useSignOut.ts`: Better Auth `signOut`, then drop every cached query and mark `['me']` signed out, then `navigate('/')`).
+- `api/client.ts`: an axios response interceptor reports 401 (and 403 `no_profile`) to the handler UserProvider registers, which flips `['me']` to signed out so the app falls back to sign-in without a reload. `/me`, `/auth-config`, `/claims` and `/admin` are exempt (no loops; the admin host keeps its own PIN flow).
+- `components/auth/AuthScreen.tsx` (sign in / create account / Google / Try as…), `components/auth/ClaimPage.tsx` (route `/claim/:token`, lazy-loaded), `components/admin/ClaimLinkButton.tsx`.
+
+## Groups, invites & join requests
+
+**Model: one group per person.** A person has at most one `users` profile, so `users.group_id` stays NOT NULL. Signing up creates only a login; the profile appears when the person **creates a group** (they become its admin) or an admin **approves** their join request. Everyone else in a group is a plain `member` until promoted.
+
+**Invite codes.** Every group has an 8-character `invite_code` from the alphabet `ABCDEFGHJKMNPQRSTUVWXYZ23456789` (no 0/O/1/I/L), generated with `crypto.randomInt` (`groupService.generateInviteCode`) and stored upper-case; lookups upper-case and trim the input, so codes are case-insensitive. The shareable link is `<origin>/join/<code>`. Admins can regenerate the code (the old one stops working immediately). Existing groups got random codes in migration 012. Only admins ever receive the code from the API.
+
+**Flow.**
+1. *Create:* `POST /api/groups` runs in one transaction: group (with a fresh code), the creator's profile as `admin` with the first palette colour, `groups.created_by`, and the generic `DEFAULT_CATEGORIES` (`server/src/constants/defaultCategories.ts`: Fitness, Health, Reading, Learning, Professional Learning, Mindfulness). The family seed list in `seedService.ts` is unchanged.
+2. *Join:* the person enters a code (or opens `/join/<code>`); `GET /api/groups/lookup/:code` shows the group name and size; `POST /api/groups/join` stores a `pending` row in `group_join_requests` (partial unique index: one pending request per login) and pushes every admin of that group. `/api/me` now reports the `pendingRequest`, so the client shows the waiting screen, which re-checks on focus and every ~20 s. `DELETE /api/groups/join` cancels.
+3. *Decide:* an admin sees pending requests on the Members page. **Approve as new member** inserts a profile (next palette colour, next `sort_order`). **Approve & link to existing profile** takes an *unclaimed* profile of the admin's group (`auth_user_id IS NULL`) and sets its `auth_user_id` to the requester's login, so goal history is kept; this is the way for an existing family member who signed up without their claim link to get their old profile back. Both run in a transaction that locks the request row (`FOR UPDATE`), re-checks it is still `pending` and that the login has no profile yet, and records `status`, `linked_user_id`, `decided_at`, `decided_by`. **Reject** only records the decision; the person may ask again.
+4. *Roles:* admins can promote or demote members of their own group. `setMemberRole` locks the group row first so two admins cannot demote each other at once; the last admin cannot be demoted (409).
+
+Requests whose login got a profile some other way (e.g. a claim link) are hidden from the admin list. Requests and profiles of *other* groups answer 404.
+
+**Server.** `routes/groups.ts` is mounted at `/api/groups` with no blanket middleware; each route picks `requireSession`, `requireMember` or `requireGroupAdmin`. Logic lives in `services/groupService.ts`. `GET /api/me` calls `getPendingRequest` for a login without a profile.
+
+**Client.**
+- `components/groups/OnboardingScreen.tsx`: choose **Create a group** or **Join with an invite code** (code, then the looked-up group name, then your display name, then send); hint "Already part of a group on Family Goals? Use the claim link your admin sent you."; Sign out. Takes `initialCode` to open on the join step.
+- `components/groups/PendingApprovalScreen.tsx`: "Waiting for <group> to approve you"; refetches `['me']` on window focus / visibility and every 20 s; Cancel request; Sign out.
+- `components/groups/JoinPage.tsx` (route `/join/:code`, lazy): signed out → `AuthScreen` (code kept in `sessionStorage` via `utils/pendingInvite.ts`, Google returns to `/join/<code>`); signed in without a profile → onboarding on the join step; request already sent → the waiting screen; already a member → a friendly "you're already in a group" message. `Home` also pre-fills the join step from the remembered code.
+- `components/groups/MembersPage.tsx` (route `/members`, inside `Layout`; **Members** in the user menu of `TopAppBar`): everyone sees the member list (avatar, name, role, "hasn't signed in yet"); admins also get the invite link (Copy, Share when `navigator.share` exists, Regenerate with confirmation), pending requests (Approve as new member, Approve & link to existing profile in a full-screen-on-mobile dialog with a select of unclaimed profiles, Reject) and Make admin / Remove admin.
+- `api/groups.ts` and `hooks/useGroups.ts` (react-query; `['group']`, `['group-requests']`; onboarding mutations invalidate `['me']`). `UserContext` also exposes `pendingRequest`.
+
+**Reverse proxy.** `client/nginx.conf` appends to `X-Forwarded-For` and forwards Caddy's `X-Forwarded-Proto`, so rate limiting sees real client IPs and cookies are marked Secure.
 
 ## Frequency Calculation Logic
 
@@ -305,17 +520,11 @@ Exports `sendDailyReminders(currentHour, today)`. Runs via `node-cron` every hou
 
 ### Push Subscription API
 
+See [Push Notifications](#push-notifications) under the API reference: subscribing needs a session and always subscribes the signed-in member; unsubscribing only removes the member's own subscription.
+
 ```
-GET /api/push/vapid-public-key
-→ { publicKey: string }
-
 POST /api/push/subscribe
-Body: { user_id: uuid, endpoint: string, p256dh: string, auth: string }
-→ 201
-
-DELETE /api/push/unsubscribe
-Body: { endpoint: string }
-→ 204
+Body: { subscription: { endpoint, keys: { p256dh, auth } } }
 ```
 
 ### Daily Completions Table
@@ -402,8 +611,9 @@ Defined in `.github/workflows/ci.yml`:
 
 | Trigger | Jobs run |
 |---------|----------|
-| PR to `main` | All test/lint/typecheck/build jobs |
-| PR to `main` | All jobs + `deploy-staging` from the PR branch |
+| PR to any branch (including stacked PRs) | All test/lint/typecheck/build jobs |
+| PR to `main` | Also `deploy-staging` from the PR branch (stacked PRs do not deploy, so they cannot take over the single shared staging stack) |
+| PR labelled `deploy-staging` (any base) | Also `deploy-staging` from the PR branch: put it on the top PR of a stack to preview the whole release on staging. Adding the label triggers a run; whichever PR deploys last owns staging |
 | Push to `main` (merged PR) | All jobs + `deploy-prod` |
 
 Deploy jobs SSH into the server, reset `/opt/goals` to the deployed ref (`github.head_ref` for staging, `main` for production), and run `docker compose up -d --build --remove-orphans`.
@@ -419,6 +629,16 @@ Deploy jobs SSH into the server, reset `/opt/goals` to the deployed ref (`github
 | `VAPID_EMAIL` | — | Contact email sent with Web Push requests (e.g. `mailto:you@example.com`) |
 | `TZ` | `America/New_York` | Server timezone for reminder scheduling |
 | `ADMIN_PIN` | — | PIN required by `/api/admin/auth` for the admin dashboard |
+| `ADMIN_USER_ID` | — | Profile id of the family admin. Sets `users.role = 'admin'` on startup and receives challenge notifications |
+| `BETTER_AUTH_SECRET` | — | Signs sessions/cookies. **Required** unless `NODE_ENV` is `development`/`test`. Generate with `openssl rand -base64 32`; use a different value per environment |
+| `BETTER_AUTH_URL` | `http://localhost:5173` in development, otherwise unset | Public origin of the main app (e.g. `https://goals.ayhamhuq.com`; staging: `https://staging-goals.ayhamhuq.com`). Used for the Google callback URL, trusted origins, and the host of generated claim links. The admin dashboard is on a different hostname, so set this in every deployed environment |
+| `TRUSTED_ORIGINS` | — | Optional extra comma-separated origins allowed to call `/api/auth` (`http://localhost:5173` is added automatically in development) |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | — | Optional. Enables "Continue with Google". The server starts fine without them |
+| `DEMO_SEED` | — | `true` for the public demo (`docker-compose.demo.yml`): seeds fake users and turns on quick login |
+| `SANDBOX` | — | `true` for the sandbox (`docker-compose.sandbox.yml`, `./dev.sh`): enables `/api/sandbox/reset` (empties every data table, logins included, and re-seeds; the schema and migration history are kept) and turns on quick login |
+| `DEMO_PASSWORD` | `demo-password` | Shared password of the `<name>@demo.local` quick-login accounts. Only used when quick login is on |
+| `RESEND_API_KEY` | — | Optional. Resend API key for forgot-password / verification email. Email is on only when this and `EMAIL_FROM` are both set |
+| `EMAIL_FROM` | — | Optional. Sender on a Resend-verified domain, e.g. `Family Goals <noreply@ayhamhuq.com>` |
 
 ## Key Dependencies
 
@@ -429,6 +649,7 @@ Deploy jobs SSH into the server, reset `/opt/goals` to the deployed ref (`github
 - date-fns (date math in frequency calc)
 - web-push (Web Push / VAPID notifications)
 - node-cron (hourly reminder scheduler)
+- better-auth (accounts: email + password, Google OAuth, sessions; ESM-only, loaded via dynamic `import()`)
 - typescript, tsx (dev), ts-jest + jest + supertest (tests)
 
 ### Client
@@ -436,6 +657,7 @@ Deploy jobs SSH into the server, reset `/opt/goals` to the deployed ref (`github
 - @mui/material v5, @mui/icons-material, @emotion/react, @emotion/styled
 - @tanstack/react-query v5
 - axios
+- better-auth (`better-auth/react` client for sign-in / sign-up / session)
 - date-fns
 - Inter font (Google Fonts CDN)
 - PWA manifest + service worker (`public/sw.js`) for push notification support

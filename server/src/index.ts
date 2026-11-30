@@ -1,15 +1,19 @@
 import 'dotenv/config';
 import cron from 'node-cron';
 import { app } from './app';
-import { config } from './config';
+import { assertAuthConfig, config } from './config';
 import { runMigrations } from './db/migrate';
 import { pool } from './db/pool';
 import { seedDatabase } from './services/seedService';
 import { sendDailyReminders } from './services/reminderService';
 import { transitionExpiredChallenges } from './services/challengeService';
+import { syncAdminRole } from './services/claimService';
+import { ensureDemoLogins } from './services/demoLoginService';
 
 async function start() {
+  assertAuthConfig(); // fail fast with a clear message rather than on the first sign-in
   await runMigrations();
+  await syncAdminRole();
 
   const { rows } = await pool.query('SELECT 1 FROM users LIMIT 1');
   if (rows.length === 0) {
@@ -23,6 +27,9 @@ async function start() {
       console.log('Database seeded.');
     }
   }
+
+  // Profiles that predate quick sign-in (an existing demo, sandbox or dev database) get logins too
+  await ensureDemoLogins();
 
   // Run push reminder check every hour at :00
   cron.schedule('0 * * * *', async () => {

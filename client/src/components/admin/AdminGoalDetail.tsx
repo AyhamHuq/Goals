@@ -10,11 +10,13 @@ import { format } from 'date-fns';
 import { SimpleBarChart } from './charts/TrendChart';
 import ProgressAreaChart from './charts/ProgressAreaChart';
 import { useAdminGoalDetail } from '../../hooks/useAdmin';
+import { useAdminGroup } from '../../hooks/useAdminGroup';
 
 export default function AdminGoalDetail() {
   const { id = '' } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { data, isLoading } = useAdminGoalDetail(id);
+  const { groupId } = useAdminGroup();
+  const { data, isLoading } = useAdminGoalDetail(id, groupId);
 
   const likesBarData = (data?.likesTimeline ?? []).map(l => ({
     label: l.date.slice(5),
@@ -45,6 +47,7 @@ export default function AdminGoalDetail() {
             </Box>
             <Box sx={{ display: 'flex', gap: 3, flexWrap: 'wrap' }}>
               <InfoRow label="User" value={data.goal.user_display_name} />
+              {data.goal.group_name && <InfoRow label="Group" value={data.goal.group_name} />}
               <InfoRow label="Target" value={`${data.goal.target_value} ${data.goal.unit}`} />
               <InfoRow label="Type" value={`${data.goal.goal_type} · ${data.goal.frequency_type}`} />
               <InfoRow label="Created" value={format(new Date(data.goal.created_at), 'MMM d, yyyy')} />

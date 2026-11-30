@@ -1,6 +1,9 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { adminLogin, adminLogout, adminGuard } from '../middleware/adminAuth';
 import * as analytics from '../services/adminAnalyticsService';
+import { pool } from '../db/pool';
+import { config } from '../config';
+import { createClaimToken } from '../services/claimService';
 import {
   createChallenge,
   getActiveChallenge,
@@ -14,6 +17,25 @@ import {
 const router = Router();
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Optional `?group_id=<uuid>` on the analytics routes. Omitted means all groups (the owner's
+ * super-admin view); present-but-malformed is a 400. The validated id lands in res.locals.groupId.
+ */
+function groupScope(req: Request, res: Response, next: NextFunction): void {
+  const raw = req.query.group_id;
+  if (raw === undefined) {
+    res.locals.groupId = undefined;
+    next();
+    return;
+  }
+  if (typeof raw !== 'string' || !UUID_RE.test(raw)) {
+    res.status(400).json({ error: 'group_id must be a valid UUID' });
+    return;
+  }
+  res.locals.groupId = raw;
+  next();
+}
 
 // POST /api/admin/auth — no guard
 router.post('/auth', (req: Request, res: Response) => {
@@ -33,11 +55,32 @@ router.get('/check', (_req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
+// GET /api/admin/groups — every group, for pickers (the admin host has no member session)
+router.get('/groups', async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT g.id, g.name,
+              COUNT(u.id)::int AS member_count,
+              COUNT(u.auth_user_id)::int AS claimed_count,
+              (SELECT COUNT(*)::int FROM group_join_requests r
+                WHERE r.group_id = g.id AND r.status = 'pending') AS pending_requests,
+              g.created_at,
+              MAX(u.last_active_at) AS last_active_at
+       FROM groups g LEFT JOIN users u ON u.group_id = g.id
+       GROUP BY g.id, g.name, g.created_at
+       ORDER BY g.created_at ASC, g.name ASC`,
+    );
+    res.json(rows);
+  } catch (err) {
+    next(err);
+  }
+});
+
 // GET /api/admin/overview?from=YYYY-MM-DD&to=YYYY-MM-DD
-router.get('/overview', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/overview', groupScope, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { from = defaultFrom(), to = today() } = req.query as Record<string, string>;
-    const data = await analytics.getOverview(from, to);
+    const data = await analytics.getOverview(from, to, res.locals.groupId);
     res.json(data);
   } catch (err) {
     next(err);
@@ -45,11 +88,11 @@ router.get('/overview', async (req: Request, res: Response, next: NextFunction):
 });
 
 // GET /api/admin/trends?from&to&granularity=day|week|month
-router.get('/trends', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/trends', groupScope, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { from = defaultFrom(), to = today(), granularity = 'day' } = req.query as Record<string, string>;
     const g = granularity as 'day' | 'week' | 'month';
-    const data = await analytics.getTrends(from, to, g);
+    const data = await analytics.getTrends(from, to, g, res.locals.groupId);
     res.json(data);
   } catch (err) {
     next(err);
@@ -57,10 +100,10 @@ router.get('/trends', async (req: Request, res: Response, next: NextFunction): P
 });
 
 // GET /api/admin/heatmap?year=2026&user_id=<optional>
-router.get('/heatmap', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/heatmap', groupScope, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { year = String(new Date().getFullYear()), user_id } = req.query as Record<string, string>;
-    const data = await analytics.getHeatmap(Number(year), user_id);
+    const data = await analytics.getHeatmap(Number(year), user_id, res.locals.groupId);
     res.json(data);
   } catch (err) {
     next(err);
@@ -68,10 +111,10 @@ router.get('/heatmap', async (req: Request, res: Response, next: NextFunction): 
 });
 
 // GET /api/admin/users?from&to
-router.get('/users', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/users', groupScope, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { from = defaultFrom(), to = today() } = req.query as Record<string, string>;
-    const data = await analytics.getUsers(from, to);
+    const data = await analytics.getUsers(from, to, res.locals.groupId);
     res.json(data);
   } catch (err) {
     next(err);
@@ -79,10 +122,10 @@ router.get('/users', async (req: Request, res: Response, next: NextFunction): Pr
 });
 
 // GET /api/admin/users/:id/detail?from&to
-router.get('/users/:id/detail', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/users/:id/detail', groupScope, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { from = defaultFrom(), to = today() } = req.query as Record<string, string>;
-    const data = await analytics.getUserDetail(req.params.id, from, to);
+    const data = await analytics.getUserDetail(req.params.id, from, to, res.locals.groupId);
     if (!data) {
       res.status(404).json({ error: 'User not found' });
       return;
@@ -94,9 +137,9 @@ router.get('/users/:id/detail', async (req: Request, res: Response, next: NextFu
 });
 
 // GET /api/admin/goals/:id/detail
-router.get('/goals/:id/detail', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/goals/:id/detail', groupScope, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const data = await analytics.getGoalDetail(req.params.id);
+    const data = await analytics.getGoalDetail(req.params.id, res.locals.groupId);
     if (!data) {
       res.status(404).json({ error: 'Goal not found' });
       return;
@@ -108,10 +151,10 @@ router.get('/goals/:id/detail', async (req: Request, res: Response, next: NextFu
 });
 
 // GET /api/admin/engagement?from&to
-router.get('/engagement', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/engagement', groupScope, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { from = defaultFrom(), to = today() } = req.query as Record<string, string>;
-    const data = await analytics.getEngagement(from, to);
+    const data = await analytics.getEngagement(from, to, res.locals.groupId);
     res.json(data);
   } catch (err) {
     next(err);
@@ -119,9 +162,9 @@ router.get('/engagement', async (req: Request, res: Response, next: NextFunction
 });
 
 // GET /api/admin/notifications
-router.get('/notifications', async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/notifications', groupScope, async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const data = await analytics.getNotificationStats();
+    const data = await analytics.getNotificationStats(res.locals.groupId);
     res.json(data);
   } catch (err) {
     next(err);
@@ -266,6 +309,30 @@ router.get('/challenges/history', async (req: Request, res: Response, next: Next
     }
     const history = await getChallengeHistory(group_id);
     res.json(history);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/admin/claims — issue a one-time link that attaches a login to an existing profile
+router.post('/claims', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const { user_id } = req.body;
+    if (!user_id || typeof user_id !== 'string' || !UUID_RE.test(user_id)) {
+      res.status(400).json({ error: 'Valid user_id (UUID) is required' });
+      return;
+    }
+    const { rows } = await pool.query('SELECT id FROM users WHERE id = $1', [user_id]);
+    if (rows.length === 0) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    const token = await createClaimToken(user_id);
+    // The admin dashboard lives on its own subdomain, so the link must point at the main app.
+    const origin =
+      config.betterAuthUrl ||
+      `${req.get('x-forwarded-proto') || req.protocol}://${req.get('host')}`;
+    res.status(201).json({ url: `${origin.replace(/\/+$/, '')}/claim/${token}` });
   } catch (err) {
     next(err);
   }

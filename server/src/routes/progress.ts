@@ -2,6 +2,8 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { pool } from '../db/pool';
 import { validate } from '../middleware/validate';
+import { memberOf } from '../middleware/requireAuth';
+import { goalInMyGroup } from '../services/accessService';
 
 const router = Router();
 
@@ -22,12 +24,16 @@ const updateProgressSchema = z.object({
   logged_value: z.number().nullable().optional(),
 });
 
-// GET /api/progress?goal_id=
+// GET /api/progress?goal_id= — entries of a goal in my group
 router.get('/', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { goal_id } = req.query;
     if (!goal_id || typeof goal_id !== 'string') {
       res.status(400).json({ error: 'goal_id query parameter is required' });
+      return;
+    }
+    if (!(await goalInMyGroup(memberOf(req), goal_id))) {
+      res.status(404).json({ error: 'Goal not found' });
       return;
     }
     const result = await pool.query(
@@ -43,7 +49,8 @@ router.get('/', async (req: Request, res: Response, next: NextFunction): Promise
   }
 });
 
-// POST /api/progress
+// POST /api/progress — only onto my own goals (the INSERT selects from the goal row, so it
+// inserts nothing when the goal is not mine)
 router.post(
   '/',
   validate(createProgressSchema),
@@ -52,10 +59,16 @@ router.post(
       const { goal_id, value, logged_for, note, logged_unit, logged_value } = req.body as z.infer<typeof createProgressSchema>;
       const result = await pool.query(
         `INSERT INTO progress_entries (goal_id, value, logged_for, note, logged_unit, logged_value)
-         VALUES ($1, $2, $3, $4, $5, $6)
+         SELECT g.id, $2::numeric, $3::date, $4::varchar, $5::varchar, $6::numeric
+         FROM goals g
+         WHERE g.id = $1 AND g.user_id = $7
          RETURNING *`,
-        [goal_id, value, logged_for, note ?? null, logged_unit ?? null, logged_value ?? null],
+        [goal_id, value, logged_for, note ?? null, logged_unit ?? null, logged_value ?? null, memberOf(req).id],
       );
+      if (result.rows.length === 0) {
+        res.status(404).json({ error: 'Goal not found' });
+        return;
+      }
       res.status(201).json(result.rows[0]);
     } catch (err) {
       next(err);
@@ -63,7 +76,7 @@ router.post(
   },
 );
 
-// PUT /api/progress/:id
+// PUT /api/progress/:id — only entries of my own goals
 router.put(
   '/:id',
   validate(updateProgressSchema),
@@ -103,10 +116,13 @@ router.put(
       }
 
       setClauses.push(`updated_at = NOW()`);
-      values.push(id);
+      values.push(id, memberOf(req).id);
 
       const result = await pool.query(
-        `UPDATE progress_entries SET ${setClauses.join(', ')} WHERE id = $${paramIdx} RETURNING *`,
+        `UPDATE progress_entries SET ${setClauses.join(', ')}
+         WHERE id = $${paramIdx}
+           AND goal_id IN (SELECT id FROM goals WHERE user_id = $${paramIdx + 1})
+         RETURNING *`,
         values,
       );
 
@@ -121,13 +137,15 @@ router.put(
   },
 );
 
-// DELETE /api/progress/:id
+// DELETE /api/progress/:id — only entries of my own goals
 router.delete('/:id', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { id } = req.params;
     const result = await pool.query(
-      'DELETE FROM progress_entries WHERE id = $1 RETURNING id',
-      [id],
+      `DELETE FROM progress_entries
+       WHERE id = $1 AND goal_id IN (SELECT id FROM goals WHERE user_id = $2)
+       RETURNING id`,
+      [id, memberOf(req).id],
     );
     if (result.rows.length === 0) {
       res.status(404).json({ error: 'Progress entry not found' });

@@ -4,6 +4,8 @@ export type GoalType = 'accumulation' | 'measurement';
 export interface Group {
   id: string;
   name: string;
+  invite_code: string;
+  created_by: string | null;
   created_at: Date;
 }
 
@@ -17,6 +19,8 @@ export interface User {
   created_at: Date;
   push_reminders_enabled: boolean;
   reminder_hour: number;
+  auth_user_id: string | null;
+  role: 'admin' | 'member';
 }
 
 export interface Category {
@@ -54,4 +58,11 @@ export interface ProgressEntry {
   logged_value: number | null;
   created_at: Date;
   updated_at: Date;
+}
+
+/** The signed-in member that `requireMember` attaches to `req.member`. */
+export interface MemberContext {
+  id: string;
+  group_id: string;
+  role: 'admin' | 'member';
 }

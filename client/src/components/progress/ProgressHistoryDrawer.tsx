@@ -117,8 +117,8 @@ export default function ProgressHistoryDrawer({ open, onClose, goal, readOnly = 
     setLikesByDate((prev) => ({ ...prev, [date]: optimistic }));
     try {
       const result = liked
-        ? await unlikeGoal(goal.id, currentUserId, date)
-        : await likeGoal(goal.id, currentUserId, date);
+        ? await unlikeGoal(goal.id, date)
+        : await likeGoal(goal.id, date);
       setLikesByDate((prev) => ({ ...prev, [date]: result.liked_by }));
     } catch {
       setLikesByDate((prev) => ({ ...prev, [date]: current }));

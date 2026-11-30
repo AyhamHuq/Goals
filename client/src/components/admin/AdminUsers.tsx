@@ -8,8 +8,10 @@ import { NotificationsActive, NotificationsOff, LocalFireDepartment } from '@mui
 import { useNavigate } from 'react-router-dom';
 import TimeRangeFilter, { daysAgo, today } from './shared/TimeRangeFilter';
 import { useAdminUsers } from '../../hooks/useAdmin';
+import { useAdminGroup } from '../../hooks/useAdminGroup';
 import type { TimeRange, AdminUser } from '../../types/admin';
 import { formatDistanceToNow } from 'date-fns';
+import ClaimLinkButton from './ClaimLinkButton';
 
 type SortKey = keyof AdminUser;
 type SortDir = 'asc' | 'desc';
@@ -36,7 +38,22 @@ function SortableCell({
   );
 }
 
-function UserCard({ user, onClick }: { user: AdminUser; onClick: () => void }) {
+function ClaimedChip({ claimed }: { claimed: boolean }) {
+  return (
+    <Chip
+      size="small"
+      label={claimed ? 'Claimed' : 'Not claimed'}
+      sx={{
+        height: 22,
+        fontWeight: 700,
+        bgcolor: claimed ? '#00C9A722' : 'action.hover',
+        color: claimed ? '#00A589' : 'text.secondary',
+      }}
+    />
+  );
+}
+
+function UserCard({ user, onClick, showGroup }: { user: AdminUser; onClick: () => void; showGroup?: boolean }) {
   const completionColor = user.avg_completion >= 80 ? '#00C9A7' : user.avg_completion >= 50 ? '#FFB830' : '#FF6B6B';
   return (
     <Card
@@ -55,6 +72,11 @@ function UserCard({ user, onClick }: { user: AdminUser; onClick: () => void }) {
                 ? `Active ${formatDistanceToNow(new Date(user.last_active_at), { addSuffix: true })}`
                 : 'Never active'}
             </Typography>
+            {showGroup && user.group_name && (
+              <Typography variant="caption" color="text.secondary" display="block" noWrap>
+                {user.group_name}
+              </Typography>
+            )}
           </Box>
           {user.push_reminders_enabled
             ? <NotificationsActive sx={{ fontSize: 18, color: '#00C9A7' }} />
@@ -95,6 +117,10 @@ function UserCard({ user, onClick }: { user: AdminUser; onClick: () => void }) {
             </Box>
           )}
         </Box>
+        <Box display="flex" alignItems="center" justifyContent="space-between" gap={1} mt={1.5}>
+          <ClaimedChip claimed={user.claimed} />
+          <ClaimLinkButton userId={user.id} displayName={user.display_name} claimed={user.claimed} />
+        </Box>
       </CardContent>
     </Card>
   );
@@ -110,7 +136,9 @@ export default function AdminUsers() {
   const [sortDir, setSortDir] = useState<SortDir>('desc');
 
   const navigate = useNavigate();
-  const { data: users, isLoading } = useAdminUsers(from, to);
+  const { groupId, withGroup } = useAdminGroup();
+  const showGroup = !groupId; // with a group selected, every row is in it
+  const { data: users, isLoading } = useAdminUsers(from, to, groupId);
 
   const sorted = useMemo(() => {
     if (!users) return [];
@@ -145,7 +173,7 @@ export default function AdminUsers() {
               <Card key={i}><CardContent><Skeleton height={80} /></CardContent></Card>
             ))
             : sorted.map(user => (
-              <UserCard key={user.id} user={user} onClick={() => navigate(`/users/${user.id}`)} />
+              <UserCard key={user.id} user={user} showGroup={showGroup} onClick={() => navigate(withGroup(`/users/${user.id}`))} />
             ))}
         </Box>
       ) : (
@@ -155,6 +183,9 @@ export default function AdminUsers() {
             <TableHead>
               <TableRow sx={{ '& th': { bgcolor: 'background.default' } }}>
                 <SortableCell field="display_name" label="User" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
+                {showGroup && (
+                  <SortableCell field="group_name" label="Group" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
+                )}
                 <SortableCell field="goals_count" label="Goals" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
                 <SortableCell field="entries_count" label="Entries" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
                 <SortableCell field="avg_completion" label="Avg %" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
@@ -163,6 +194,7 @@ export default function AdminUsers() {
                 <SortableCell field="likes_received" label="Likes Recv" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
                 <SortableCell field="period_count" label="Months" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
                 <TableCell sx={{ fontWeight: 600 }}>Push</TableCell>
+                <TableCell sx={{ fontWeight: 600 }}>Login</TableCell>
                 <SortableCell field="last_active_at" label="Last Active" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
               </TableRow>
             </TableHead>
@@ -170,7 +202,7 @@ export default function AdminUsers() {
               {isLoading
                 ? Array.from({ length: 4 }).map((_, i) => (
                   <TableRow key={i}>
-                    {Array.from({ length: 10 }).map((__, j) => (
+                    {Array.from({ length: showGroup ? 12 : 11 }).map((__, j) => (
                       <TableCell key={j}><Skeleton /></TableCell>
                     ))}
                   </TableRow>
@@ -179,7 +211,7 @@ export default function AdminUsers() {
                   <TableRow
                     key={user.id}
                     hover
-                    onClick={() => navigate(`/users/${user.id}`)}
+                    onClick={() => navigate(withGroup(`/users/${user.id}`))}
                     sx={{ cursor: 'pointer' }}
                   >
                     <TableCell>
@@ -190,6 +222,7 @@ export default function AdminUsers() {
                         <Typography variant="body2" fontWeight={500}>{user.display_name}</Typography>
                       </Box>
                     </TableCell>
+                    {showGroup && <TableCell sx={{ whiteSpace: 'nowrap' }}>{user.group_name ?? '—'}</TableCell>}
                     <TableCell>{user.goals_count}</TableCell>
                     <TableCell>{user.entries_count}</TableCell>
                     <TableCell>
@@ -222,6 +255,12 @@ export default function AdminUsers() {
                           ? <NotificationsActive sx={{ fontSize: 18, color: '#00C9A7' }} />
                           : <NotificationsOff sx={{ fontSize: 18, color: 'text.disabled' }} />}
                       </Tooltip>
+                    </TableCell>
+                    <TableCell>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                        <ClaimedChip claimed={user.claimed} />
+                        <ClaimLinkButton userId={user.id} displayName={user.display_name} claimed={user.claimed} />
+                      </Box>
                     </TableCell>
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>
                       <Typography variant="caption" color="text.secondary">

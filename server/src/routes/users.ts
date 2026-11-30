@@ -2,14 +2,19 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { pool } from '../db/pool';
 import { validate } from '../middleware/validate';
+import { memberOf } from '../middleware/requireAuth';
 
 const router = Router();
 
-// GET /api/users — list all users ordered by sort_order
-router.get('/', async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+// GET /api/users — the members of my group, ordered by sort_order
+// (auth_user_id stays server-side: it is the link to a login, not something peers need)
+router.get('/', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const result = await pool.query(
-      'SELECT * FROM users ORDER BY sort_order ASC',
+      `SELECT id, group_id, display_name, avatar_color, sort_order, last_active_at, created_at,
+              push_reminders_enabled, reminder_hour, role
+       FROM users WHERE group_id = $1 ORDER BY sort_order ASC`,
+      [memberOf(req).group_id],
     );
     res.json(result.rows);
   } catch (err) {
@@ -17,13 +22,17 @@ router.get('/', async (_req: Request, res: Response, next: NextFunction): Promis
   }
 });
 
-// PATCH /api/users/:id/touch — update last_active_at
+// PATCH /api/users/:id/touch — update last_active_at (only for myself)
 router.patch('/:id/touch', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { id } = req.params;
+    const me = memberOf(req);
+    if (req.params.id !== me.id) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
     const result = await pool.query(
       'UPDATE users SET last_active_at = NOW() WHERE id = $1 RETURNING *',
-      [id],
+      [me.id],
     );
     if (result.rows.length === 0) {
       res.status(404).json({ error: 'User not found' });
@@ -43,10 +52,14 @@ const preferencesSchema = z
     message: 'At least one preference field must be provided',
   });
 
-// PATCH /api/users/:id/preferences — update notification preferences
+// PATCH /api/users/:id/preferences — update notification preferences (only for myself)
 router.patch('/:id/preferences', validate(preferencesSchema), async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { id } = req.params;
+    const me = memberOf(req);
+    if (req.params.id !== me.id) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
     const fields = req.body as z.infer<typeof preferencesSchema>;
 
     const setClauses: string[] = [];
@@ -58,7 +71,7 @@ router.patch('/:id/preferences', validate(preferencesSchema), async (req: Reques
       values.push(fields.push_reminders_enabled);
     }
 
-    values.push(id);
+    values.push(me.id);
     const result = await pool.query(
       `UPDATE users SET ${setClauses.join(', ')} WHERE id = $${idx} RETURNING *`,
       values,

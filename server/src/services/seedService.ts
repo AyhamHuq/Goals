@@ -1,4 +1,5 @@
 import { pool } from '../db/pool';
+import { ensureDemoLogins } from './demoLoginService';
 
 export async function seedDatabase(): Promise<void> {
   const client = await pool.connect();
@@ -19,9 +20,9 @@ export async function seedDatabase(): Promise<void> {
 
     for (let i = 0; i < names.length; i++) {
       await client.query(
-        `INSERT INTO users (group_id, display_name, avatar_color, sort_order)
-         VALUES ($1, $2, $3, $4)`,
-        [groupId, names[i], palette[i % palette.length], i]
+        `INSERT INTO users (group_id, display_name, avatar_color, sort_order, role)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [groupId, names[i], palette[i % palette.length], i, i === 0 ? 'admin' : 'member']
       );
     }
 
@@ -48,4 +49,7 @@ export async function seedDatabase(): Promise<void> {
   } finally {
     client.release();
   }
+
+  // Demo, sandbox and local dev: give the seeded profiles real one-tap logins (no-op elsewhere)
+  await ensureDemoLogins();
 }

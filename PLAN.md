@@ -19,7 +19,8 @@ Building a lightweight web app for a family of 5-7 people to set monthly goals, 
 
 ```sql
 -- Future-proofed with group_id even though MVP has one group
-groups (id UUID PK, name, created_at)
+groups (id UUID PK, name, invite_code VARCHAR(12) UNIQUE, created_by FK users, created_at)
+group_join_requests (id UUID PK, group_id FK, auth_user_id FK auth_user, display_name, status CHECK(pending|approved|rejected|cancelled), linked_user_id FK users, created_at, decided_at, decided_by FK users; one pending per login)
 users (id UUID PK, group_id FK, display_name, avatar_color, sort_order, push_reminders_enabled, last_active_at, created_at)
 push_subscriptions (id UUID PK, user_id FK, endpoint TEXT UNIQUE, p256dh TEXT, auth TEXT, created_at)
 categories (id UUID PK, group_id FK, name, icon, sort_order, UNIQUE(group_id, name))
@@ -48,21 +49,27 @@ Both `percentage` and `on_track` (current >= expected) computed in `dashboardSer
 | Area | Endpoints |
 |------|-----------|
 | Health | `GET /health` |
-| Users | `GET /api/users`, `PATCH /api/users/:id/touch` |
+| Users | `GET /api/users` (my group), `PATCH /api/users/:id/touch` (myself) |
 | Categories | `GET /api/categories`, `POST /api/categories` |
 | Goals | `GET/POST /api/goals`, `PUT/DELETE /api/goals/:id`, `POST /api/goals/copy-from-previous` |
 | Progress | `GET/POST /api/progress`, `PUT/DELETE /api/progress/:id` |
 | Dashboard | `GET /api/dashboard/personal`, `GET /api/dashboard/group` |
 | History | `GET /api/history`, `GET /api/history/:period_key` |
-| Admin | `POST /api/admin/auth`, `GET /api/admin/check`, analytics endpoints under `/api/admin/*` |
+| Accounts | `ALL /api/auth/*` (Better Auth), `GET /api/me`, `GET /api/auth-config`, `POST /api/claims/:token` |
+| Groups | `POST /api/groups`, `GET /api/groups/lookup/:code`, `POST/DELETE /api/groups/join`, `GET /api/groups/current`, `GET /api/groups/requests`, `POST /api/groups/requests/:id/approve\|reject`, `POST /api/groups/invite-code/regenerate`, `PATCH /api/groups/members/:id/role` |
+| Admin | `POST /api/admin/auth`, `GET /api/admin/check`, `GET /api/admin/groups`, `POST /api/admin/claims`, analytics endpoints under `/api/admin/*` |
+
+All non-admin, non-account endpoints require a signed-in member (401 / 403 `no_profile`); see ARCHITECTURE.md "Access rules".
 
 ## Frontend Components
 
 ```
 App (ErrorBoundary, ToastProvider)
-├── UserSelectScreen (avatar grid, localStorage persistence)
+├── AuthScreen (sign in / create account / Google; "Try as…" demo row in demo, sandbox and dev) — at "/" when signed out
+├── OnboardingScreen (signed in, no group yet: create a group or join with an invite code) — at "/"; PendingApprovalScreen once a join request is sent
+├── JoinPage (/join/:code invite link, any auth state)
 ├── Layout
-│   ├── TopAppBar (user avatar/switcher, period selector, Personal/Group tabs)
+│   ├── TopAppBar (user avatar menu with Sign out, period selector, Personal/Group tabs)
 │   ├── BottomNavigation (mobile: Dashboard / Add Goal / History)
 │   └── MainContent
 │       ├── PersonalDashboard (greeting, stats bar, GoalCards, loading/empty states)
@@ -83,18 +90,21 @@ Goals/
 ├── docker-compose.prod.yml         # Production web-network alias
 ├── docker-compose.staging.yml      # Staging DB/env + web-network alias
 ├── docker-compose.sandbox.yml      # Override: points server at goals_sandbox DB + sets SANDBOX=true
-├── .env.example                    # All required + optional vars (DB_PASSWORD, VAPID_*, ADMIN_PIN)
+├── .env.example                    # All required + optional vars (DB_PASSWORD, VAPID_*, ADMIN_PIN, BETTER_AUTH_*, GOOGLE_*)
 ├── dev.sh                          # Local development setup script (start|sandbox|stop|reset|...)
 ├── client/                     (Vite + React + MUI)
 │   ├── src/
 │   │   ├── api/                (axios client functions per resource)
 │   │   ├── hooks/              (react-query hooks for all data + mutations)
 │   │   ├── context/            (UserContext, PeriodContext)
+│   │   ├── lib/                (authClient — Better Auth client)
 │   │   ├── components/
 │   │   │   ├── dashboard/      (PersonalDashboard, GroupDashboard, GoalCard)
 │   │   │   ├── goals/          (GoalFormDialog)
 │   │   │   ├── progress/       (ProgressLogDialog, ProgressHistoryDrawer, QuickLogButton)
-│   │   │   └── history/        (HistoryView, ArchivedMonthDetail)
+│   │   │   ├── history/        (HistoryView, ArchivedMonthDetail)
+│   │   │   ├── auth/           (AuthScreen, DemoAccountPicker, ClaimPage for /claim/:token)
+│   │   │   └── groups/         (OnboardingScreen, PendingApprovalScreen, JoinPage, MembersPage)
 │   │   ├── utils/              (frequency labels, date helpers)
 │   │   ├── types/              (shared TypeScript interfaces)
 │   │   ├── theme.ts            (MUI theme — indigo/pink, Inter font, 12px radius)
@@ -104,11 +114,13 @@ Goals/
 │   └── nginx.conf              (static files + /api/* proxy to server)
 ├── server/                     (Express + pg)
 │   ├── src/
+│   │   ├── auth/               (auth.ts — Better Auth instance, currentMember.ts — session → profile seam)
+│   │   ├── middleware/         (requireAuth.ts — requireMember / requireGroupAdmin / requireSession, adminAuth.ts — admin PIN)
 │   │   ├── db/
 │   │   │   ├── pool.ts         (pg.Pool from DATABASE_URL)
 │   │   │   ├── migrate.ts      (runs on startup; idempotent via schema_migrations table)
-│   │   │   └── migrations/     (001_initial.sql — full schema)
-│   │   ├── routes/             (users, categories, goals, progress, dashboard, history)
+│   │   │   └── migrations/     (001_initial.sql — full schema; 010/011 add auth tables, profile claims; 012 groups invite codes + join requests)
+│   │   ├── routes/             (users, categories, goals, progress, dashboard, history, me, claims, groups)
 │   │   ├── services/
 │   │   │   ├── dashboardService.ts   (aggregation + frequency math)
 │   │   │   ├── frequencyCalc.ts      (pure function; 56 tests)
@@ -137,6 +149,9 @@ Goals/
 | 10 | Unit system overhaul — multi-unit logging, conversion constants, Professional Learning category | ✅ Done |
 | 11 | PWA push notifications — replaced Twilio SMS with Web Push (VAPID, service worker, push_subscriptions, custom DNS + Caddy HTTPS) | ✅ Done |
 | 12 | Admin dashboard — hostname-gated admin UI and `/api/admin/*` analytics protected by `ADMIN_PIN` | ✅ Done |
+| 13 | Accounts — PR 1: Better Auth + profile claiming (identity tables, `/api/me`, claim links, `/claim/:token`). PR 2: sessions enforced on every route (`requireMember`, group-scoped reads, ownership in SQL, CORS allowlist, `GET /api/admin/groups`), avatar picker replaced by sign-in with one-tap demo accounts, Sign out. PR 3: groups, invite codes and join requests (`/api/groups`, onboarding to create or join a group, `/join/:code` links, waiting-for-approval screen, Members page with approve / approve-and-link / reject, promote and demote). PRs 4-5 in [docs/auth-plan.md](docs/auth-plan.md) | ✅ Done |
+| 13 (PR 4) | Accounts — PR 4: multi-group admin dashboard. Optional `group_id` on every `/api/admin/*` analytics endpoint, richer `GET /api/admin/groups` (claimed and pending-request counts), group selector in `?group=` + localStorage, Groups page, per-group Challenges, Group column on Users | ✅ Done |
+| 13 (PR 5) | Optional email via Resend — forgot-password (`ForgotPasswordScreen`, `/reset-password`) and verification email on sign-up; `emailService`, `RESEND_API_KEY` / `EMAIL_FROM`, `passwordReset` flag in `GET /api/auth-config`. Off by default: without it "Forgot password?" points to a new claim link | ✅ Done |
 
 ## Verification
 
@@ -167,7 +182,7 @@ Goals/
 
 ## Future Enhancements (V2+)
 
-- Authentication (OAuth/email+password)
+- ~~Authentication (OAuth/email+password)~~ ✅ Implemented — Better Auth (email/password + Google), groups with invite codes and join requests, multi-group admin, optional reset email; see [docs/auth-plan.md](docs/auth-plan.md)
 - ~~Twilio SMS notifications~~ ✅ Replaced by PWA Web Push — `pushService.ts`, `reminderService.ts`, node-cron scheduler, `push_subscriptions` table
 - ~~Streak tracking~~ ✅ Implemented — `streakService.ts`, driven by `daily_completions` table; retroactive repair supported
 - ~~Day-focused navigation~~ ✅ Implemented — day navigator in TopAppBar replaces month picker; dashboard filtered by selected day; "Done for today" button

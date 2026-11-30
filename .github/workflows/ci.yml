@@ -1,8 +1,10 @@
 name: CI
 
 on:
+  # Any base branch, so stacked PRs (feat/b -> feat/a) get CI too. `labeled` lets the
+  # deploy-staging label (see deploy-staging below) take effect without a new push.
   pull_request:
-    branches: [main]
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
 
@@ -19,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: server/package-lock.json
       - run: npm ci
@@ -35,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: client/package-lock.json
       - run: npm ci
@@ -53,7 +55,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: server/package-lock.json
       - run: npm ci
@@ -69,7 +71,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: client/package-lock.json
       - run: npm ci
@@ -87,7 +89,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: server/package-lock.json
       - run: npm ci
@@ -103,7 +105,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: client/package-lock.json
       - run: npm ci
@@ -118,7 +120,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - name: Audit server
         run: npm ci && npm audit --audit-level=high --omit=dev
         working-directory: server
@@ -138,7 +140,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: client/package-lock.json
       - run: npm ci
@@ -173,7 +175,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: server/package-lock.json
       - run: npm ci
@@ -184,24 +186,45 @@ jobs:
   deploy-staging:
     name: Deploy to staging
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
+    # Staging is a single shared stack, so by default only PRs into main deploy. A stacked PR can
+    # opt in with the `deploy-staging` label (e.g. the top of a stack, to preview the whole release).
+    if: >-
+      github.event_name == 'pull_request' &&
+      (github.base_ref == 'main' || contains(github.event.pull_request.labels.*.name, 'deploy-staging'))
     environment: staging
     steps:
       - name: Deploy staging via SSH
         uses: appleboy/ssh-action@v1.0.3
         env:
           ADMIN_PIN: ${{ secrets.ADMIN_PIN }}
+          BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
+          BETTER_AUTH_URL: ${{ vars.BETTER_AUTH_URL }}
+          TRUSTED_ORIGINS: ${{ vars.TRUSTED_ORIGINS }}
+          ADMIN_USER_ID: ${{ vars.ADMIN_USER_ID }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          EMAIL_FROM: ${{ vars.EMAIL_FROM }}
         with:
           host: ${{ secrets.HETZNER_HOST }}
           username: ${{ secrets.HETZNER_USER }}
           key: ${{ secrets.HETZNER_SSH_KEY }}
-          envs: ADMIN_PIN
+          envs: ADMIN_PIN,BETTER_AUTH_SECRET,BETTER_AUTH_URL,TRUSTED_ORIGINS,ADMIN_USER_ID,GOOGLE_CLIENT_ID,GOOGLE_CLIENT_SECRET,RESEND_API_KEY,EMAIL_FROM
           script: |
             set -euo pipefail
             cd /opt/goals
             # Inject secrets into staging env file (upsert — remove old line then append)
             sed -i '/^ADMIN_PIN=/d' /opt/goals/staging/.env
             echo "ADMIN_PIN=${ADMIN_PIN}" >> /opt/goals/staging/.env
+            # Same upsert for the accounts config, but only for values set in GitHub: an empty value
+            # leaves whatever is already in the server .env untouched (optional vars can stay unset).
+            for name in BETTER_AUTH_SECRET BETTER_AUTH_URL TRUSTED_ORIGINS ADMIN_USER_ID GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET RESEND_API_KEY EMAIL_FROM; do
+              value="$(printenv "$name" || true)"
+              if [ -n "$value" ]; then
+                sed -i "/^${name}=/d" /opt/goals/staging/.env
+                echo "${name}=${value}" >> /opt/goals/staging/.env
+              fi
+            done
             git fetch origin ${{ github.head_ref }}
             git reset --hard origin/${{ github.head_ref }}
             docker network inspect web >/dev/null 2>&1 || { echo "ERROR: web network not found. Deploy Portfolio first."; exit 1; }
@@ -223,17 +246,34 @@ jobs:
         uses: appleboy/ssh-action@v1.0.3
         env:
           ADMIN_PIN: ${{ secrets.ADMIN_PIN }}
+          BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
+          BETTER_AUTH_URL: ${{ vars.BETTER_AUTH_URL }}
+          TRUSTED_ORIGINS: ${{ vars.TRUSTED_ORIGINS }}
+          ADMIN_USER_ID: ${{ vars.ADMIN_USER_ID }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          EMAIL_FROM: ${{ vars.EMAIL_FROM }}
         with:
           host: ${{ secrets.HETZNER_HOST }}
           username: ${{ secrets.HETZNER_USER }}
           key: ${{ secrets.HETZNER_SSH_KEY }}
-          envs: ADMIN_PIN
+          envs: ADMIN_PIN,BETTER_AUTH_SECRET,BETTER_AUTH_URL,TRUSTED_ORIGINS,ADMIN_USER_ID,GOOGLE_CLIENT_ID,GOOGLE_CLIENT_SECRET,RESEND_API_KEY,EMAIL_FROM
           script: |
             set -euo pipefail
             cd /opt/goals
             # Inject secrets into prod env file (upsert — remove old line then append)
             sed -i '/^ADMIN_PIN=/d' /opt/goals/prod/.env
             echo "ADMIN_PIN=${ADMIN_PIN}" >> /opt/goals/prod/.env
+            # Same upsert for the accounts config, but only for values set in GitHub: an empty value
+            # leaves whatever is already in the server .env untouched (optional vars can stay unset).
+            for name in BETTER_AUTH_SECRET BETTER_AUTH_URL TRUSTED_ORIGINS ADMIN_USER_ID GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET RESEND_API_KEY EMAIL_FROM; do
+              value="$(printenv "$name" || true)"
+              if [ -n "$value" ]; then
+                sed -i "/^${name}=/d" /opt/goals/prod/.env
+                echo "${name}=${value}" >> /opt/goals/prod/.env
+              fi
+            done
             git fetch origin main
             git reset --hard origin/main
             docker network inspect web >/dev/null 2>&1 || { echo "ERROR: web network not found. Deploy Portfolio first."; exit 1; }

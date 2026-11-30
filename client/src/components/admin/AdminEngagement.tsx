@@ -5,6 +5,7 @@ import CalendarHeatmap from './charts/CalendarHeatmap';
 import { SimpleBarChart } from './charts/TrendChart';
 import CategoryPieChart from './charts/PieChart';
 import { useAdminEngagement, useAdminHeatmap } from '../../hooks/useAdmin';
+import { useAdminGroup } from '../../hooks/useAdminGroup';
 import type { TimeRange } from '../../types/admin';
 
 const DOW_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -21,9 +22,10 @@ export default function AdminEngagement() {
   const [from, setFrom] = useState(() => daysAgo(90));
   const [to, setTo] = useState(today);
   const year = new Date().getFullYear();
+  const { groupId } = useAdminGroup();
 
-  const { data, isLoading } = useAdminEngagement(from, to);
-  const { data: heatmap } = useAdminHeatmap(year);
+  const { data, isLoading } = useAdminEngagement(from, to, groupId);
+  const { data: heatmap } = useAdminHeatmap(year, undefined, groupId);
 
   const hourData = Array.from({ length: 24 }, (_, h) => ({
     label: hourLabel(h),

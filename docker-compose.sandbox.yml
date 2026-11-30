@@ -5,3 +5,4 @@ services:
     environment:
       DATABASE_URL: postgres://goals:${DB_PASSWORD:-goals}@db:5432/goals_sandbox
       SANDBOX: "true"
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-demo-password}

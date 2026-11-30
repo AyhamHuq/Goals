@@ -613,6 +613,7 @@ Defined in `.github/workflows/ci.yml`:
 |---------|----------|
 | PR to any branch (including stacked PRs) | All test/lint/typecheck/build jobs |
 | PR to `main` | Also `deploy-staging` from the PR branch (stacked PRs do not deploy, so they cannot take over the single shared staging stack) |
+| PR labelled `deploy-staging` (any base) | Also `deploy-staging` from the PR branch: put it on the top PR of a stack to preview the whole release on staging. Adding the label triggers a run; whichever PR deploys last owns staging |
 | Push to `main` (merged PR) | All jobs + `deploy-prod` |
 
 Deploy jobs SSH into the server, reset `/opt/goals` to the deployed ref (`github.head_ref` for staging, `main` for production), and run `docker compose up -d --build --remove-orphans`.
@@ -634,7 +635,7 @@ Deploy jobs SSH into the server, reset `/opt/goals` to the deployed ref (`github
 | `TRUSTED_ORIGINS` | — | Optional extra comma-separated origins allowed to call `/api/auth` (`http://localhost:5173` is added automatically in development) |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | — | Optional. Enables "Continue with Google". The server starts fine without them |
 | `DEMO_SEED` | — | `true` for the public demo (`docker-compose.demo.yml`): seeds fake users and turns on quick login |
-| `SANDBOX` | — | `true` for the sandbox (`docker-compose.sandbox.yml`, `./dev.sh`): enables `/api/sandbox/reset` and turns on quick login |
+| `SANDBOX` | — | `true` for the sandbox (`docker-compose.sandbox.yml`, `./dev.sh`): enables `/api/sandbox/reset` (empties every data table, logins included, and re-seeds; the schema and migration history are kept) and turns on quick login |
 | `DEMO_PASSWORD` | `demo-password` | Shared password of the `<name>@demo.local` quick-login accounts. Only used when quick login is on |
 | `RESEND_API_KEY` | — | Optional. Resend API key for forgot-password / verification email. Email is on only when this and `EMAIL_FROM` are both set |
 | `EMAIL_FROM` | — | Optional. Sender on a Resend-verified domain, e.g. `Family Goals <noreply@ayhamhuq.com>` |

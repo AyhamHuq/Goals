@@ -1,5 +1,7 @@
 # Real accounts, sign-in & group join requests
 
+**Status:** implemented as one release in stacked PRs #42 → #44 → #48 → #46 → #47 (PR 1 → PR 2 → PR 3 → PR 4 → PR 5 below).
+
 ## Context
 
 The app has **no user authentication** today. `UserSelectScreen` lists every user from

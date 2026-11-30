@@ -7,9 +7,10 @@ A lightweight web app for small, trusted groups (families, close friends) to set
 - **Monthly goals**: Each user creates goals with a title, category (Weight Loss, Fitness, Arabic Learning, Quran, Professional Learning), target value, unit, and frequency (total, daily, or weekly).
 - **Multi-unit logging**: Log progress in any compatible unit (e.g. log Quran pages or juz, Fitness minutes or hours or steps). Values are converted to the goal's stored unit automatically.
 - **Progress logging**: Log incremental progress with support for backdating. Current value is always `SUM` of entries — never cached.
-- **Personal dashboard**: Goals with progress bars, percentage complete, pacing indicators (on-track vs behind), and a greeting.
-- **Group dashboard**: Every group member's goals and avg progress side-by-side.
-- **History**: Browse past months — read-only with final completion stats.
+- **Today**: a week strip to pick the day (a dot marks each closed-out day), a month summary (goals on pace, streak, gift card challenge), and one card per goal. Each bar shows progress plus a tick for where you should be by the selected day, coloured on pace / close / behind, with "12 pages ahead of pace" style copy. **Close out** the day to keep your streak.
+- **Goal detail**: the goal's running total against a dashed steady-pace line, a "finishes around" projection, a unit toggle (e.g. pages / juz), and its entries with cheers. Full screen on phones, a side panel beside the list on desktop.
+- **Family**: everyone's goals as small pace-coloured bars (People) or ranked by category (By goal type), plus the consistency challenge. Open anyone's goal to cheer an entry.
+- **History**: past months with goals completed, a calendar of closed-out days and each goal's final result; copy a month's goals to the current month.
 - **Monthly lifecycle**: New month shows an empty state; copy goals from last month in one click.
 
 ## Tech Stack
@@ -17,7 +18,7 @@ A lightweight web app for small, trusted groups (families, close friends) to set
 | Layer | Technology |
 |-------|-----------|
 | Frontend | React 18 + TypeScript + Vite |
-| UI | Material UI v5 (Inter font, indigo/pink theme) |
+| UI | Material UI v5, light-only theme from `client/src/theme/tokens.ts` (Inter body, Space Grotesk figures and headings) |
 | Data Fetching | @tanstack/react-query v5 + axios |
 | Backend | Node.js + Express + TypeScript |
 | Validation | zod |
@@ -34,13 +35,16 @@ Goals/
 │   │   ├── hooks/           # React Query hooks + mutations
 │   │   ├── context/         # UserContext, PeriodContext
 │   │   ├── components/
-│   │   │   ├── dashboard/   # PersonalDashboard, GroupDashboard, GoalCard
+│   │   │   ├── shell/       # SideNav (desktop), BottomTabs (phone), ProfileSheet, icons
+│   │   │   ├── dashboard/   # PersonalDashboard (Today), GroupDashboard (Family), GoalCard, WeekStrip, MonthSummary, ChallengeCard
 │   │   │   ├── goals/       # GoalFormDialog
-│   │   │   ├── progress/    # ProgressLogDialog, ProgressHistoryDrawer, QuickLogButton
-│   │   │   └── history/     # HistoryView, ArchivedMonthDetail
-│   │   ├── theme.ts         # MUI theme (indigo/pink, Inter, 12px radius)
-│   │   ├── ErrorBoundary.tsx
-│   │   └── Toast.tsx        # Global snackbar system
+│   │   │   ├── progress/    # GoalDetail, ProgressLogDialog, QuickLogButton
+│   │   │   ├── history/     # HistoryView, ArchivedMonthDetail
+│   │   │   ├── shared/      # BottomSheet, PaceChart, ui (PaceBar, SegmentedControl, InitialAvatar…)
+│   │   │   ├── ErrorBoundary.tsx
+│   │   │   └── Toast.tsx    # Global snackbar system
+│   │   ├── theme/           # tokens.ts (design tokens) + createTheme.ts (MUI theme)
+│   │   └── utils/           # pace.ts (pace tick, status, projection), week.ts, frequency.ts
 │   ├── Dockerfile           # Multi-stage: Node build → nginx serve
 │   └── nginx.conf           # Static files + /api/* proxy
 │
@@ -114,8 +118,8 @@ Sign-in is built on [Better Auth](https://www.better-auth.com) (free, self-hoste
 #### Groups and invites
 
 - **Create a group**: sign up, choose *Create a group*, give it a name and your display name. You become its admin and the group starts with a few default categories.
-- **Invite people**: open the user menu → **Members**. Admins see an invite link (`<your-site>/join/<code>`) with **Copy** and **Share** buttons. **Regenerate** replaces the code; the old link stops working.
-- **Join**: the invitee opens the link (or chooses *Join with an invite code* and types the code), signs in or creates an account, enters their name and sends a request. Admins get a push notification, and the invitee sees "Waiting for <group> to approve you" until someone decides.
+- **Invite people**: on desktop, **Manage group** in the sidebar; on a phone, tap your avatar on Today → **Members**. Admins see an invite link (`<your-site>/join/<code>`) with **Copy** and **Share** buttons. **New link** replaces the code; the old link stops working.
+- **Join**: the invitee opens the link (it shows which group invited them), signs in or creates an account (or chooses *Join with an invite code* and types the code), enters their name and sends a request. Admins get a push notification, and the invitee sees "Waiting for <group> to approve you" until someone decides.
 - **Approve**: on the Members page an admin chooses **Approve as new member**, **Approve & link to existing profile** (for someone who already has a profile with history but signed up without their claim link: pick their old, not-yet-signed-in profile) or **Reject**.
 - **Roles**: admins can promote members to admin and demote admins; a group always keeps at least one admin.
 - One group per person for now. Existing profiles still join through claim links as before.

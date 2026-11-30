@@ -112,6 +112,47 @@ describe('AuthScreen', () => {
   });
 });
 
+describe('AuthScreen forgot password', () => {
+  it('shows a "Forgot password?" link on the sign-in form only', async () => {
+    render(<AuthScreen />);
+    expect(screen.getByRole('button', { name: 'Forgot password?' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Create account' }));
+    expect(screen.queryByRole('button', { name: 'Forgot password?' })).not.toBeInTheDocument();
+  });
+
+  it('opens the reset form when the server can send email', async () => {
+    getAuthConfig.mockResolvedValue({ google: false, passwordReset: true });
+    render(<AuthScreen />);
+    await waitFor(() => expect(getAuthConfig).toHaveBeenCalled());
+
+    await userEvent.click(screen.getByRole('button', { name: 'Forgot password?' }));
+
+    expect(await screen.findByRole('button', { name: /send reset link/i })).toBeInTheDocument();
+  });
+
+  it('explains the claim-link fallback when email is not configured', async () => {
+    getAuthConfig.mockResolvedValue({ google: false, passwordReset: false });
+    render(<AuthScreen />);
+    await waitFor(() => expect(getAuthConfig).toHaveBeenCalled());
+
+    await userEvent.click(screen.getByRole('button', { name: 'Forgot password?' }));
+
+    expect(await screen.findByText(/ask your group admin for a new claim link/i)).toBeInTheDocument();
+  });
+
+  it('returns to the sign-in form', async () => {
+    render(<AuthScreen />);
+    await userEvent.click(screen.getByRole('button', { name: 'Forgot password?' }));
+    await userEvent.click(await screen.findByRole('button', { name: /back to sign in/i }));
+    expect(screen.getByRole('button', { name: 'Sign in', exact: true })).toBeInTheDocument();
+  });
+
+  it('shows a success notice (e.g. after a password reset)', () => {
+    render(<AuthScreen notice="Password updated. Sign in with your new password." />);
+    expect(screen.getByRole('status')).toHaveTextContent(/password updated/i);
+  });
+});
+
 describe('AuthScreen demo accounts ("Try as...")', () => {
   const demoConfig = {
     google: false,

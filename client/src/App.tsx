@@ -1,5 +1,5 @@
 import React, { lazy, Suspense } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import AuthScreen from './components/auth/AuthScreen';
 import NoProfileScreen from './components/auth/NoProfileScreen';
 import Layout from './components/Layout';
@@ -24,6 +24,7 @@ const AdminChallenges = lazy(() => import('./components/admin/AdminChallenges'))
 
 // Auth screens pull in the Better Auth client, so keep them out of the main bundle
 const ClaimPage = lazy(() => import('./components/auth/ClaimPage'));
+const ResetPasswordPage = lazy(() => import('./components/auth/ResetPasswordPage'));
 
 const isAdminSubdomain = isAdminHostname(window.location.hostname);
 
@@ -56,8 +57,12 @@ function AdminApp() {
  */
 function Home() {
   const { authLoading, authUser, selectedUser, refreshMe } = useUserContext();
+  // e.g. { notice: 'Password updated...' } handed over by the reset-password page
+  const location = useLocation() as { state: { notice?: string } | null };
   if (authLoading) return <PageLoader />;
-  if (!authUser) return <AuthScreen onSuccess={() => void refreshMe()} />;
+  if (!authUser) {
+    return <AuthScreen notice={location.state?.notice} onSuccess={() => void refreshMe()} />;
+  }
   if (!selectedUser) return <NoProfileScreen />;
   return <Navigate to="/dashboard" replace />;
 }
@@ -79,6 +84,14 @@ function MainApp() {
         element={
           <Suspense fallback={<PageLoader />}>
             <ClaimPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/reset-password"
+        element={
+          <Suspense fallback={<PageLoader />}>
+            <ResetPasswordPage />
           </Suspense>
         }
       />

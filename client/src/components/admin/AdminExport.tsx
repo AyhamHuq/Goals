@@ -7,6 +7,7 @@ import { Download } from '@mui/icons-material';
 import TimeRangeFilter, { today } from './shared/TimeRangeFilter';
 import { getAdminUsers, getAdminUserDetail, getAdminOverview } from '../../api/admin';
 import type { TimeRange } from '../../types/admin';
+import { useAdminGroup } from '../../hooks/useAdminGroup';
 
 type ExportType = 'users' | 'goals' | 'entries' | 'summary';
 
@@ -37,6 +38,7 @@ function downloadCSV(rows: Record<string, unknown>[], filename: string) {
 }
 
 export default function AdminExport() {
+  const { groupId } = useAdminGroup();
   const [range, setRange] = useState<TimeRange>('all');
   const [from, setFrom] = useState('2024-01-01');
   const [to, setTo] = useState(today);
@@ -49,10 +51,11 @@ export default function AdminExport() {
     setDone(false);
     try {
       if (exportType === 'users') {
-        const users = await getAdminUsers(from, to);
+        const users = await getAdminUsers(from, to, groupId);
         downloadCSV(users.map(u => ({
           id: u.id,
           name: u.display_name,
+          group: u.group_name ?? '',
           created_at: u.created_at,
           last_active_at: u.last_active_at ?? '',
           push_enabled: u.push_reminders_enabled,
@@ -66,14 +69,14 @@ export default function AdminExport() {
         })), `users_${from}_${to}.csv`);
 
       } else if (exportType === 'goals' || exportType === 'entries') {
-        const users = await getAdminUsers(from, to);
+        const users = await getAdminUsers(from, to, groupId);
         const allGoals: Record<string, unknown>[] = [];
         const allEntries: Record<string, unknown>[] = [];
         for (const user of users) {
-          const detail = await getAdminUserDetail(user.id, from, to);
+          const detail = await getAdminUserDetail(user.id, from, to, groupId);
           for (const g of detail.goals) {
             allGoals.push({
-              goal_id: g.id, user: user.display_name, title: g.title,
+              goal_id: g.id, group: user.group_name ?? '', user: user.display_name, title: g.title,
               period_key: g.period_key, category: g.category_name ?? '',
               target_value: g.target_value, unit: g.unit,
               frequency_type: g.frequency_type, goal_type: g.goal_type,
@@ -83,7 +86,7 @@ export default function AdminExport() {
           }
           if (exportType === 'entries') {
             for (const d of detail.activityByDay) {
-              allEntries.push({ user: user.display_name, date: d.date, entries_count: d.count });
+              allEntries.push({ group: user.group_name ?? '', user: user.display_name, date: d.date, entries_count: d.count });
             }
           }
         }
@@ -94,7 +97,7 @@ export default function AdminExport() {
         }
 
       } else if (exportType === 'summary') {
-        const overview = await getAdminOverview(from, to);
+        const overview = await getAdminOverview(from, to, groupId);
         downloadCSV([{
           from, to,
           total_users: overview.totalUsers,
@@ -119,7 +122,7 @@ export default function AdminExport() {
     <Box>
       <Typography variant="h5" fontWeight={700} gutterBottom>Export Data</Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-        Download data as CSV for further analysis.
+        Download data as CSV for further analysis ({groupId ? 'the selected group only' : 'all groups'}).
       </Typography>
 
       <Paper elevation={0} sx={{ p: 3, borderRadius: 3, border: '1px solid', borderColor: 'divider' }}>

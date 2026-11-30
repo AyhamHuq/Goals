@@ -21,6 +21,7 @@ import {
   useAdminUsers,
   useAdminGroups,
 } from '../../hooks/useAdmin';
+import { useAdminGroup } from '../../hooks/useAdminGroup';
 
 function defaultFrom(): string {
   const d = new Date();
@@ -42,12 +43,12 @@ export default function AdminChallenges() {
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [selectedLeader, setSelectedLeader] = useState('');
 
-  // Challenges are per group. Until the admin dashboard has a group selector, manage the first
-  // (oldest) group; /api/users is session-scoped now and the admin host has no member session.
+  // Challenges are per group, so this page follows the dashboard's group selector. With
+  // "All groups" selected it asks which group to manage instead of guessing one.
+  const { groupId: groupIdState, setGroupId } = useAdminGroup();
   const { data: groups } = useAdminGroups();
-  const groupIdState = groups?.[0]?.id;
 
-  const { data: users } = useAdminUsers(defaultFrom(), today());
+  const { data: users } = useAdminUsers(defaultFrom(), today(), groupIdState);
   const { data: currentChallenge, isLoading: loadingCurrent } = useCurrentChallenge(groupIdState);
   const { data: activityFeed, isLoading: loadingActivity } = useChallengeActivity(
     currentChallenge?.status === 'judging' ? currentChallenge.id : undefined,
@@ -98,12 +99,33 @@ export default function AdminChallenges() {
   };
 
   if (!groupIdState) {
+    if (!groups) {
+      return (
+        <Box sx={{ p: 3 }}>
+          <Typography>Loading...</Typography>
+        </Box>
+      );
+    }
     return (
-      <Box sx={{ p: 3 }}>
-        <Typography>Loading...</Typography>
+      <Box>
+        <Typography variant="h5" fontWeight={700} gutterBottom sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <CardGiftcard /> Gift Card Challenges
+        </Typography>
+        <Alert severity="info" sx={{ mb: 2 }}>
+          Challenges are per group. Pick a group to manage its challenge.
+        </Alert>
+        <Stack spacing={1}>
+          {groups.map(g => (
+            <Button key={g.id} variant="outlined" onClick={() => setGroupId(g.id)} sx={{ justifyContent: 'flex-start' }}>
+              {g.name}
+            </Button>
+          ))}
+        </Stack>
       </Box>
     );
   }
+
+  const groupName = groups?.find(g => g.id === groupIdState)?.name;
 
   const challengeWithDetails = currentChallenge as typeof currentChallenge & {
     days_remaining?: number;
@@ -117,6 +139,7 @@ export default function AdminChallenges() {
     <Box>
       <Typography variant="h5" fontWeight={700} gutterBottom sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
         <CardGiftcard /> Gift Card Challenges
+        {groupName && <Chip label={groupName} size="small" sx={{ ml: 1 }} />}
       </Typography>
 
       {/* Current Challenge Status */}

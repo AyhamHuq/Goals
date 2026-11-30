@@ -8,6 +8,7 @@ import { NotificationsActive, NotificationsOff, LocalFireDepartment } from '@mui
 import { useNavigate } from 'react-router-dom';
 import TimeRangeFilter, { daysAgo, today } from './shared/TimeRangeFilter';
 import { useAdminUsers } from '../../hooks/useAdmin';
+import { useAdminGroup } from '../../hooks/useAdminGroup';
 import type { TimeRange, AdminUser } from '../../types/admin';
 import { formatDistanceToNow } from 'date-fns';
 import ClaimLinkButton from './ClaimLinkButton';
@@ -52,7 +53,7 @@ function ClaimedChip({ claimed }: { claimed: boolean }) {
   );
 }
 
-function UserCard({ user, onClick }: { user: AdminUser; onClick: () => void }) {
+function UserCard({ user, onClick, showGroup }: { user: AdminUser; onClick: () => void; showGroup?: boolean }) {
   const completionColor = user.avg_completion >= 80 ? '#00C9A7' : user.avg_completion >= 50 ? '#FFB830' : '#FF6B6B';
   return (
     <Card
@@ -71,6 +72,11 @@ function UserCard({ user, onClick }: { user: AdminUser; onClick: () => void }) {
                 ? `Active ${formatDistanceToNow(new Date(user.last_active_at), { addSuffix: true })}`
                 : 'Never active'}
             </Typography>
+            {showGroup && user.group_name && (
+              <Typography variant="caption" color="text.secondary" display="block" noWrap>
+                {user.group_name}
+              </Typography>
+            )}
           </Box>
           {user.push_reminders_enabled
             ? <NotificationsActive sx={{ fontSize: 18, color: '#00C9A7' }} />
@@ -130,7 +136,9 @@ export default function AdminUsers() {
   const [sortDir, setSortDir] = useState<SortDir>('desc');
 
   const navigate = useNavigate();
-  const { data: users, isLoading } = useAdminUsers(from, to);
+  const { groupId, withGroup } = useAdminGroup();
+  const showGroup = !groupId; // with a group selected, every row is in it
+  const { data: users, isLoading } = useAdminUsers(from, to, groupId);
 
   const sorted = useMemo(() => {
     if (!users) return [];
@@ -165,7 +173,7 @@ export default function AdminUsers() {
               <Card key={i}><CardContent><Skeleton height={80} /></CardContent></Card>
             ))
             : sorted.map(user => (
-              <UserCard key={user.id} user={user} onClick={() => navigate(`/users/${user.id}`)} />
+              <UserCard key={user.id} user={user} showGroup={showGroup} onClick={() => navigate(withGroup(`/users/${user.id}`))} />
             ))}
         </Box>
       ) : (
@@ -175,6 +183,9 @@ export default function AdminUsers() {
             <TableHead>
               <TableRow sx={{ '& th': { bgcolor: 'background.default' } }}>
                 <SortableCell field="display_name" label="User" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
+                {showGroup && (
+                  <SortableCell field="group_name" label="Group" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
+                )}
                 <SortableCell field="goals_count" label="Goals" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
                 <SortableCell field="entries_count" label="Entries" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
                 <SortableCell field="avg_completion" label="Avg %" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
@@ -191,7 +202,7 @@ export default function AdminUsers() {
               {isLoading
                 ? Array.from({ length: 4 }).map((_, i) => (
                   <TableRow key={i}>
-                    {Array.from({ length: 11 }).map((__, j) => (
+                    {Array.from({ length: showGroup ? 12 : 11 }).map((__, j) => (
                       <TableCell key={j}><Skeleton /></TableCell>
                     ))}
                   </TableRow>
@@ -200,7 +211,7 @@ export default function AdminUsers() {
                   <TableRow
                     key={user.id}
                     hover
-                    onClick={() => navigate(`/users/${user.id}`)}
+                    onClick={() => navigate(withGroup(`/users/${user.id}`))}
                     sx={{ cursor: 'pointer' }}
                   >
                     <TableCell>
@@ -211,6 +222,7 @@ export default function AdminUsers() {
                         <Typography variant="body2" fontWeight={500}>{user.display_name}</Typography>
                       </Box>
                     </TableCell>
+                    {showGroup && <TableCell sx={{ whiteSpace: 'nowrap' }}>{user.group_name ?? '—'}</TableCell>}
                     <TableCell>{user.goals_count}</TableCell>
                     <TableCell>{user.entries_count}</TableCell>
                     <TableCell>

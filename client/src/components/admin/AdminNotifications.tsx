@@ -7,9 +7,11 @@ import { NotificationsActive, NotificationsOff, Devices } from '@mui/icons-mater
 import { format } from 'date-fns';
 import StatCard from './shared/StatCard';
 import { useAdminNotifications } from '../../hooks/useAdmin';
+import { useAdminGroup } from '../../hooks/useAdminGroup';
 
 export default function AdminNotifications() {
-  const { data, isLoading } = useAdminNotifications();
+  const { groupId } = useAdminGroup();
+  const { data, isLoading } = useAdminNotifications(groupId);
 
   return (
     <Box>

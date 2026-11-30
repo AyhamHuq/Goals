@@ -24,6 +24,7 @@ const AdminEngagement = lazy(() => import('./components/admin/AdminEngagement'))
 const AdminNotifications = lazy(() => import('./components/admin/AdminNotifications'));
 const AdminExport = lazy(() => import('./components/admin/AdminExport'));
 const AdminChallenges = lazy(() => import('./components/admin/AdminChallenges'));
+const AdminGroups = lazy(() => import('./components/admin/AdminGroups'));
 
 // Auth screens pull in the Better Auth client, so keep them out of the main bundle
 const ClaimPage = lazy(() => import('./components/auth/ClaimPage'));
@@ -39,6 +40,7 @@ function AdminApp() {
           <Route element={<AdminLayout />}>
             <Route path="/" element={<Navigate to="/overview" replace />} />
             <Route path="/overview" element={<AdminOverview />} />
+            <Route path="/groups" element={<AdminGroups />} />
             <Route path="/users" element={<AdminUsers />} />
             <Route path="/users/:id" element={<AdminUserDetail />} />
             <Route path="/goals/:id" element={<AdminGoalDetail />} />

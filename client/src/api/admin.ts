@@ -33,6 +33,10 @@ export interface AdminGroup {
   id: string;
   name: string;
   member_count: number;
+  /** Members who have attached a login to their profile. */
+  claimed_count: number;
+  created_at: string;
+  last_active_at: string | null;
 }
 
 /** Every group; the admin host has no member session, so /api/users cannot supply group ids. */
@@ -41,45 +45,68 @@ export async function getAdminGroups(): Promise<AdminGroup[]> {
   return res.data;
 }
 
-export async function getAdminOverview(from: string, to: string): Promise<OverviewStats> {
-  const res = await apiClient.get('/admin/overview', { params: { from, to }, withCredentials: true });
+// Every analytics call takes an optional groupId; undefined means "all groups" (axios drops
+// undefined params, so no group_id is sent).
+
+export async function getAdminOverview(from: string, to: string, groupId?: string): Promise<OverviewStats> {
+  const res = await apiClient.get('/admin/overview', { params: { from, to, group_id: groupId }, withCredentials: true });
   return res.data;
 }
 
-export async function getAdminTrends(from: string, to: string, granularity: 'day' | 'week' | 'month'): Promise<TrendPoint[]> {
-  const res = await apiClient.get('/admin/trends', { params: { from, to, granularity }, withCredentials: true });
+export async function getAdminTrends(
+  from: string,
+  to: string,
+  granularity: 'day' | 'week' | 'month',
+  groupId?: string,
+): Promise<TrendPoint[]> {
+  const res = await apiClient.get('/admin/trends', {
+    params: { from, to, granularity, group_id: groupId },
+    withCredentials: true,
+  });
   return res.data;
 }
 
-export async function getAdminHeatmap(year: number, userId?: string): Promise<HeatmapDay[]> {
+export async function getAdminHeatmap(year: number, userId?: string, groupId?: string): Promise<HeatmapDay[]> {
   const params: Record<string, unknown> = { year };
   if (userId) params.user_id = userId;
+  if (groupId) params.group_id = groupId;
   const res = await apiClient.get('/admin/heatmap', { params, withCredentials: true });
   return res.data;
 }
 
-export async function getAdminUsers(from: string, to: string): Promise<AdminUser[]> {
-  const res = await apiClient.get('/admin/users', { params: { from, to }, withCredentials: true });
+export async function getAdminUsers(from: string, to: string, groupId?: string): Promise<AdminUser[]> {
+  const res = await apiClient.get('/admin/users', { params: { from, to, group_id: groupId }, withCredentials: true });
   return res.data;
 }
 
-export async function getAdminUserDetail(userId: string, from: string, to: string): Promise<AdminUserDetail> {
-  const res = await apiClient.get(`/admin/users/${userId}/detail`, { params: { from, to }, withCredentials: true });
+export async function getAdminUserDetail(
+  userId: string,
+  from: string,
+  to: string,
+  groupId?: string,
+): Promise<AdminUserDetail> {
+  const res = await apiClient.get(`/admin/users/${userId}/detail`, {
+    params: { from, to, group_id: groupId },
+    withCredentials: true,
+  });
   return res.data;
 }
 
-export async function getAdminGoalDetail(goalId: string): Promise<GoalDetail> {
-  const res = await apiClient.get(`/admin/goals/${goalId}/detail`, { withCredentials: true });
+export async function getAdminGoalDetail(goalId: string, groupId?: string): Promise<GoalDetail> {
+  const res = await apiClient.get(`/admin/goals/${goalId}/detail`, {
+    params: { group_id: groupId },
+    withCredentials: true,
+  });
   return res.data;
 }
 
-export async function getAdminEngagement(from: string, to: string): Promise<EngagementStats> {
-  const res = await apiClient.get('/admin/engagement', { params: { from, to }, withCredentials: true });
+export async function getAdminEngagement(from: string, to: string, groupId?: string): Promise<EngagementStats> {
+  const res = await apiClient.get('/admin/engagement', { params: { from, to, group_id: groupId }, withCredentials: true });
   return res.data;
 }
 
-export async function getAdminNotifications(): Promise<NotificationStats> {
-  const res = await apiClient.get('/admin/notifications', { withCredentials: true });
+export async function getAdminNotifications(groupId?: string): Promise<NotificationStats> {
+  const res = await apiClient.get('/admin/notifications', { params: { group_id: groupId }, withCredentials: true });
   return res.data;
 }
 

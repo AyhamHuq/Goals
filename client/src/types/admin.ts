@@ -33,6 +33,8 @@ export interface AdminUser {
   created_at: string;
   push_reminders_enabled: boolean;
   claimed: boolean;
+  group_id: string;
+  group_name: string | null;
   goals_count: number;
   entries_count: number;
   likes_given: number;
@@ -51,6 +53,8 @@ export interface AdminUserDetail {
     created_at: string;
     push_reminders_enabled: boolean;
     reminder_hour: number;
+    group_id: string;
+    group_name: string | null;
     streak: number;
     push_subscriptions: number;
   };
@@ -89,6 +93,8 @@ export interface GoalDetail {
     category_name: string | null;
     user_display_name: string;
     user_id: string;
+    group_id: string;
+    group_name: string | null;
     created_at: string;
   };
   entries: Array<{

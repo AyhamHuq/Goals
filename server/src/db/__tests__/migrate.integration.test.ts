@@ -1,4 +1,5 @@
 import { runMigrations } from '../migrate';
+import { createClaimToken, redeemClaimToken } from '../../services/claimService';
 import { createTestPool, teardownTestDb } from '../../test/db';
 import { Pool } from 'pg';
 
@@ -109,7 +110,6 @@ describe('runMigrations (integration)', () => {
   });
 
   it('redeeming a claim link closes the login pending join request (real SQL)', async () => {
-    const { createClaimToken, redeemClaimToken } = await import('../../services/claimService');
     const { rows: groups } = await pool.query<{ id: string }>(
       "INSERT INTO groups (name) VALUES ('Claim cancel test') RETURNING id",
     );

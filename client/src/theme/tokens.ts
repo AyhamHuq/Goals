@@ -1,86 +1,70 @@
-// Design tokens — shared style constants used across components
+// Design tokens from the "Goals app redesign" canvas: a calm, pace-first look on a warm grey ground.
+// Components read these (or the MUI theme built from them) instead of hard-coding colours.
 
 export const COLORS = {
-  // Brand palette
-  primary: '#6C5CE7',
-  primaryLight: '#A29BFE',
-  primaryDark: '#4834D4',
+  bg: '#F4F4F0',
+  surface: '#FFFFFF',
+  border: '#E3E3DD',
+  divider: '#EFEFEA',
+  control: '#DCD9D1',
+  ink: '#3B3833',
+  inkHover: '#1F1D1A',
+  muted: '#6A645B',
+  faint: '#9A948A',
+  track: '#EBEBE6',
+  segBg: '#E9E7E1',
+  inputBg: '#FAFAF8',
+  heroBg: '#ECE8E0',
+  link: '#2B59E0',
 
-  secondary: '#FF6B6B',
-  secondaryLight: '#FF9F9F',
-
-  success: '#00C9A7',
-  successLight: '#55EFC4',
-
-  warning: '#FFB830',
-  warningLight: '#FFEAA7',
-
-  error: '#EF5350',
-  errorLight: '#FF7675',
-
-  // Neutral
-  text: '#1A1A2E',
-  textSecondary: '#6B7280',
-
-  // Pacing colors (mirrors GoalCard logic)
   pace: {
-    on: '#00C9A7',
-    warning: '#FFB830',
-    behind: '#EF5350',
-    neutral: '#6C5CE7',
+    on: '#1F7A4D',
+    close: '#9A5B00',
+    behind: '#C2410C',
   },
+
+  successTint: { bg: '#E6F3EC', fg: '#1F5E3D', border: '#BFE0CD', dot: '#7FD1A8' },
+  streak: { bg: '#FBEFE2', fg: '#8A4A00' },
+  challenge: { bg: '#FBF3E6', border: '#EEDDC2', label: '#7A6648', bar: '#C98A3A', track: '#EEDFC8', icon: '#7A4F12' },
+  cheer: { bg: '#FDF1EB', border: '#F3D3C3', fg: '#B23A0A' },
+  info: { bg: '#EEF2FD', fg: '#1E44B8' },
+  danger: '#B42318',
 } as const;
 
-export const GRADIENTS = {
-  primary: 'linear-gradient(135deg, #6C5CE7 0%, #A29BFE 50%, #FF6B6B 100%)',
-  primarySubtle: 'linear-gradient(135deg, #6C5CE7 0%, #A29BFE 100%)',
-  success: 'linear-gradient(135deg, #00C9A7 0%, #55EFC4 100%)',
-  warning: 'linear-gradient(135deg, #FFB830 0%, #FFEAA7 100%)',
-  error: 'linear-gradient(135deg, #EF5350 0%, #FF7675 100%)',
-  onboarding: 'linear-gradient(160deg, #6C5CE7 0%, #A29BFE 45%, #FF6B6B 100%)',
-  dark: 'linear-gradient(135deg, #4834D4 0%, #6C5CE7 100%)',
-  hero: 'linear-gradient(180deg, rgba(108,92,231,0.06) 0%, transparent 100%)',
+export const FONTS = {
+  body: '"Inter", system-ui, -apple-system, "Segoe UI", sans-serif',
+  display: '"Space Grotesk", "Inter", system-ui, sans-serif',
 } as const;
 
-// Glass morphism surfaces
-export const GLASS = {
-  light: {
-    background: 'rgba(255,255,255,0.75)',
-    backdropFilter: 'blur(20px) saturate(180%)',
-    WebkitBackdropFilter: 'blur(20px) saturate(180%)',
-    border: '1px solid rgba(255,255,255,0.6)',
-  },
-  dark: {
-    background: 'rgba(18,18,30,0.8)',
-    backdropFilter: 'blur(20px) saturate(180%)',
-    WebkitBackdropFilter: 'blur(20px) saturate(180%)',
-    border: '1px solid rgba(255,255,255,0.08)',
-  },
+export const RADII = {
+  card: '20px',
+  panel: '22px',
+  input: '14px',
+  pill: '999px',
 } as const;
 
-export const SHADOWS = {
-  card: '0 2px 8px rgba(0,0,0,0.06), 0 8px 24px rgba(0,0,0,0.04)',
-  cardHover: '0 4px 16px rgba(108,92,231,0.15), 0 12px 32px rgba(0,0,0,0.08)',
-  cardDark: '0 2px 8px rgba(0,0,0,0.3), 0 8px 24px rgba(0,0,0,0.2)',
-  button: '0 4px 14px rgba(108,92,231,0.35)',
-  nav: '0 -4px 24px rgba(0,0,0,0.08)',
-  navDark: '0 -4px 24px rgba(0,0,0,0.4)',
-  floatingButton: '0 8px 24px rgba(108,92,231,0.45)',
+/** Uppercase section label ("YOUR GOALS", "ENTRIES") used across screens. */
+export const SECTION_LABEL_SX = {
+  m: 0,
+  fontSize: 13,
+  fontWeight: 600,
+  color: COLORS.muted,
+  textTransform: 'uppercase',
+  letterSpacing: '0.08em',
 } as const;
 
-// Color maps keyed by pacing status — for both light and dark
-export type PacingColor = 'success' | 'warning' | 'error' | 'primary';
+/** Small uppercase eyebrow above a title ("QURAN · NOVEMBER"). */
+export const EYEBROW_SX = {
+  fontSize: 12,
+  fontWeight: 600,
+  color: COLORS.muted,
+  textTransform: 'uppercase',
+  letterSpacing: '0.06em',
+} as const;
 
-export const PACING_HEX: Record<PacingColor, string> = {
-  success: COLORS.success,
-  warning: COLORS.warning,
-  error: COLORS.error,
-  primary: COLORS.primary,
-};
-
-export const PACING_GRADIENT: Record<PacingColor, string> = {
-  success: GRADIENTS.success,
-  warning: GRADIENTS.warning,
-  error: GRADIENTS.error,
-  primary: GRADIENTS.primarySubtle,
-};
+/** White card with a hairline border, the basic surface of every screen. */
+export const CARD_SX = {
+  bgcolor: COLORS.surface,
+  border: `1px solid ${COLORS.border}`,
+  borderRadius: RADII.card,
+} as const;

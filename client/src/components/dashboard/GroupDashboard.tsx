@@ -1,624 +1,354 @@
 import React, { useState } from 'react';
-import {
-  Box,
-  Typography,
-  Avatar,
-  Skeleton,
-  Stack,
-  Card,
-  CardContent,
-  Collapse,
-  Divider,
-  LinearProgress,
-  useTheme,
-} from '@mui/material';
-import EmojiEventsRoundedIcon from '@mui/icons-material/EmojiEventsRounded';
-import CheckCircleRoundedIcon from '@mui/icons-material/CheckCircleRounded';
-import WarningRoundedIcon from '@mui/icons-material/WarningRounded';
-import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
-import ExpandLessRoundedIcon from '@mui/icons-material/ExpandLessRounded';
-import { useGroupDashboard } from '../../hooks/useDashboard';
+import { Box, ButtonBase, Collapse, Skeleton, Typography } from '@mui/material';
+import { format, getDaysInMonth, parseISO } from 'date-fns';
+import { useGroupDashboard, usePersonalDashboard } from '../../hooks/useDashboard';
 import { usePeriodContext } from '../../context/PeriodContext';
 import { useUserContext } from '../../context/UserContext';
 import { GoalWithProgress, UserGoalSummary } from '../../types';
-import { formatPercentage, getMonthlyLabel, getMonthlyDisplay, fmtValue } from '../../utils/frequency';
-import { periodKeyToLabel } from '../../utils/dates';
-import { GOAL_TEMPLATES } from '../../constants/goalTemplates';
-import { PACING_HEX } from '../../theme/tokens';
-import ProgressHistoryDrawer from '../progress/ProgressHistoryDrawer';
-import CircularProgressRing from '../shared/CircularProgressRing';
+import { formatPercentage, getMonthlyLabel } from '../../utils/frequency';
+import { PACE_LABEL, paceColor, paceStatus } from '../../utils/pace';
+import { CARD_SX, COLORS, FONTS, SECTION_LABEL_SX } from '../../theme/tokens';
+import BottomSheet from '../shared/BottomSheet';
+import { Figure, InitialAvatar, PaceBar, SegmentedControl } from '../shared/ui';
+import GoalDetail from '../progress/GoalDetail';
+import ChallengeCard from './ChallengeCard';
+import { useIsDesktop } from '../shell/shell';
 
-type PacingColor = 'success' | 'warning' | 'error' | 'primary';
+type View = 'people' | 'type';
 
-function getProgressColor(goal: GoalWithProgress): PacingColor {
-  if (goal.on_track === null) return 'primary';
-  if (goal.on_track) return 'success';
-  if (goal.goal_type !== 'measurement' && goal.expected_value !== null && goal.expected_value > 0) {
-    const ratio = goal.current_value / goal.expected_value;
-    if (ratio >= 0.8) return 'warning';
-  }
-  return 'error';
-}
-
-function goalDerivedLabel(goal: GoalWithProgress): string {
-  return getMonthlyLabel(goal);
-}
-
-interface CategoryEntry {
-  user: { id: string; display_name: string; avatar_color: string };
+interface OpenGoal {
   goal: GoalWithProgress;
-  rank: number;
-}
-interface CategorySection {
-  categoryId: string | null;
-  categoryName: string;
-  categoryIcon: string;
-  entries: CategoryEntry[];
-}
-
-function buildCategoryView(users: UserGoalSummary[]): CategorySection[] {
-  const map = new Map<string, Omit<CategorySection, 'entries'> & { entries: Omit<CategoryEntry, 'rank'>[] }>();
-
-  for (const { user, goals } of users) {
-    for (const goal of goals) {
-      const key = goal.category?.id ?? '__none__';
-      const name = goal.category?.name ?? 'Uncategorized';
-      if (!map.has(key)) {
-        const template = GOAL_TEMPLATES.find((t) => t.label.toLowerCase() === name.toLowerCase());
-        map.set(key, {
-          categoryId: goal.category?.id ?? null,
-          categoryName: name,
-          categoryIcon: template?.icon ?? '🎯',
-          entries: [],
-        });
-      }
-      map.get(key)!.entries.push({ user, goal });
-    }
-  }
-
-  const sections: CategorySection[] = [];
-  for (const section of map.values()) {
-    section.entries.sort((a, b) => b.goal.percentage - a.goal.percentage);
-    let rank = 1;
-    const ranked: CategoryEntry[] = section.entries.map((e, i) => {
-      if (i > 0 && e.goal.percentage < section.entries[i - 1].goal.percentage) rank = i + 1;
-      return { ...e, rank };
-    });
-    sections.push({ ...section, entries: ranked });
-  }
-
-  return sections.sort((a, b) => {
-    if (a.categoryId === null) return 1;
-    if (b.categoryId === null) return -1;
-    return a.categoryName.localeCompare(b.categoryName);
-  });
+  ownerName: string;
 }
 
 function avgPercentage(goals: GoalWithProgress[]): number {
   if (!goals.length) return 0;
-  return goals.reduce((sum, g) => sum + g.percentage, 0) / goals.length;
+  return Math.round(goals.reduce((sum, g) => sum + Math.min(g.percentage, 100), 0) / goals.length);
 }
 
-function SkeletonCard() {
+const goalTitle = (goal: GoalWithProgress) => goal.title || getMonthlyLabel(goal);
+
+interface CategorySection {
+  key: string;
+  name: string;
+  entries: { user: UserGoalSummary['user']; goal: GoalWithProgress; rank: number }[];
+}
+
+/** Everyone's goals grouped by category, best first within each. */
+function buildCategoryView(users: UserGoalSummary[]): CategorySection[] {
+  const map = new Map<string, { name: string; entries: { user: UserGoalSummary['user']; goal: GoalWithProgress }[] }>();
+  for (const { user, goals } of users) {
+    for (const goal of goals) {
+      const key = goal.category?.id ?? '__none__';
+      if (!map.has(key)) map.set(key, { name: goal.category?.name ?? 'Other', entries: [] });
+      map.get(key)!.entries.push({ user, goal });
+    }
+  }
+  const sections: CategorySection[] = [];
+  for (const [key, section] of map) {
+    const sorted = [...section.entries].sort((a, b) => b.goal.percentage - a.goal.percentage);
+    let rank = 1;
+    sections.push({
+      key,
+      name: section.name,
+      entries: sorted.map((e, i) => {
+        if (i > 0 && e.goal.percentage < sorted[i - 1].goal.percentage) rank = i + 1;
+        return { ...e, rank };
+      }),
+    });
+  }
+  return sections.sort((a, b) => (a.key === '__none__' ? 1 : b.key === '__none__' ? -1 : a.name.localeCompare(b.name)));
+}
+
+/** One goal as a labelled bar; opens the goal. */
+function GoalRow({ goal, onOpen }: { goal: GoalWithProgress; onOpen: () => void }) {
+  const status = paceStatus(goal);
+  const color = paceColor(goal);
   return (
-    <Card sx={{ borderRadius: '20px' }}>
-      <CardContent>
-        <Box display="flex" alignItems="center" gap={1.5} mb={1.5}>
-          <Skeleton variant="circular" width={48} height={48} />
-          <Box flex={1}>
-            <Skeleton variant="text" width="45%" height={20} />
-            <Skeleton variant="text" width="65%" height={16} />
-          </Box>
-          <Skeleton variant="circular" width={56} height={56} />
+    <ButtonBase
+      onClick={onOpen}
+      sx={{
+        width: '100%',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'stretch',
+        gap: '5px',
+        textAlign: 'left',
+        borderRadius: '8px',
+        py: 0.5,
+        fontFamily: FONTS.body,
+        '&:hover': { bgcolor: 'action.hover' },
+      }}
+    >
+      <Box component="span" sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, fontSize: 13 }}>
+        <Box component="span" sx={{ fontWeight: 500, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {goalTitle(goal)}
         </Box>
-      </CardContent>
-    </Card>
+        <Box component="span" sx={{ fontWeight: 600, color, flexShrink: 0 }}>
+          {status ? PACE_LABEL[status] : formatPercentage(goal.percentage)}
+        </Box>
+      </Box>
+      <PaceBar pct={goal.percentage} color={color} height={6} />
+    </ButtonBase>
   );
 }
 
-interface DrawerState {
-  goal: GoalWithProgress;
-  userId: string;
+function personStatus(goals: GoalWithProgress[], isToday: boolean) {
+  const logged = goals.some((g) => g.day_entry_count > 0);
+  return {
+    text: logged ? (isToday ? 'Logged today' : 'Logged this day') : isToday ? 'Not yet today' : 'Nothing that day',
+    color: logged ? COLORS.pace.on : COLORS.muted,
+  };
 }
 
-function OverviewTab({
-  users, isLoading, currentUserId, periodKey: _periodKey, selectedDay,
+function PeopleList({
+  users,
+  currentUserId,
+  isToday,
+  onOpenGoal,
 }: {
   users: UserGoalSummary[];
-  isLoading: boolean;
   currentUserId: string;
-  periodKey: string;
-  selectedDay: string;
+  isToday: boolean;
+  onOpenGoal: (o: OpenGoal) => void;
 }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === 'dark';
-  const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
-  const [drawer, setDrawer] = useState<DrawerState | null>(null);
-  const trackColor = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.07)';
-
-  if (isLoading) {
-    return (
-      <Stack spacing={1.75}>
-        {[1, 2, 3, 4].map((i) => <SkeletonCard key={i} />)}
-      </Stack>
-    );
-  }
-
-  if (!users.some((u) => u.goals.length > 0)) {
-    return (
-      <Box py={6} textAlign="center">
-        <Typography color="text.secondary" fontWeight={500}>No one has set goals for this period yet.</Typography>
-      </Box>
-    );
-  }
-
+  const [expanded, setExpanded] = useState<string | null>(null);
   return (
     <>
-      <Stack spacing={1.75}>
+      <Box component="ul" sx={{ ...CARD_SX, listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', '& > li + li': { borderTop: `1px solid ${COLORS.divider}` } }}>
         {users.map(({ user, goals }) => {
-          const avg = avgPercentage(goals);
-          const avgClamped = Math.min(avg, 100);
-          const isChampion = avg >= 80;
-          const isExpanded = expandedUserId === user.id;
-          // Color by on_track pacing status, not raw % (which is low early in the period)
-          const behindCount = goals.filter((g) => g.on_track === false).length;
-          const onTrackCount = goals.filter((g) => g.on_track === true).length;
-          const ringColor = behindCount === 0
-            ? '#00C9A7'                              // nobody behind → green
-            : behindCount <= onTrackCount
-              ? '#FFB830'                            // minority behind → amber
-              : '#EF5350';                           // majority behind → red
-
+          const isMe = user.id === currentUserId;
+          const name = isMe ? `${user.display_name} (you)` : user.display_name;
+          const status = personStatus(goals, isToday);
+          const onCount = goals.filter((g) => paceStatus(g) === 'on').length;
+          const open = expanded === user.id;
           return (
-            <Card key={user.id} sx={{ borderRadius: '20px', overflow: 'hidden' }}>
-              <CardContent
-                sx={{
-                  cursor: goals.length > 0 ? 'pointer' : 'default',
-                  transition: 'background 0.15s ease',
-                  '&:hover': goals.length > 0 ? { bgcolor: isDark ? 'rgba(255,255,255,0.02)' : 'rgba(0,0,0,0.01)' } : {},
-                  pb: isExpanded ? 1 : '16px !important',
-                }}
-                onClick={() => goals.length > 0 && setExpandedUserId(isExpanded ? null : user.id)}
+            <Box component="li" key={user.id}>
+              <ButtonBase
+                onClick={() => goals.length > 0 && setExpanded(open ? null : user.id)}
+                aria-expanded={goals.length > 0 ? open : undefined}
+                disabled={goals.length === 0}
+                sx={{ width: '100%', display: 'flex', alignItems: 'center', gap: 1.5, px: 2, py: 1.5, textAlign: 'left', fontFamily: FONTS.body }}
               >
-                <Box display="flex" alignItems="center" gap={1.5}>
-                  {/* Avatar with champion badge */}
-                  <Box sx={{ position: 'relative', flexShrink: 0 }}>
-                    <Avatar
-                      sx={{
-                        width: 44,
-                        height: 44,
-                        bgcolor: user.avatar_color,
-                        fontSize: 17,
-                        fontWeight: 800,
-                        boxShadow: isChampion ? `0 4px 14px ${user.avatar_color}66` : undefined,
-                      }}
-                    >
-                      {user.display_name[0].toUpperCase()}
-                    </Avatar>
-                    {isChampion && (
-                      <Box
-                        sx={{
-                          position: 'absolute',
-                          top: -4,
-                          right: -4,
-                          width: 18,
-                          height: 18,
-                          borderRadius: '50%',
-                          bgcolor: '#FFB830',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          boxShadow: '0 2px 6px rgba(255,184,48,0.5)',
-                          border: `2px solid ${isDark ? '#1A1A24' : '#fff'}`,
-                        }}
-                      >
-                        <EmojiEventsRoundedIcon sx={{ fontSize: 10, color: '#fff' }} />
-                      </Box>
-                    )}
+                <InitialAvatar name={user.display_name} color={user.avatar_color} size={40} />
+                <Box component="span" sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                  <Box component="span" sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 1 }}>
+                    <Box component="span" sx={{ fontSize: 15, fontWeight: 600, color: COLORS.ink }}>{name}</Box>
+                    <Box component="span" sx={{ fontSize: 12, fontWeight: 600, color: status.color }}>{status.text}</Box>
                   </Box>
-
-                  {/* Name + subtitle */}
-                  <Box flex={1} minWidth={0}>
-                    <Typography fontWeight={700} noWrap sx={{ letterSpacing: '-0.01em' }}>
-                      {user.display_name}
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      {goals.length === 0
-                        ? 'No goals this period'
-                        : `${goals.filter(g => g.on_track === true).length}/${goals.length} on track`}
-                    </Typography>
-                  </Box>
-
-                  {/* Circular progress ring */}
-                  {goals.length > 0 && (
-                    <CircularProgressRing
-                      value={avgClamped}
-                      size={56}
-                      strokeWidth={4.5}
-                      color={ringColor}
-                      trackColor={trackColor}
-                    >
-                      <Typography sx={{ fontSize: '0.7rem', fontWeight: 800, color: ringColor, lineHeight: 1 }}>
-                        {Math.round(avg)}%
-                      </Typography>
-                    </CircularProgressRing>
-                  )}
-
-                  {goals.length > 0 && (
-                    <Box sx={{ color: 'text.secondary', ml: 0.5 }}>
-                      {isExpanded
-                        ? <ExpandLessRoundedIcon sx={{ fontSize: 20 }} />
-                        : <ExpandMoreRoundedIcon sx={{ fontSize: 20 }} />}
+                  {goals.length > 0 ? (
+                    <Box component="span" role="img" aria-label={`${user.display_name}: ${onCount} of ${goals.length} goals on pace`} sx={{ display: 'flex', gap: 0.5 }}>
+                      {goals.map((g) => (
+                        <Box component="span" key={g.id} sx={{ flex: 1 }}>
+                          <PaceBar pct={g.percentage} color={paceColor(g)} height={6} />
+                        </Box>
+                      ))}
                     </Box>
+                  ) : (
+                    <Box component="span" sx={{ fontSize: 12, color: COLORS.muted }}>No goals this month</Box>
                   )}
                 </Box>
-              </CardContent>
-
-              {/* Expanded goal list */}
-              <Collapse in={isExpanded}>
-                <Divider />
-                <Box sx={{ px: 2, pt: 1, pb: 1.5 }}>
-                  <Stack spacing={0}>
-                    {goals.map((goal, idx) => {
-                      const color = getProgressColor(goal);
-                      const hex = PACING_HEX[color];
-                      return (
-                        <Box key={goal.id}>
-                          {idx > 0 && <Divider sx={{ my: 0.75 }} />}
-                          <Box
-                            onClick={() => setDrawer({ goal, userId: user.id })}
-                            sx={{
-                              py: 1.25,
-                              px: 0.5,
-                              cursor: 'pointer',
-                              borderRadius: 2,
-                              '&:hover': { bgcolor: 'action.hover' },
-                            }}
-                          >
-                            <Box display="flex" justifyContent="space-between" alignItems="center" mb={0.5}>
-                              <Box minWidth={0} flex={1} mr={1}>
-                                <Typography variant="body2" fontWeight={700} noWrap sx={{ letterSpacing: '-0.01em' }}>
-                                  {goalDerivedLabel(goal)}
-                                </Typography>
-                                {goal.title && (
-                                  <Typography variant="caption" color="text.secondary" noWrap display="block">
-                                    {goal.title}
-                                  </Typography>
-                                )}
-                              </Box>
-                              <Typography
-                                sx={{ fontSize: '0.78rem', fontWeight: 800, color: hex, flexShrink: 0 }}
-                              >
-                                {formatPercentage(goal.percentage)}
-                              </Typography>
-                            </Box>
-                            <LinearProgress
-                              variant="determinate"
-                              value={Math.min(goal.percentage, 100)}
-                              sx={{
-                                height: 4,
-                                borderRadius: 4,
-                                bgcolor: trackColor,
-                                '& .MuiLinearProgress-bar': {
-                                  borderRadius: 4,
-                                  bgcolor: hex,
-                                },
-                              }}
-                            />
-                            <Box display="flex" justifyContent="space-between" alignItems="center" mt={0.4}>
-                              <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.66rem' }}>
-                                {(() => {
-                                  const m = getMonthlyDisplay(goal);
-                                  const ap = m.isApprox ? '~' : '';
-                                  if (goal.goal_type === 'measurement') {
-                                    return `${fmtValue(goal.current_value)} → ${goal.target_value} ${goal.unit}`;
-                                  }
-                                  return `${fmtValue(m.current)} / ${ap}${fmtValue(m.monthlyTarget)} ${m.unit}`;
-                                })()}
-                              </Typography>
-                              <Box display="flex" alignItems="center" gap={0.5}>
-                                {goal.on_track !== null && (
-                                  <Box display="flex" alignItems="center" gap={0.3} flexShrink={0}>
-                                    {goal.on_track
-                                      ? <CheckCircleRoundedIcon sx={{ fontSize: 11, color: PACING_HEX.success }} />
-                                      : <WarningRoundedIcon sx={{ fontSize: 11, color: PACING_HEX.error }} />}
-                                    <Typography
-                                      variant="caption"
-                                      sx={{ fontSize: '0.66rem', color: goal.on_track ? PACING_HEX.success : PACING_HEX.error, fontWeight: 700 }}
-                                    >
-                                      {goal.on_track ? 'On pace' : 'Behind'}
-                                    </Typography>
-                                  </Box>
-                                )}
-                              </Box>
-                            </Box>
-                          </Box>
-                        </Box>
-                      );
-                    })}
-                  </Stack>
+                <Figure size={18} sx={{ width: 48, textAlign: 'right', color: COLORS.ink }}>
+                  {avgPercentage(goals)}%
+                </Figure>
+              </ButtonBase>
+              <Collapse in={open} unmountOnExit>
+                <Box sx={{ px: 2, pb: 1.5, pl: 9, display: 'flex', flexDirection: 'column', gap: 1 }}>
+                  {goals.map((g) => (
+                    <GoalRow key={g.id} goal={g} onOpen={() => onOpenGoal({ goal: g, ownerName: user.display_name })} />
+                  ))}
                 </Box>
               </Collapse>
-            </Card>
+            </Box>
           );
         })}
-      </Stack>
-
-      {drawer && (
-        <ProgressHistoryDrawer
-          open={!!drawer}
-          onClose={() => setDrawer(null)}
-          goal={drawer.goal}
-          readOnly={drawer.userId !== currentUserId}
-          currentUserId={currentUserId}
-          selectedDay={selectedDay}
-        />
-      )}
+      </Box>
+      <Typography sx={{ mx: 0.5, fontSize: 12, color: COLORS.muted }}>
+        Each bar is one goal. Tap a person to see their goals, then a goal to cheer them on.
+      </Typography>
     </>
   );
 }
 
-const rankColors: Record<number, string> = { 1: '#FFD700', 2: '#C0C0C0', 3: '#CD7F32' };
-
-function ByCategoryTab({
-  users, isLoading, currentUserId, selectedDay,
+function PeopleGrid({
+  users,
+  currentUserId,
+  isToday,
+  onOpenGoal,
 }: {
   users: UserGoalSummary[];
-  isLoading: boolean;
   currentUserId: string;
-  selectedDay: string;
+  isToday: boolean;
+  onOpenGoal: (o: OpenGoal) => void;
 }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === 'dark';
-  const [drawer, setDrawer] = useState<DrawerState | null>(null);
-  const trackColor = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.07)';
-
-  if (isLoading) {
-    return (
-      <Stack spacing={2}>
-        {[1, 2].map((i) => <SkeletonCard key={i} />)}
-      </Stack>
-    );
-  }
-
-  const sections = buildCategoryView(users);
-
-  if (sections.length === 0) {
-    return (
-      <Box py={6} textAlign="center">
-        <Typography color="text.secondary" fontWeight={500}>No goals to compare yet.</Typography>
-      </Box>
-    );
-  }
-
   return (
-    <>
-      <Stack spacing={3.5}>
-        {sections.map((section) => (
-          <Box key={section.categoryId ?? '__none__'}>
-            {/* Section header */}
-            <Box display="flex" alignItems="center" gap={1} mb={1.5}>
-              <Box sx={{ fontSize: 24, lineHeight: 1 }}>{section.categoryIcon}</Box>
-              <Typography variant="subtitle1" fontWeight={800} sx={{ letterSpacing: '-0.02em' }}>
-                {section.categoryName}
-              </Typography>
+    <Box component="section" aria-label="People" sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 2 }}>
+      {users.map(({ user, goals }) => {
+        const isMe = user.id === currentUserId;
+        const status = personStatus(goals, isToday);
+        return (
+          <Box
+            component="article"
+            key={user.id}
+            sx={{ ...CARD_SX, border: isMe ? `2px solid ${COLORS.ink}` : CARD_SX.border, p: 2.25, display: 'flex', flexDirection: 'column', gap: 1.75 }}
+          >
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+              <InitialAvatar name={user.display_name} color={user.avatar_color} size={40} />
+              <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+                <Typography component="h2" sx={{ fontSize: 15, fontWeight: 600 }}>
+                  {isMe ? `${user.display_name} (you)` : user.display_name}
+                </Typography>
+                <Typography component="span" sx={{ fontSize: 12, fontWeight: 600, color: status.color }}>
+                  {status.text}
+                </Typography>
+              </Box>
+              <Figure size={22}>{avgPercentage(goals)}%</Figure>
             </Box>
-
-            <Card sx={{ borderRadius: '20px' }}>
-              <CardContent sx={{ pb: '16px !important' }}>
-                <Stack spacing={1.75}>
-                  {section.entries.map(({ user, goal, rank }, idx) => {
-                    const color = getProgressColor(goal);
-                    const hex = PACING_HEX[color];
-                    const showPacing = goal.on_track !== null;
-                    const rankColor = rankColors[rank];
-
-                    return (
-                      <Box key={`${user.id}-${goal.id}`}>
-                        {idx > 0 && (
-                          <Box sx={{ height: '1px', bgcolor: 'divider', mb: 1.75 }} />
-                        )}
-                        <Box
-                          onClick={() => setDrawer({ goal, userId: user.id })}
-                          sx={{ cursor: 'pointer', borderRadius: 2, '&:hover': { bgcolor: 'action.hover' }, p: 0.5, mx: -0.5 }}
-                        >
-                          <Box display="flex" alignItems="center" gap={1.25} mb={0.75}>
-                            {/* Rank */}
-                            <Typography
-                              variant="caption"
-                              fontWeight={800}
-                              sx={{
-                                width: 22,
-                                textAlign: 'center',
-                                color: rankColor ?? 'text.secondary',
-                                flexShrink: 0,
-                                fontSize: '0.78rem',
-                              }}
-                            >
-                              #{rank}
-                            </Typography>
-
-                            {/* Avatar */}
-                            <Avatar
-                              sx={{
-                                width: 34,
-                                height: 34,
-                                bgcolor: user.avatar_color,
-                                fontSize: 13,
-                                fontWeight: 800,
-                                flexShrink: 0,
-                              }}
-                            >
-                              {user.display_name[0].toUpperCase()}
-                            </Avatar>
-
-                            {/* Info */}
-                            <Box flex={1} minWidth={0}>
-                              <Typography variant="body2" fontWeight={700} noWrap sx={{ letterSpacing: '-0.01em' }}>
-                                {user.display_name}
-                              </Typography>
-                              <Typography variant="caption" color="text.secondary" noWrap display="block">
-                                {goalDerivedLabel(goal)}
-                              </Typography>
-                            </Box>
-
-                            {/* Percentage */}
-                            <Typography
-                              sx={{ fontSize: '0.82rem', fontWeight: 800, color: hex, flexShrink: 0 }}
-                            >
-                              {formatPercentage(goal.percentage)}
-                            </Typography>
-                          </Box>
-
-                          {/* Progress bar */}
-                          <Box display="flex" alignItems="center" gap={1} pl={`${22 + 8 + 34 + 10}px`}>
-                            <LinearProgress
-                              variant="determinate"
-                              value={Math.min(goal.percentage, 100)}
-                              sx={{
-                                flex: 1,
-                                height: 5,
-                                borderRadius: 4,
-                                bgcolor: trackColor,
-                                '& .MuiLinearProgress-bar': {
-                                  borderRadius: 4,
-                                  bgcolor: hex,
-                                },
-                              }}
-                            />
-                            {showPacing && (
-                              <Box display="flex" alignItems="center" gap={0.3} flexShrink={0}>
-                                {goal.on_track
-                                  ? <CheckCircleRoundedIcon sx={{ fontSize: 12, color: PACING_HEX.success }} />
-                                  : <WarningRoundedIcon sx={{ fontSize: 12, color: PACING_HEX.error }} />}
-                                <Typography
-                                  variant="caption"
-                                  sx={{ fontSize: '0.66rem', color: goal.on_track ? PACING_HEX.success : PACING_HEX.error, fontWeight: 700 }}
-                                >
-                                  {goal.on_track ? 'On pace' : 'Behind'}
-                                </Typography>
-                              </Box>
-                            )}
-                          </Box>
-                        </Box>
-                      </Box>
-                    );
-                  })}
-                </Stack>
-              </CardContent>
-            </Card>
+            {goals.length > 0 ? (
+              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                {goals.map((g) => (
+                  <GoalRow key={g.id} goal={g} onOpen={() => onOpenGoal({ goal: g, ownerName: user.display_name })} />
+                ))}
+              </Box>
+            ) : (
+              <Typography sx={{ fontSize: 13, color: COLORS.muted }}>No goals this month</Typography>
+            )}
           </Box>
-        ))}
-      </Stack>
+        );
+      })}
+    </Box>
+  );
+}
 
-      {drawer && (
-        <ProgressHistoryDrawer
-          open={!!drawer}
-          onClose={() => setDrawer(null)}
-          goal={drawer.goal}
-          readOnly={drawer.userId !== currentUserId}
-          currentUserId={currentUserId}
-          selectedDay={selectedDay}
-        />
-      )}
-    </>
+function ByGoalType({ users, onOpenGoal }: { users: UserGoalSummary[]; onOpenGoal: (o: OpenGoal) => void }) {
+  const sections = buildCategoryView(users);
+  if (sections.length === 0) {
+    return <Typography sx={{ py: 4, textAlign: 'center', color: COLORS.muted }}>No goals to compare yet.</Typography>;
+  }
+  return (
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(auto-fill, minmax(380px, 1fr))' }, gap: 3 }}>
+      {sections.map((section) => (
+        <Box component="section" key={section.key} aria-label={section.name} sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+          <Typography component="h2" sx={{ ...SECTION_LABEL_SX, mx: 0.5 }}>
+            {section.name}
+          </Typography>
+          <Box sx={{ ...CARD_SX, display: 'flex', flexDirection: 'column', '& > * + *': { borderTop: `1px solid ${COLORS.divider}` } }}>
+            {section.entries.map(({ user, goal, rank }) => (
+              <ButtonBase
+                key={goal.id}
+                onClick={() => onOpenGoal({ goal, ownerName: user.display_name })}
+                sx={{ display: 'flex', alignItems: 'center', gap: 1.5, px: 2, py: 1.5, textAlign: 'left', fontFamily: FONTS.body }}
+              >
+                <Box component="span" sx={{ width: 20, fontSize: 13, fontWeight: 700, color: COLORS.muted, textAlign: 'center' }}>
+                  {rank}
+                </Box>
+                <InitialAvatar name={user.display_name} color={user.avatar_color} size={32} />
+                <Box component="span" sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                  <Box component="span" sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}>
+                    <Box component="span" sx={{ minWidth: 0 }}>
+                      <Box component="span" sx={{ fontSize: 14, fontWeight: 600, color: COLORS.ink, display: 'block' }}>{user.display_name}</Box>
+                      <Box component="span" sx={{ fontSize: 12, color: COLORS.muted, display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {goalTitle(goal)}
+                      </Box>
+                    </Box>
+                    <Figure size={16} sx={{ color: paceColor(goal), flexShrink: 0 }}>{formatPercentage(goal.percentage)}</Figure>
+                  </Box>
+                  <PaceBar pct={goal.percentage} color={paceColor(goal)} height={6} />
+                </Box>
+              </ButtonBase>
+            ))}
+          </Box>
+        </Box>
+      ))}
+    </Box>
   );
 }
 
 export default function GroupDashboard() {
   const { selectedUser } = useUserContext();
-  const { periodKey, selectedDay } = usePeriodContext();
-  const theme = useTheme();
-  const isDark = theme.palette.mode === 'dark';
-  const groupId = selectedUser?.group_id;
-  const [tab, setTab] = useState(0);
-
-  const { data, isLoading, isError } = useGroupDashboard(groupId, periodKey, selectedDay);
-
-  if (isError) {
-    return (
-      <Box py={4} textAlign="center">
-        <Typography color="error" fontWeight={600}>Failed to load group dashboard.</Typography>
-      </Box>
-    );
-  }
-
-  const users = data?.users ?? [];
+  const { periodKey, selectedDay, isToday } = usePeriodContext();
+  const isDesktop = useIsDesktop();
+  const [view, setView] = useState<View>('people');
+  const [openGoal, setOpenGoal] = useState<OpenGoal | null>(null);
   const currentUserId = selectedUser?.id ?? '';
 
-  return (
-    <Box sx={{ pb: { xs: 0, sm: 0 } }}>
-      <Typography
-        variant="h5"
-        fontWeight={800}
-        mb={0.5}
-        sx={{ letterSpacing: '-0.02em' }}
-      >
-        Family Overview
-      </Typography>
-      <Typography variant="body2" color="text.secondary" mb={2.5}>
-        {periodKeyToLabel(periodKey)}
-      </Typography>
+  const { data, isLoading, isError } = useGroupDashboard(selectedUser?.group_id, periodKey, selectedDay);
+  // The challenge comes with my own dashboard (usually cached from Today)
+  const { data: personal } = usePersonalDashboard(selectedUser?.id, periodKey, selectedDay);
+  const users = data?.users ?? [];
 
-      {/* Segmented control */}
-      <Box
-        display="flex"
-        sx={{
-          bgcolor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.05)',
-          borderRadius: '100px',
-          p: '3px',
-          mb: 2.5,
-          width: 'fit-content',
-        }}
-      >
-        {(['Overview', 'By Category'] as const).map((label, idx) => {
-          const active = tab === idx;
-          return (
-            <Box
-              key={label}
-              onClick={() => setTab(idx)}
-              sx={{
-                px: 2.5,
-                py: 0.75,
-                borderRadius: '100px',
-                fontSize: '0.82rem',
-                fontWeight: active ? 700 : 500,
-                cursor: 'pointer',
-                userSelect: 'none',
-                transition: 'background 0.2s ease, color 0.2s ease, box-shadow 0.2s ease',
-                color: active ? (isDark ? '#fff' : '#1A1A2E') : 'text.secondary',
-                bgcolor: active
-                  ? (isDark ? 'rgba(108,92,231,0.9)' : '#fff')
-                  : 'transparent',
-                boxShadow: active
-                  ? (isDark ? '0 2px 8px rgba(108,92,231,0.4)' : '0 1px 4px rgba(0,0,0,0.1)')
-                  : 'none',
-                '&:active': { transform: 'scale(0.95)' },
-              }}
-            >
-              {label}
-            </Box>
-          );
-        })}
+  const monthStart = parseISO(`${periodKey}-01`);
+  const dayNum = Number(selectedDay.slice(8, 10));
+  const daysInMonth = getDaysInMonth(monthStart);
+
+  const toggle = (
+    <SegmentedControl<View>
+      ariaLabel="Group by"
+      options={[
+        { value: 'people', label: 'People' },
+        { value: 'type', label: 'By goal type' },
+      ]}
+      value={view}
+      onChange={setView}
+    />
+  );
+
+  let content: React.ReactNode;
+  if (isError) {
+    content = <Typography sx={{ py: 4, textAlign: 'center', color: COLORS.pace.behind, fontWeight: 600 }}>Could not load the family view.</Typography>;
+  } else if (isLoading) {
+    content = (
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+        {[1, 2, 3].map((i) => (
+          <Skeleton key={i} variant="rounded" height={72} sx={{ borderRadius: '20px' }} />
+        ))}
+      </Box>
+    );
+  } else if (!users.some((u) => u.goals.length > 0)) {
+    content = <Typography sx={{ py: 4, textAlign: 'center', color: COLORS.muted }}>No one has set goals for this month yet.</Typography>;
+  } else if (view === 'type') {
+    content = <ByGoalType users={users} onOpenGoal={setOpenGoal} />;
+  } else if (isDesktop) {
+    content = <PeopleGrid users={users} currentUserId={currentUserId} isToday={isToday} onOpenGoal={setOpenGoal} />;
+  } else {
+    content = <PeopleList users={users} currentUserId={currentUserId} isToday={isToday} onOpenGoal={setOpenGoal} />;
+  }
+
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: isDesktop ? 3 : 2, pt: isDesktop ? 0 : 1.5 }}>
+      <Box component="header" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 2 }}>
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+          <Typography component="span" sx={{ fontSize: isDesktop ? 14 : 13, fontWeight: 600, color: COLORS.muted }}>
+            {format(monthStart, 'MMMM')} · day {dayNum} of {daysInMonth}
+          </Typography>
+          <Typography component="h1" variant="h4" sx={{ fontSize: isDesktop ? 34 : undefined }}>
+            Family
+          </Typography>
+        </Box>
+        {isDesktop && toggle}
       </Box>
 
-      {tab === 0 && (
-        <OverviewTab
-          users={users}
-          isLoading={isLoading}
-          currentUserId={currentUserId}
-          periodKey={periodKey}
-          selectedDay={selectedDay}
-        />
+      {personal?.active_challenge && (
+        <ChallengeCard challenge={personal.active_challenge} currentUserId={currentUserId} variant={isDesktop ? 'desktop' : 'mobile'} />
       )}
-      {tab === 1 && (
-        <ByCategoryTab
-          users={users}
-          isLoading={isLoading}
-          currentUserId={currentUserId}
-          selectedDay={selectedDay}
-        />
-      )}
+
+      {!isDesktop && toggle}
+
+      {content}
+
+      <BottomSheet open={!!openGoal} onClose={() => setOpenGoal(null)} maxWidth="sm" ariaLabel={openGoal ? goalTitle(openGoal.goal) : undefined}>
+        {openGoal && (
+          <GoalDetail
+            goal={openGoal.goal}
+            variant="sheet"
+            readOnly={openGoal.goal.user_id !== currentUserId}
+            ownerName={openGoal.goal.user_id === currentUserId ? undefined : openGoal.ownerName}
+            daysElapsed={Math.min(dayNum, daysInMonth)}
+            selectedDay={selectedDay}
+            onClose={() => setOpenGoal(null)}
+          />
+        )}
+      </BottomSheet>
     </Box>
   );
 }

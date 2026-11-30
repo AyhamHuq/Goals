@@ -1,189 +1,157 @@
 import React, { useState } from 'react';
-import {
-  Box,
-  Typography,
-  Skeleton,
-  Card,
-  CardActionArea,
-  CardContent,
-  useTheme,
-} from '@mui/material';
-import { alpha } from '@mui/material/styles';
-import ArrowBackRoundedIcon from '@mui/icons-material/ArrowBackRounded';
-import IconButton from '@mui/material/IconButton';
-import { format } from 'date-fns';
+import { Box, ButtonBase, Skeleton, Typography } from '@mui/material';
+import { format, parseISO } from 'date-fns';
 import { useUserContext } from '../../context/UserContext';
-import { useHistoryPeriods, useHistoryDetail } from '../../hooks/useHistory';
+import { useHistoryPeriods } from '../../hooks/useHistory';
+import { CARD_SX, COLORS, FONTS } from '../../theme/tokens';
+import { Figure } from '../shared/ui';
+import { ChevronRightIcon } from '../shell/icons';
+import { useIsDesktop } from '../shell/shell';
 import ArchivedMonthDetail from './ArchivedMonthDetail';
-import CircularProgressRing from '../shared/CircularProgressRing';
+import { useMonthSummary } from '../../hooks/useMonthSummary';
 
-function MonthCardSkeleton() {
-  return (
-    <Card sx={{ borderRadius: '20px' }}>
-      <CardContent>
-        <Box display="flex" alignItems="center" gap={1.5}>
-          <Box flex={1}>
-            <Skeleton variant="text" width="55%" height={24} sx={{ mb: 0.5, borderRadius: 2 }} />
-            <Skeleton variant="text" width="35%" height={16} sx={{ borderRadius: 2 }} />
-          </Box>
-          <Skeleton variant="circular" width={52} height={52} />
-        </Box>
-      </CardContent>
-    </Card>
-  );
-}
-
-function MonthCard({
-  periodKey, userId, onClick, index,
+/** One month in the list: name, completed goals, closed-out days and the average. */
+function MonthRow({
+  periodKey,
+  userId,
+  selected,
+  onSelect,
+  variant,
 }: {
   periodKey: string;
   userId: string;
-  onClick: () => void;
-  index: number;
+  selected: boolean;
+  onSelect: () => void;
+  variant: 'mobile' | 'desktop';
 }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === 'dark';
-  const { data } = useHistoryDetail(userId, periodKey);
-  const goals = data?.goals ?? [];
-  const avgPct =
-    goals.length > 0
-      ? Math.round(goals.reduce((sum, g) => sum + g.percentage, 0) / goals.length)
-      : 0;
-
-  const ringColor = avgPct >= 80 ? '#00C9A7' : avgPct >= 50 ? '#FFB830' : '#EF5350';
-  const trackColor = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.07)';
-
-  // Parse year/month for display
-  const [year, month] = periodKey.split('-');
-  const monthNames = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-  const monthName = monthNames[parseInt(month, 10) - 1] ?? month;
+  const s = useMonthSummary(userId, periodKey);
+  const desktop = variant === 'desktop';
+  const sub = s.loading
+    ? 'Loading…'
+    : `${s.completed} of ${s.goals.length} completed · ${s.closedDays.length} days${desktop ? '' : ' closed out'}`;
 
   return (
-    <Card
+    <ButtonBase
+      onClick={onSelect}
+      aria-current={selected ? 'true' : undefined}
       sx={{
-        borderRadius: '20px',
-        overflow: 'hidden',
-        animation: `fadeSlideUp 350ms ease-out ${index * 40}ms both`,
-        '@keyframes fadeSlideUp': {
-          from: { opacity: 0, transform: 'translateY(14px)' },
-          to: { opacity: 1, transform: 'translateY(0)' },
-        },
-        background: goals.length > 0
-          ? isDark
-            ? `linear-gradient(135deg, ${alpha(ringColor, 0.08)} 0%, transparent 60%), ${theme.palette.background.paper}`
-            : `linear-gradient(135deg, ${alpha(ringColor, 0.05)} 0%, transparent 60%), ${theme.palette.background.paper}`
-          : undefined,
+        width: '100%',
+        display: 'flex',
+        alignItems: 'center',
+        gap: 1.5,
+        minHeight: 44,
+        p: desktop ? 1.5 : '14px 16px',
+        borderRadius: desktop ? '14px' : 0,
+        bgcolor: desktop && selected ? '#F0EEE8' : 'transparent',
+        textAlign: 'left',
+        fontFamily: FONTS.body,
+        color: COLORS.ink,
+        '&:hover': { bgcolor: desktop ? '#F0EEE8' : 'action.hover' },
       }}
     >
-      <CardActionArea onClick={onClick} sx={{ borderRadius: '20px' }}>
-        <CardContent sx={{ display: 'flex', alignItems: 'center', gap: 1.5, py: 2 }}>
-          <Box flex={1}>
-            <Typography variant="h6" fontWeight={800} sx={{ letterSpacing: '-0.02em', lineHeight: 1.2 }}>
-              {monthName}
-            </Typography>
-            <Typography variant="caption" color="text.secondary" fontWeight={600}>
-              {year} · {goals.length} goal{goals.length !== 1 ? 's' : ''}
-            </Typography>
-          </Box>
-
-          {goals.length > 0 && (
-            <CircularProgressRing
-              value={Math.min(avgPct, 100)}
-              size={52}
-              strokeWidth={4}
-              color={ringColor}
-              trackColor={trackColor}
-              animate={false}
-            >
-              <Typography sx={{ fontSize: '0.68rem', fontWeight: 800, color: ringColor, lineHeight: 1 }}>
-                {avgPct}%
-              </Typography>
-            </CircularProgressRing>
-          )}
-        </CardContent>
-      </CardActionArea>
-    </Card>
+      <Box component="span" sx={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '2px' }}>
+        <Box component="span" sx={{ fontSize: 15, fontWeight: 600 }}>
+          {format(parseISO(`${periodKey}-01`), 'MMMM')}
+        </Box>
+        <Box component="span" sx={{ fontSize: desktop ? 12 : 13, color: COLORS.muted }}>{sub}</Box>
+      </Box>
+      {desktop && (
+        <Box component="span" sx={{ width: 64, height: 6, borderRadius: 3, bgcolor: COLORS.track, overflow: 'hidden' }}>
+          <Box component="span" sx={{ display: 'block', width: `${s.avg}%`, height: '100%', bgcolor: COLORS.ink }} />
+        </Box>
+      )}
+      <Figure size={desktop ? 16 : 18} sx={{ width: 40, textAlign: 'right' }}>
+        {s.loading ? '' : `${s.avg}%`}
+      </Figure>
+      {!desktop && (
+        <Box component="span" sx={{ color: COLORS.muted, display: 'flex' }}>
+          <ChevronRightIcon size={18} />
+        </Box>
+      )}
+    </ButtonBase>
   );
 }
 
 export default function HistoryView() {
   const { selectedUser } = useUserContext();
+  const isDesktop = useIsDesktop();
   const currentMonth = format(new Date(), 'yyyy-MM');
-
   const { data: periods = [], isLoading } = useHistoryPeriods(selectedUser?.id);
-  const [selectedPeriod, setSelectedPeriod] = useState<string | null>(null);
+  const pastPeriods = periods.filter((p) => p < currentMonth);
+  const [selected, setSelected] = useState<string | null>(null);
+  const shown = selected && pastPeriods.includes(selected) ? selected : (pastPeriods[0] ?? null);
+  const years = Array.from(new Set(pastPeriods.map((p) => p.slice(0, 4))));
 
-  const pastPeriods = periods.filter((p) => p !== currentMonth);
+  const header = (
+    <Box component="header" sx={{ display: 'flex', flexDirection: 'column', gap: '2px', pt: isDesktop ? 0 : 1.5 }}>
+      <Typography component="span" sx={{ fontSize: isDesktop ? 14 : 13, fontWeight: 600, color: COLORS.muted }}>
+        {years.length ? years.join(' – ') : format(new Date(), 'yyyy')}
+      </Typography>
+      <Typography component="h1" variant="h4" sx={{ fontSize: isDesktop ? 34 : undefined }}>
+        History
+      </Typography>
+    </Box>
+  );
 
-  if (selectedPeriod && selectedUser) {
+  if (isLoading || !selectedUser) {
     return (
-      <Box>
-        <Box display="flex" alignItems="center" gap={0.5} mb={2.5}>
-          <IconButton onClick={() => setSelectedPeriod(null)} size="small" sx={{ color: 'text.secondary' }}>
-            <ArrowBackRoundedIcon />
-          </IconButton>
-          <Typography variant="caption" color="text.secondary" fontWeight={600}>
-            History
-          </Typography>
-        </Box>
-        <ArchivedMonthDetail
-          periodKey={selectedPeriod}
-          userId={selectedUser.id}
-          onBack={() => setSelectedPeriod(null)}
-        />
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+        {header}
+        <Skeleton variant="rounded" height={240} sx={{ borderRadius: '20px' }} />
       </Box>
     );
   }
 
-  return (
-    <Box>
-      <Typography
-        variant="h5"
-        fontWeight={800}
-        mb={2.5}
-        sx={{ letterSpacing: '-0.02em' }}
-      >
-        History
-      </Typography>
-
-      {isLoading && (
-        <Box display="grid" gridTemplateColumns={{ xs: '1fr', sm: '1fr 1fr' }} gap={1.75}>
-          {[1, 2, 3, 4].map((i) => (
-            <MonthCardSkeleton key={i} />
-          ))}
+  if (!shown) {
+    return (
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+        {header}
+        <Box sx={{ ...CARD_SX, p: 4, textAlign: 'center' }}>
+          <Typography component="h2" sx={{ fontSize: 18, fontWeight: 600, mb: 0.5 }}>
+            Nothing here yet
+          </Typography>
+          <Typography variant="body2">Each month shows up here once it's over.</Typography>
         </Box>
-      )}
+      </Box>
+    );
+  }
 
-      {!isLoading && pastPeriods.length === 0 && (
-        <Box
-          display="flex"
-          flexDirection="column"
-          alignItems="center"
-          py={8}
-          gap={2}
-          textAlign="center"
-        >
-          <Box sx={{ fontSize: 48 }}>📅</Box>
-          <Box>
-            <Typography variant="h6" fontWeight={800} sx={{ letterSpacing: '-0.02em', mb: 0.5 }}>
-              Nothing here yet
-            </Typography>
-            <Typography variant="body2" color="text.secondary" maxWidth={240} mx="auto">
-              Your history will appear here at the end of the month.
-            </Typography>
+  if (isDesktop) {
+    return (
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+        {header}
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 3, alignItems: 'flex-start' }}>
+          <Box component="nav" aria-label="Months" sx={{ ...CARD_SX, flex: '1 1 280px', minWidth: 0, p: 1, display: 'flex', flexDirection: 'column', gap: '2px' }}>
+            {pastPeriods.map((pk) => (
+              <MonthRow key={pk} periodKey={pk} userId={selectedUser.id} selected={pk === shown} onSelect={() => setSelected(pk)} variant="desktop" />
+            ))}
+          </Box>
+          <Box sx={{ flex: '2 1 480px', minWidth: 0 }}>
+            <ArchivedMonthDetail periodKey={shown} userId={selectedUser.id} variant="desktop" />
           </Box>
         </Box>
-      )}
+      </Box>
+    );
+  }
 
-      {!isLoading && pastPeriods.length > 0 && selectedUser && (
-        <Box display="grid" gridTemplateColumns={{ xs: '1fr', sm: '1fr 1fr' }} gap={1.75}>
-          {pastPeriods.map((pk, index) => (
-            <MonthCard
+  const others = pastPeriods.filter((p) => p !== shown);
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+      {header}
+      <ArchivedMonthDetail periodKey={shown} userId={selectedUser.id} />
+      {others.length > 0 && (
+        <Box component="nav" aria-label="Other months" sx={{ ...CARD_SX, display: 'flex', flexDirection: 'column', '& > * + *': { borderTop: `1px solid ${COLORS.divider}` } }}>
+          {others.map((pk) => (
+            <MonthRow
               key={pk}
               periodKey={pk}
               userId={selectedUser.id}
-              onClick={() => setSelectedPeriod(pk)}
-              index={index}
+              selected={false}
+              onSelect={() => {
+                setSelected(pk);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              variant="mobile"
             />
           ))}
         </Box>

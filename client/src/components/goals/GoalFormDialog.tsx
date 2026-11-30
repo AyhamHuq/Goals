@@ -8,13 +8,11 @@ import {
   CircularProgress,
   Box,
   Typography,
-  useTheme,
   DialogTitle,
   DialogContent,
   DialogActions,
 } from '@mui/material';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
-import { alpha } from '@mui/material/styles';
 import { Goal, FrequencyType, GoalType } from '../../types';
 import { useCreateGoal, useUpdateGoal } from '../../hooks/useGoals';
 import { useCategories } from '../../hooks/useCategories';
@@ -60,8 +58,6 @@ const frequencyOptions: { value: FrequencyType; label: string; description: stri
 export default function GoalFormDialog({
   open, onClose, goal, userId, periodKey,
 }: GoalFormDialogProps) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === 'dark';
   const { selectedUser } = useUserContext();
   const { showToast } = useToast();
   const groupId = selectedUser?.group_id;
@@ -191,7 +187,6 @@ export default function GoalFormDialog({
               gap={1}
             >
               {categories.map((cat) => {
-                const template = GOAL_TEMPLATES.find((t) => t.label.toLowerCase() === cat.name.toLowerCase());
                 const isSelected = form.category_id === cat.id;
                 return (
                   <Box
@@ -209,14 +204,11 @@ export default function GoalFormDialog({
                       gap: 1,
                       transition: 'border-color 0.15s ease, background 0.15s ease',
                       bgcolor: isSelected
-                        ? alpha('#6C5CE7', isDark ? 0.15 : 0.08)
+                        ? '#F0EEE8'
                         : 'transparent',
                       '&:active': { transform: 'scale(0.97)' },
                     }}
                   >
-                    <Box sx={{ fontSize: 20, lineHeight: 1 }}>
-                      {cat.icon ?? template?.icon ?? '🎯'}
-                    </Box>
                     <Typography variant="body2" fontWeight={isSelected ? 700 : 500} color={isSelected ? 'primary.main' : 'text.primary'} sx={{ letterSpacing: '-0.01em' }}>
                       {cat.name}
                     </Typography>
@@ -258,7 +250,7 @@ export default function GoalFormDialog({
                         fontSize: '0.8rem',
                         fontWeight: form.unit === u ? 700 : 500,
                         color: form.unit === u ? 'primary.main' : 'text.secondary',
-                        bgcolor: form.unit === u ? alpha('#6C5CE7', isDark ? 0.15 : 0.07) : 'transparent',
+                        bgcolor: form.unit === u ? '#F0EEE8' : 'transparent',
                         transition: 'all 0.15s ease',
                         '&:active': { transform: 'scale(0.95)' },
                       }}
@@ -327,7 +319,7 @@ export default function GoalFormDialog({
                         borderColor: isSelected ? 'primary.main' : 'divider',
                         cursor: 'pointer',
                         transition: 'all 0.15s ease',
-                        bgcolor: isSelected ? alpha('#6C5CE7', isDark ? 0.15 : 0.07) : 'transparent',
+                        bgcolor: isSelected ? '#F0EEE8' : 'transparent',
                         '&:active': { transform: 'scale(0.98)' },
                       }}
                     >

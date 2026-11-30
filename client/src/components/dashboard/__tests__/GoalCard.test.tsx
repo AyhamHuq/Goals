@@ -1,33 +1,13 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import userEvent from '@testing-library/user-event';
 import GoalCard from '../GoalCard';
-import { ToastProvider } from '../../Toast';
 import type { GoalWithProgress } from '../../../types';
 
-// Mock progress hooks so drawer doesn't make real network calls
-vi.mock('../../../hooks/useProgress', () => ({
-  useProgress: () => ({ data: [], isLoading: false }),
-  useUpdateProgress: () => ({ mutateAsync: vi.fn(), isPending: false }),
-  useDeleteProgress: () => ({ mutateAsync: vi.fn(), isPending: false }),
-}));
-
-// Mock goal hooks so drawer's delete goal button doesn't make real network calls
-vi.mock('../../../hooks/useGoals', () => ({
-  useDeleteGoal: () => ({ mutateAsync: vi.fn(), isPending: false }),
-}));
-
-// Mock ProgressLogDialog (opened by QuickLogButton) — not the focus of these tests
+// The log sheet (opened by the Log button) is not the focus of these tests
 vi.mock('../../progress/ProgressLogDialog', () => ({
-  default: ({ open }: { open: boolean }) =>
-    open ? <div data-testid="progress-log-dialog" /> : null,
-}));
-
-// Mock GoalFormDialog (opened by edit goal button in drawer) — requires UserContext provider
-vi.mock('../../goals/GoalFormDialog', () => ({
-  default: ({ open }: { open: boolean }) =>
-    open ? <div data-testid="goal-form-dialog" /> : null,
+  default: ({ open }: { open: boolean }) => (open ? <div data-testid="progress-log-dialog" /> : null),
 }));
 
 function makeGoal(overrides: Partial<GoalWithProgress & { id: string }> = {}): GoalWithProgress & {
@@ -37,7 +17,7 @@ function makeGoal(overrides: Partial<GoalWithProgress & { id: string }> = {}): G
     id: 'goal-1',
     user_id: 'user-1',
     category_id: null,
-    period_key: '2026-04',
+    period_key: '2026-11',
     title: 'Read more books',
     category: null,
     target_value: 4,
@@ -58,96 +38,109 @@ function makeGoal(overrides: Partial<GoalWithProgress & { id: string }> = {}): G
   };
 }
 
-function renderCard(goal: GoalWithProgress & { id: string }, readOnly = false) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={client}>
-      <ToastProvider>
-        <GoalCard goal={goal} readOnly={readOnly} />
-      </ToastProvider>
-    </QueryClientProvider>,
-  );
+function renderCard(goal: GoalWithProgress & { id: string }, props: Partial<React.ComponentProps<typeof GoalCard>> = {}) {
+  const onOpen = vi.fn();
+  const utils = render(<GoalCard goal={goal} onOpen={onOpen} isToday {...props} />);
+  return { ...utils, onOpen };
 }
 
 describe('GoalCard', () => {
-  describe('label rendering', () => {
-    it('shows monthly label when no category', () => {
-      renderCard(makeGoal({ frequency_type: 'total', target_value: 4, unit: 'books' }));
+  describe('content', () => {
+    it('shows the title and the category above it', () => {
+      renderCard(makeGoal({ title: 'Read 300 pages', category: { id: 'c1', name: 'Quran' } }));
+      expect(screen.getByText('Read 300 pages')).toBeInTheDocument();
+      expect(screen.getByText('Quran')).toBeInTheDocument();
+    });
+
+    it('falls back to the monthly label when the goal has no title', () => {
+      renderCard(makeGoal({ title: '' }));
       expect(screen.getByText('4 books/month')).toBeInTheDocument();
     });
 
-    it('prefixes label with category name when category is set', () => {
-      renderCard(
-        makeGoal({
-          category: { id: 'cat-1', name: 'Reading' },
-          frequency_type: 'total',
-          target_value: 4,
-          unit: 'books',
-        }),
-      );
-      expect(screen.getByText('Reading: 4 books/month')).toBeInTheDocument();
+    it('shows the value against the monthly target', () => {
+      renderCard(makeGoal({ current_value: 2, target_value: 4 }));
+      expect(screen.getByText('2')).toBeInTheDocument();
+      expect(screen.getByText('/ 4 books')).toBeInTheDocument();
     });
 
-    it('shows goal title as caption', () => {
-      renderCard(makeGoal({ title: 'My reading goal' }));
-      expect(screen.getByText('My reading goal')).toBeInTheDocument();
+    it('marks daily and weekly targets as approximate', () => {
+      renderCard(makeGoal({ frequency_type: 'daily', target_value: 30, unit: 'pages', current_value: 120 }));
+      expect(screen.getByText('/ ~900 pages')).toBeInTheDocument();
     });
 
-    it('shows percentage chip', () => {
-      renderCard(makeGoal({ percentage: 75 }));
-      expect(screen.getByText('75%')).toBeInTheDocument();
-    });
-
-    it('caps percentage chip at 100%', () => {
-      renderCard(makeGoal({ percentage: 120 }));
-      expect(screen.getByText('100%')).toBeInTheDocument();
+    it('says what was logged on the selected day', () => {
+      renderCard(makeGoal());
+      expect(screen.getByText('Nothing logged today')).toBeInTheDocument();
     });
   });
 
-  describe('pacing indicator', () => {
-    it('shows "On track" when on_track is true', () => {
-      renderCard(makeGoal({ on_track: true }));
-      expect(screen.getByText('On track')).toBeInTheDocument();
+  describe('pace', () => {
+    it('shows how far ahead of pace the goal is', () => {
+      renderCard(makeGoal({ target_value: 300, unit: 'pages', current_value: 182, expected_value: 170, on_track: true }));
+      expect(screen.getByText('12 pages ahead of pace')).toBeInTheDocument();
     });
 
-    it('shows "Behind" when on_track is false', () => {
-      renderCard(makeGoal({ on_track: false }));
-      expect(screen.getByText('Behind')).toBeInTheDocument();
+    it('shows how far behind it is', () => {
+      renderCard(makeGoal({ target_value: 300, unit: 'pages', current_value: 100, expected_value: 170, on_track: false }));
+      expect(screen.getByText('70 pages behind pace')).toBeInTheDocument();
     });
 
-    it('shows neither indicator when on_track is null', () => {
-      renderCard(makeGoal({ on_track: null }));
-      expect(screen.queryByText('On track')).not.toBeInTheDocument();
-      expect(screen.queryByText('Behind')).not.toBeInTheDocument();
+    it('draws the pace tick only when the goal has a pace', () => {
+      const { rerender } = renderCard(makeGoal({ expected_value: 2, on_track: true }));
+      expect(screen.getByTitle('Where you should be today')).toBeInTheDocument();
+      rerender(<GoalCard goal={makeGoal()} onOpen={vi.fn()} isToday />);
+      expect(screen.queryByTitle('Where you should be today')).not.toBeInTheDocument();
+      expect(screen.queryByText(/pace/)).not.toBeInTheDocument();
+    });
+
+    it('uses the short form on desktop', () => {
+      renderCard(makeGoal({ target_value: 300, unit: 'pages', current_value: 182, expected_value: 170, on_track: true }), {
+        variant: 'desktop',
+      });
+      expect(screen.getByText('12 pages ahead')).toBeInTheDocument();
     });
   });
 
-  describe('readOnly mode', () => {
-    it('renders QuickLogButton when not readOnly', () => {
-      renderCard(makeGoal(), false);
-      expect(
-        screen.getByRole('button', { name: /log progress/i }),
-      ).toBeInTheDocument();
+  describe('logging', () => {
+    it('has a Log button named after the goal', () => {
+      renderCard(makeGoal());
+      expect(screen.getByRole('button', { name: 'Log progress for Read more books' })).toBeInTheDocument();
     });
 
-    it('does not render QuickLogButton when readOnly is true', () => {
-      renderCard(makeGoal(), true);
-      expect(screen.queryByRole('button', { name: /log progress/i })).not.toBeInTheDocument();
-    });
-
-    it('shows "Log Measurement" button for measurement goals', () => {
-      renderCard(makeGoal({ goal_type: 'measurement' }), false);
+    it('names it for measurements on measurement goals', () => {
+      renderCard(makeGoal({ goal_type: 'measurement', start_value: 192, target_value: 185, unit: 'lbs', current_value: 190 }));
       expect(screen.getByRole('button', { name: /log measurement/i })).toBeInTheDocument();
     });
+
+    it('opens the log sheet without opening the goal', async () => {
+      const { onOpen } = renderCard(makeGoal());
+      await userEvent.click(screen.getByRole('button', { name: /log progress/i }));
+      expect(screen.getByTestId('progress-log-dialog')).toBeInTheDocument();
+      expect(onOpen).not.toHaveBeenCalled();
+    });
+
+    it('has no Log button when read-only', () => {
+      renderCard(makeGoal(), { readOnly: true });
+      expect(screen.queryByRole('button', { name: /log progress/i })).not.toBeInTheDocument();
+    });
   });
 
-  describe('drawer interaction', () => {
-    it('opens ProgressHistoryDrawer when card is clicked', () => {
-      const { container } = renderCard(makeGoal());
-      const card = container.querySelector('.MuiCard-root') as HTMLElement;
-      fireEvent.click(card);
-      // Drawer header label should appear
-      expect(screen.getAllByText(/books\/month/).length).toBeGreaterThan(0);
+  describe('opening the goal', () => {
+    it('opens from the title button', async () => {
+      const { onOpen } = renderCard(makeGoal());
+      await userEvent.click(screen.getByRole('button', { name: 'Read more books' }));
+      expect(onOpen).toHaveBeenCalledWith('goal-1');
+    });
+
+    it('opens when the card itself is clicked', () => {
+      const { container, onOpen } = renderCard(makeGoal());
+      fireEvent.click(container.querySelector('.MuiCard-root') as HTMLElement);
+      expect(onOpen).toHaveBeenCalledWith('goal-1');
+    });
+
+    it('marks the selected card', () => {
+      renderCard(makeGoal(), { selected: true, variant: 'desktop' });
+      expect(screen.getByRole('button', { name: 'Read more books' })).toHaveAttribute('aria-pressed', 'true');
     });
   });
 });

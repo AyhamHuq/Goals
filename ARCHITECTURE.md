@@ -234,8 +234,8 @@ DELETE /api/progress/:id
 GET /api/dashboard/personal?user_id=<uuid>&period_key=<YYYY-MM>
 → PersonalDashboardResponse  (user_id defaults to me, must be in my group else 404)
 
-GET /api/dashboard/group?period_key=<YYYY-MM>
-→ GroupDashboardUserSummary[]  (always my group; a group_id param is ignored)
+GET /api/dashboard/group?period_key=<YYYY-MM>&reference_date=<YYYY-MM-DD>
+→ GroupDashboardResponse  (always my group; a group_id param is ignored)
 ```
 
 ### History
@@ -374,16 +374,16 @@ Client: `AdminLayout` has a group selector ("All groups" plus each group) whose 
 }
 ```
 
-### GroupDashboardUserSummary
+### GroupDashboardResponse
+Every member of my group with their goals for the period, each goal in the same shape as `PersonalDashboardResponse.goals` (including `expected_value`, `on_track`, `day_entry_count` for the reference day). The Family screen computes averages, "logged today" and pace colours from these.
 ```json
 {
-  "user": { "id": "uuid", "display_name": "Alice", "avatar_color": "#5C6BC0" },
-  "goals_summary": {
-    "total_goals": 5,
-    "completed": 1,
-    "on_track": 3,
-    "avg_percentage": 42.5
-  }
+  "users": [
+    {
+      "user": { "id": "uuid", "display_name": "Alice", "avatar_color": "#5C6BC0" },
+      "goals": [ { "id": "uuid", "title": "Read 300 pages", "percentage": 61, "expected_value": 170, "on_track": true, "day_entry_count": 1 } ]
+    }
+  ]
 }
 ```
 
@@ -433,7 +433,7 @@ Re-claiming a profile deliberately replaces its `auth_user_id`; it doubles as th
 - `lib/authClient.ts`: `createAuthClient()` from `better-auth/react`, same-origin.
 - `hooks/useMe.ts` (`useMe()`, query key `['me']`) and `context/UserContext.tsx`: `useUserContext()` still returns `selectedUser`, `users`, `usersLoading`; `selectedUser` is now the signed-in member from `/api/me` and `users` is the (group-scoped) `GET /api/users`. It also exposes `authUser`, `authLoading` and `refreshMe()`. There is no `setSelectedUser` and no `localStorage` user id.
 - `App.tsx` routes by auth state: signed out → `AuthScreen` at `/`; signed in with a profile → `/dashboard` (`RequireUser` guards the app pages); signed in without a profile → `OnboardingScreen`, or `PendingApprovalScreen` when a join request is waiting (see "Groups, invites & join requests"). `/claim/:token` and `/join/:code` work in every state.
-- `components/TopAppBar.tsx`: the user menu has **Sign out** (`hooks/useSignOut.ts`: Better Auth `signOut`, then drop every cached query and mark `['me']` signed out, then `navigate('/')`).
+- **Sign out** lives in the desktop sidebar footer (`components/shell/SideNav.tsx`) and the phone profile sheet (`components/shell/ProfileSheet.tsx`, opened from the avatar on Today). Both call `hooks/useSignOut.ts`: Better Auth `signOut`, then drop every cached query and mark `['me']` signed out, then `navigate('/')`.
 - `api/client.ts`: an axios response interceptor reports 401 (and 403 `no_profile`) to the handler UserProvider registers, which flips `['me']` to signed out so the app falls back to sign-in without a reload. `/me`, `/auth-config`, `/claims` and `/admin` are exempt (no loops; the admin host keeps its own PIN flow).
 - `components/auth/AuthScreen.tsx` (sign in / create account / Google / Try as…), `components/auth/ClaimPage.tsx` (route `/claim/:token`, lazy-loaded), `components/admin/ClaimLinkButton.tsx`.
 
@@ -456,8 +456,8 @@ Requests whose login got a profile some other way (e.g. a claim link) are hidden
 **Client.**
 - `components/groups/OnboardingScreen.tsx`: choose **Create a group** or **Join with an invite code** (code, then the looked-up group name, then your display name, then send); hint "Already part of a group on Family Goals? Use the claim link your admin sent you."; Sign out. Takes `initialCode` to open on the join step.
 - `components/groups/PendingApprovalScreen.tsx`: "Waiting for <group> to approve you"; refetches `['me']` on window focus / visibility and every 20 s; Cancel request; Sign out.
-- `components/groups/JoinPage.tsx` (route `/join/:code`, lazy): signed out → `AuthScreen` (code kept in `sessionStorage` via `utils/pendingInvite.ts`, Google returns to `/join/<code>`); signed in without a profile → onboarding on the join step; request already sent → the waiting screen; already a member → a friendly "you're already in a group" message. `Home` also pre-fills the join step from the remembered code.
-- `components/groups/MembersPage.tsx` (route `/members`, inside `Layout`; **Members** in the user menu of `TopAppBar`): everyone sees the member list (avatar, name, role, "hasn't signed in yet"); admins also get the invite link (Copy, Share when `navigator.share` exists, Regenerate with confirmation), pending requests (Approve as new member, Approve & link to existing profile in a full-screen-on-mobile dialog with a select of unclaimed profiles, Reject) and Make admin / Remove admin.
+- `components/groups/JoinPage.tsx` (route `/join/:code`, lazy): signed out → an invite landing ("Join <group> on Family Goals" and its member count from `GET /api/groups/lookup/:code`) with **Create account** / **I already have an account**, which open `AuthScreen` in that mode (code kept in `sessionStorage` via `utils/pendingInvite.ts`, Google returns to `/join/<code>`); signed in without a profile → onboarding on the join step; request already sent → the waiting screen; already a member → a friendly "you're already in a group" message. `Home` also pre-fills the join step from the remembered code.
+- `components/groups/MembersPage.tsx` (route `/members`, inside `Layout`; **Manage group** (admins, with the pending-request count) or **Members** in the desktop sidebar, **Members** in the phone profile sheet): everyone sees the member list (a list on phones, a Name / Role / Sign-in / Actions table on desktop; avatar, name, role, "hasn't signed in yet"); admins also get the invite link (Copy, Share when `navigator.share` exists, **New link** with confirmation; desktop also shows the code), pending requests (Approve as new member, Approve & link to existing profile in a full-screen-on-mobile dialog with a select of unclaimed profiles, Reject) and Make admin / Remove admin.
 - `api/groups.ts` and `hooks/useGroups.ts` (react-query; `['group']`, `['group-requests']`; onboarding mutations invalidate `['me']`). `UserContext` also exposes `pendingRequest`.
 
 **Reverse proxy.** `client/nginx.conf` appends to `X-Forwarded-For` and forwards Caddy's `X-Forwarded-Proto`, so rate limiting sees real client IPs and cookies are marked Secure.
@@ -467,10 +467,15 @@ Requests whose login got a profile some other way (e.g. a claim link) are hidden
 Implemented in `server/src/services/frequencyCalc.ts` (56 unit tests).
 
 ```typescript
-// total: no pacing
+// total: linear pace across the month
 percentage = (current / target) * 100
-expectedValue = null
-onTrack = null
+expectedValue = target * (daysElapsed / daysInMonth)
+onTrack = current >= expectedValue
+
+// measurement (goal_type = 'measurement'): linear from start_value to target
+expectedValue = start + (target - start) * (daysElapsed / daysInMonth)
+percentage = |start - current| / |start - target| * 100
+onTrack = target < start ? current <= expectedValue : current >= expectedValue
 
 // daily: target is per-day
 totalTarget = target * daysInMonth
@@ -491,6 +496,13 @@ Edge cases handled:
 - Zero target → percentage = 0 (no division by zero)
 - `referenceDate` clamped to `[monthStart, monthEnd]` so past/future period queries are stable
 - `daysElapsed` minimum 1 (day 1 of month has 1 day elapsed)
+
+**How the client shows pace** (`client/src/utils/pace.ts`, unit-tested):
+- `paceStatus`: `on` when `on_track`; otherwise `close` if at least 80% of the expected amount (for measurement goals, 80% of the expected change from the start value), else `behind`. These map to the green / amber / orange pace colours in `theme/tokens.ts`.
+- `paceTickPct`: where the dark "you should be here today" tick sits on each bar (`expected / monthly target`, or the expected share of the change for measurement goals).
+- `paceDeltaText`: "12 pages ahead of pace" / "0.4 lbs behind pace", in the same unit the card shows (`goalFigures`: the goal's own unit when its category converts units, otherwise the readable scaling such as minutes → hours).
+- `projectFinish`: the finish date at the average daily rate so far ("Finishes around Nov 28"), or the per-day amount still needed. `progressSeries` builds the goal detail chart line from the goal's entries.
+- `quickAmounts`: the preset chips in the log sheet (half, one and two days of pace; ± a small step for measurement goals).
 
 ## Streak Tracking
 
@@ -659,6 +671,7 @@ Deploy jobs SSH into the server, reset `/opt/goals` to the deployed ref (`github
 - axios
 - better-auth (`better-auth/react` client for sign-in / sign-up / session)
 - date-fns
-- Inter font (Google Fonts CDN)
+- Inter (body) and Space Grotesk (figures, headings) from the Google Fonts CDN (`index.html`)
+- Light-only theme: design tokens in `src/theme/tokens.ts`, MUI theme in `src/theme/createTheme.ts` (no dark mode since the redesign)
 - PWA manifest + service worker (`public/sw.js`) for push notification support
 - typescript, vite, vitest (dev)

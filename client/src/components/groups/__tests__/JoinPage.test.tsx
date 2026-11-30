@@ -8,8 +8,10 @@ import type { User } from '../../../types';
 const userContext = vi.fn();
 const authScreenProps = vi.fn();
 const onboardingProps = vi.fn();
+const lookupGroup = vi.fn();
 
 vi.mock('../../../context/UserContext', () => ({ useUserContext: () => userContext() }));
+vi.mock('../../../api/groups', () => ({ lookupGroup: (code: string) => lookupGroup(code) }));
 vi.mock('../../auth/AuthScreen', () => ({
   default: (props: Record<string, unknown>) => {
     authScreenProps(props);
@@ -49,25 +51,53 @@ function renderAt(path = '/join/ABCD2345') {
 }
 
 beforeEach(() => {
-  [userContext, authScreenProps, onboardingProps, refreshMe].forEach((m) => m.mockReset());
+  [userContext, authScreenProps, onboardingProps, refreshMe, lookupGroup].forEach((m) => m.mockReset());
+  lookupGroup.mockResolvedValue({ name: 'The Smiths', member_count: 5 });
   sessionStorage.clear();
 });
 
 describe('JoinPage (/join/:code)', () => {
-  it('signed out: shows sign-in, keeps the code for the detour and returns here afterwards', () => {
+  it('signed out: shows the invite landing with the group and keeps the code for the detour', async () => {
     userContext.mockReturnValue(base);
     renderAt();
 
-    expect(screen.getByText('sign-in screen')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Join The Smiths on Family Goals' })).toBeInTheDocument();
+    expect(screen.getByText('5 members')).toBeInTheDocument();
+    expect(lookupGroup).toHaveBeenCalledWith('ABCD2345');
     expect(recallInviteCode()).toBe('ABCD2345');
+    expect(screen.queryByText('sign-in screen')).not.toBeInTheDocument();
+  });
+
+  it('signed out: "I already have an account" opens sign-in that returns here', async () => {
+    userContext.mockReturnValue(base);
+    renderAt();
+    await userEvent.click(screen.getByRole('button', { name: 'I already have an account' }));
+
+    expect(screen.getByText('sign-in screen')).toBeInTheDocument();
     expect(authScreenProps).toHaveBeenCalledWith(
-      expect.objectContaining({ callbackURL: '/join/ABCD2345', showDemoAccounts: false }),
+      expect.objectContaining({ callbackURL: '/join/ABCD2345', showDemoAccounts: false, defaultMode: 'signin' }),
     );
   });
 
-  it('signed out: re-reads /api/me after signing in', () => {
+  it('signed out: "Create account" opens sign-up', async () => {
     userContext.mockReturnValue(base);
     renderAt();
+    await userEvent.click(screen.getByRole('button', { name: 'Create account' }));
+    expect(authScreenProps).toHaveBeenCalledWith(expect.objectContaining({ defaultMode: 'signup' }));
+  });
+
+  it('signed out: still offers sign-in when the code cannot be looked up', async () => {
+    lookupGroup.mockRejectedValue(new Error('404'));
+    userContext.mockReturnValue(base);
+    renderAt();
+    expect(await screen.findByRole('heading', { name: 'Join a group on Family Goals' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'I already have an account' })).toBeInTheDocument();
+  });
+
+  it('signed out: re-reads /api/me after signing in', async () => {
+    userContext.mockReturnValue(base);
+    renderAt();
+    await userEvent.click(screen.getByRole('button', { name: 'I already have an account' }));
     authScreenProps.mock.calls[0][0].onSuccess();
     expect(refreshMe).toHaveBeenCalledTimes(1);
   });

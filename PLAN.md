@@ -6,7 +6,7 @@ Building a lightweight web app for a family of 5-7 people to set monthly goals, 
 
 ## Stack
 
-- **Frontend:** React (Vite) + TypeScript + Material UI (Inter font, indigo/pink palette)
+- **Frontend:** React (Vite) + TypeScript + Material UI, light-only "calm, pace-first" design (warm grey ground, ink text, Inter + Space Grotesk; tokens in `client/src/theme/tokens.ts`)
 - **Backend:** Node.js + Express + TypeScript
 - **Database:** PostgreSQL 16
 - **Data fetching:** @tanstack/react-query
@@ -68,19 +68,22 @@ App (ErrorBoundary, ToastProvider)
 ├── AuthScreen (sign in / create account / Google; "Try as…" demo row in demo, sandbox and dev) — at "/" when signed out
 ├── OnboardingScreen (signed in, no group yet: create a group or join with an invite code) — at "/"; PendingApprovalScreen once a join request is sent
 ├── JoinPage (/join/:code invite link, any auth state)
-├── Layout
-│   ├── TopAppBar (user avatar menu with Sign out, period selector, Personal/Group tabs)
-│   ├── BottomNavigation (mobile: Dashboard / Add Goal / History)
+├── Layout (global GoalFormDialog, NotificationSettings, ProfileSheet)
+│   ├── SideNav (desktop ≥ 900px: Today / Family / History, Manage group with pending count, Reminders, user + Sign out)
+│   ├── BottomTabs (phones: Today / Family / History; hidden on full-screen goal detail and Members)
 │   └── MainContent
-│       ├── PersonalDashboard (greeting, stats bar, GoalCards, loading/empty states)
-│       ├── GroupDashboard (per-user accordion cards with avg progress)
-│       ├── GoalFormDialog (create/edit, fullScreen on mobile)
-│       ├── ProgressLogDialog (log with date picker, toast on success)
-│       ├── ProgressHistoryDrawer (bottom drawer, inline edit, delete with confirm)
-│       └── HistoryView (month grid cards → ArchivedMonthDetail read-only)
+│       ├── PersonalDashboard = Today (/dashboard)
+│       │   ├── WeekStrip (pick a day, previous/next week, closed-out dots)
+│       │   ├── MonthSummaryCard (phone) / MonthSummaryTiles (desktop)
+│       │   ├── GoalCard (pace bar with today's tick, delta copy, + Log → ProgressLogDialog)
+│       │   ├── GoalDetail (?goal=<id>: full screen on phones, side panel on desktop; PaceChart, unit toggle, entries, cheers, edit/delete)
+│       │   └── Close out <weekday> (daily completion, tap to undo)
+│       ├── GroupDashboard = Family (/group: ChallengeCard, People / By goal type, read-only GoalDetail sheet)
+│       ├── HistoryView (/history: month list + ArchivedMonthDetail with closed-out calendar and final results)
+│       └── MembersPage (/members: join requests, invite link, members list / table)
 ```
 
-Mobile-first: BottomNav on mobile, full-width cards, fullScreen dialogs on small screens.
+Phone-first with a real desktop layout: below MUI `md` (900px) a centred column (max 560px) with bottom tabs; from `md` up a sidebar. `BottomSheet` is a bottom drawer on phones and a dialog on desktop. Light-only (dark mode was dropped with the redesign).
 
 ## Project Structure
 
@@ -99,17 +102,19 @@ Goals/
 │   │   ├── context/            (UserContext, PeriodContext)
 │   │   ├── lib/                (authClient — Better Auth client)
 │   │   ├── components/
-│   │   │   ├── dashboard/      (PersonalDashboard, GroupDashboard, GoalCard)
+│   │   │   ├── shell/          (SideNav, BottomTabs, ProfileSheet, icons, useShell / useIsDesktop)
+│   │   │   ├── dashboard/      (PersonalDashboard, GroupDashboard, GoalCard, WeekStrip, MonthSummary, ChallengeCard)
 │   │   │   ├── goals/          (GoalFormDialog)
-│   │   │   ├── progress/       (ProgressLogDialog, ProgressHistoryDrawer, QuickLogButton)
+│   │   │   ├── progress/       (GoalDetail, ProgressLogDialog, QuickLogButton)
 │   │   │   ├── history/        (HistoryView, ArchivedMonthDetail)
-│   │   │   ├── auth/           (AuthScreen, DemoAccountPicker, ClaimPage for /claim/:token)
-│   │   │   └── groups/         (OnboardingScreen, PendingApprovalScreen, JoinPage, MembersPage)
-│   │   ├── utils/              (frequency labels, date helpers)
+│   │   │   ├── shared/         (BottomSheet, PaceChart, Celebration, ui: PaceBar, SegmentedControl, InitialAvatar, Pill, Figure)
+│   │   │   ├── auth/           (AuthShell, AuthScreen, DemoAccountPicker, ClaimPage, ForgotPasswordScreen, ResetPasswordPage)
+│   │   │   ├── groups/         (OnboardingScreen, PendingApprovalScreen, JoinPage + invite landing, MembersPage)
+│   │   │   ├── ErrorBoundary.tsx
+│   │   │   └── Toast.tsx       (global snackbar system)
+│   │   ├── utils/              (pace.ts: pace status/tick/delta/projection/presets; week.ts; frequency labels; date helpers)
 │   │   ├── types/              (shared TypeScript interfaces)
-│   │   ├── theme.ts            (MUI theme — indigo/pink, Inter font, 12px radius)
-│   │   ├── ErrorBoundary.tsx
-│   │   └── Toast.tsx           (global snackbar system)
+│   │   └── theme/              (tokens.ts design tokens, createTheme.ts light-only MUI theme)
 │   ├── Dockerfile              (multi-stage: Node build → nginx serve)
 │   └── nginx.conf              (static files + /api/* proxy to server)
 ├── server/                     (Express + pg)
@@ -174,7 +179,8 @@ Goals/
 - `server/src/services/frequencyCalc.ts` — frequency math (56 unit tests)
 - `client/src/components/dashboard/PersonalDashboard.tsx` — primary user view
 - `client/src/components/admin/` — admin dashboard views loaded only on `admin.*` or `admin-*` hostnames
-- `client/src/theme.ts` — visual identity for the whole app
+- `client/src/theme/tokens.ts` + `client/src/theme/createTheme.ts` — visual identity for the whole app
+- `client/src/utils/pace.ts` — how far ahead/behind each goal is (tick, status colour, copy, projection)
 - `docker-compose.yml` — deployment orchestration
 - Portfolio repo `Caddyfile` — production/staging DNS routing through the shared Docker `web` network
 
@@ -185,7 +191,8 @@ Goals/
 - ~~Authentication (OAuth/email+password)~~ ✅ Implemented — Better Auth (email/password + Google), groups with invite codes and join requests, multi-group admin, optional reset email; see [docs/auth-plan.md](docs/auth-plan.md)
 - ~~Twilio SMS notifications~~ ✅ Replaced by PWA Web Push — `pushService.ts`, `reminderService.ts`, node-cron scheduler, `push_subscriptions` table
 - ~~Streak tracking~~ ✅ Implemented — `streakService.ts`, driven by `daily_completions` table; retroactive repair supported
-- ~~Day-focused navigation~~ ✅ Implemented — day navigator in TopAppBar replaces month picker; dashboard filtered by selected day; "Done for today" button
+- ~~Day-focused navigation~~ ✅ Implemented — week strip on Today (previous/next week) replaces the month picker; dashboard filtered by selected day; "Close out <weekday>" button
+- ~~Pacing suggestions / charts~~ ✅ Redesign — pace tick on every goal, on pace / close / behind status, goal detail chart with a "finishes around" projection
 - Stronger admin authorization and audit controls
 - Social features (comments, likes, encouragement feed)
 - Pacing suggestions

@@ -7,8 +7,8 @@ interface CelebrationProps {
 }
 
 const PARTICLE_COLORS = [
-  '#6C5CE7', '#FF6B6B', '#00C9A7', '#FFB830',
-  '#A29BFE', '#55EFC4', '#FF9F9F', '#FFEAA7',
+  '#1F7A4D', '#7FD1A8', '#C98A3A', '#3B3833',
+  '#E6F3EC', '#9A5B00', '#BFE0CD', '#EEDDC2',
 ];
 
 const PARTICLE_COUNT = 18;

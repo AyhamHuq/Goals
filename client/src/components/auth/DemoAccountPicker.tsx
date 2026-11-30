@@ -1,11 +1,10 @@
 import React from 'react';
-import { Avatar, Box, ButtonBase, Typography } from '@mui/material';
+import { Box, ButtonBase, Typography } from '@mui/material';
 import { DemoAccount } from '../../api/auth';
+import { COLORS, FONTS } from '../../theme/tokens';
+import { InitialAvatar } from '../shared/ui';
 
-/**
- * The "Try as..." row: one tap signs in as a demo profile. It is the old avatar picker's look
- * (round gradient avatars on the purple backdrop), but each tap goes through real sign-in.
- */
+/** The "Try as..." pills: one tap signs in as a demo profile, through real sign-in. */
 export default function DemoAccountPicker({
   accounts,
   disabled,
@@ -16,64 +15,38 @@ export default function DemoAccountPicker({
   onPick: (account: DemoAccount) => void;
 }) {
   return (
-    <Box sx={{ width: '100%', mt: 3 }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.25, pt: 1 }}>
       <Typography
-        variant="body2"
-        align="center"
-        sx={{
-          color: 'rgba(255,255,255,0.7)',
-          mb: 1,
-          fontWeight: 600,
-          textTransform: 'uppercase',
-          letterSpacing: '0.1em',
-          fontSize: '0.7rem',
-        }}
+        component="span"
+        sx={{ fontSize: 12, fontWeight: 600, color: COLORS.muted, textTransform: 'uppercase', letterSpacing: '0.06em' }}
       >
-        Try as…
+        Or try the demo as…
       </Typography>
-      <Box sx={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: { xs: 0.5, sm: 1 } }}>
-        {accounts.map((account, index) => (
+      <Box sx={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: 1 }}>
+        {accounts.map((account) => (
           <ButtonBase
             key={account.email}
             aria-label={`Try as ${account.display_name}`}
             disabled={disabled}
             onClick={() => onPick(account)}
             sx={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
+              height: 44,
+              pl: 0.75,
+              pr: 1.75,
               gap: 1,
-              p: 1.25,
-              borderRadius: 3,
-              transition: 'transform 0.2s cubic-bezier(0.2,0.8,0.2,1)',
-              animation: `fadeSlideUp 400ms ease-out ${index * 50}ms both`,
-              '@keyframes fadeSlideUp': {
-                from: { opacity: 0, transform: 'translateY(20px)' },
-                to: { opacity: 1, transform: 'translateY(0)' },
-              },
-              '&:active': { transform: 'scale(0.9)' },
+              borderRadius: '22px',
+              border: `1px solid ${COLORS.control}`,
+              bgcolor: COLORS.surface,
+              color: COLORS.ink,
+              fontFamily: FONTS.body,
+              fontSize: 14,
+              fontWeight: 600,
+              '&:hover': { borderColor: COLORS.ink },
               '&.Mui-disabled': { opacity: 0.6 },
             }}
           >
-            <Avatar
-              sx={{
-                width: 60,
-                height: 60,
-                fontSize: 24,
-                fontWeight: 800,
-                border: '3px solid rgba(255,255,255,0.35)',
-                boxShadow: `0 4px 16px ${account.avatar_color}66`,
-                background: `radial-gradient(circle at 35% 35%, rgba(255,255,255,0.15), transparent), ${account.avatar_color}`,
-              }}
-            >
-              {account.display_name[0].toUpperCase()}
-            </Avatar>
-            <Typography
-              variant="caption"
-              sx={{ fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: '0.82rem' }}
-            >
-              {account.display_name}
-            </Typography>
+            <InitialAvatar name={account.display_name} color={account.avatar_color} size={32} />
+            {account.display_name}
           </ButtonBase>
         ))}
       </Box>

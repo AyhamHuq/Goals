@@ -1,0 +1,124 @@
+import React from 'react';
+import { Link as RouterLink } from 'react-router-dom';
+import { Box, Typography } from '@mui/material';
+import { PersonalDashboardResponse } from '../../types';
+import { CARD_SX, COLORS } from '../../theme/tokens';
+import { paceStatus } from '../../utils/pace';
+import { Figure, Pill } from '../shared/ui';
+import { FlameIcon, GiftIcon } from '../shell/icons';
+
+/** "Challenge: 6 days left", or a note while the winner is being picked. */
+function challengeText(challenge: NonNullable<PersonalDashboardResponse['active_challenge']>): string {
+  if (challenge.status === 'judging') return 'Challenge: picking a winner';
+  const n = challenge.days_remaining;
+  return `Challenge: ${n} day${n === 1 ? '' : 's'} left`;
+}
+
+function monthStats(data: PersonalDashboardResponse) {
+  const goals = data.goals;
+  const onCount = goals.filter((g) => paceStatus(g) === 'on').length;
+  const avg = goals.length ? Math.round(goals.reduce((s, g) => s + Math.min(g.percentage, 100), 0) / goals.length) : 0;
+  return { onCount, total: goals.length, avg, monthPct: (data.days_elapsed / data.days_in_month) * 100 };
+}
+
+/** Phone: one card with goals on pace, month progress, streak and challenge chips. */
+export function MonthSummaryCard({ data }: { data: PersonalDashboardResponse }) {
+  const { onCount, total, monthPct } = monthStats(data);
+  return (
+    <Box component="section" aria-label="Month summary" sx={{ ...CARD_SX, p: 2, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 1 }}>
+        <Typography sx={{ fontSize: 17, fontWeight: 600, lineHeight: 1.35 }}>
+          On pace with{' '}
+          <Box component="span" sx={{ color: COLORS.pace.on }}>
+            {onCount} of {total}
+          </Box>{' '}
+          goal{total === 1 ? '' : 's'}
+        </Typography>
+        <Typography component="span" sx={{ fontSize: 13, color: COLORS.muted, fontWeight: 500, whiteSpace: 'nowrap' }}>
+          Day {data.days_elapsed} of {data.days_in_month}
+        </Typography>
+      </Box>
+      <Box
+        role="progressbar"
+        aria-label="Month elapsed"
+        aria-valuenow={Math.round(monthPct)}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        sx={{ height: 4, borderRadius: 2, bgcolor: COLORS.track, overflow: 'hidden' }}
+      >
+        <Box sx={{ width: `${monthPct}%`, height: '100%', bgcolor: COLORS.ink }} />
+      </Box>
+      {(data.streak > 0 || data.active_challenge) && (
+        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+          {data.streak > 0 && (
+            <Pill bg={COLORS.streak.bg} fg={COLORS.streak.fg} icon={<FlameIcon size={14} />}>
+              {data.streak}-day streak
+            </Pill>
+          )}
+          {data.active_challenge && (
+            <Box component={RouterLink} to="/group" sx={{ textDecoration: 'none', borderRadius: '999px' }}>
+              <Pill bg={COLORS.info.bg} fg={COLORS.info.fg} icon={<GiftIcon size={14} />}>
+                {challengeText(data.active_challenge)}
+              </Pill>
+            </Box>
+          )}
+        </Box>
+      )}
+    </Box>
+  );
+}
+
+function Tile({ label, children, tint }: { label: string; children: React.ReactNode; tint?: boolean }) {
+  return (
+    <Box
+      sx={{
+        bgcolor: tint ? COLORS.challenge.bg : COLORS.surface,
+        border: `1px solid ${tint ? COLORS.challenge.border : COLORS.border}`,
+        borderRadius: '18px',
+        p: '16px 18px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 0.5,
+        color: COLORS.ink,
+        textDecoration: 'none',
+        height: '100%',
+        boxSizing: 'border-box',
+      }}
+    >
+      <Typography component="span" sx={{ fontSize: 13, fontWeight: 600, color: tint ? COLORS.challenge.label : COLORS.muted }}>
+        {label}
+      </Typography>
+      <Figure size={26}>{children}</Figure>
+    </Box>
+  );
+}
+
+/** Desktop: a row of stat tiles. */
+export function MonthSummaryTiles({ data }: { data: PersonalDashboardResponse }) {
+  const { onCount, total, avg } = monthStats(data);
+  const challenge = data.active_challenge;
+  return (
+    <Box
+      component="section"
+      aria-label="Month summary"
+      sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 1.5 }}
+    >
+      <Tile label="On pace">
+        <Box component="span" sx={{ color: COLORS.pace.on }}>{onCount}</Box> of {total} goal{total === 1 ? '' : 's'}
+      </Tile>
+      <Tile label="Streak">
+        {data.streak} day{data.streak === 1 ? '' : 's'}
+      </Tile>
+      <Tile label="Month so far">{avg}%</Tile>
+      {challenge && (
+        <Box component={RouterLink} to="/group" sx={{ textDecoration: 'none', borderRadius: '18px' }}>
+          <Tile label={challenge.gift_card_name ? `${challenge.gift_card_name} challenge` : 'Gift card challenge'} tint>
+            {challenge.status === 'judging'
+              ? 'Picking a winner'
+              : `${challenge.days_remaining} day${challenge.days_remaining === 1 ? '' : 's'} left`}
+          </Tile>
+        </Box>
+      )}
+    </Box>
+  );
+}

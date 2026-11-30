@@ -13,10 +13,10 @@ const INVALID_LINK_MESSAGE =
 const cardSx = {
   width: '100%',
   borderRadius: 4,
-  p: 2.5,
+  p: 0,
   display: 'grid',
   gap: 2,
-  boxShadow: '0 12px 40px rgba(0,0,0,0.25)',
+  bgcolor: 'transparent',
 } as const;
 
 /**
@@ -48,7 +48,7 @@ export default function ResetPasswordPage() {
             variant="contained"
             size="large"
             onClick={backToSignIn}
-            sx={{ py: 1.5, fontWeight: 800, borderRadius: 3, bgcolor: COLORS.primary }}
+            sx={{ py: 1.5, fontWeight: 800, borderRadius: 3, bgcolor: COLORS.ink }}
           >
             Back to sign in
           </Button>
@@ -130,13 +130,13 @@ export default function ResetPasswordPage() {
               py: 1.5,
               fontWeight: 800,
               borderRadius: 3,
-              bgcolor: COLORS.primary,
-              '&:hover': { bgcolor: '#5A4BD1' },
+              bgcolor: COLORS.ink,
+              '&:hover': { bgcolor: COLORS.inkHover },
             }}
           >
             {busy ? 'Please wait…' : 'Set new password'}
           </Button>
-          <Button variant="text" onClick={backToSignIn} sx={{ fontWeight: 700, color: COLORS.primary }}>
+          <Button variant="text" onClick={backToSignIn} sx={{ fontWeight: 700, color: COLORS.ink }}>
             Back to sign in
           </Button>
         </Box>

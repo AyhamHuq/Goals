@@ -1,11 +1,10 @@
 import React, { useState } from 'react';
 import axios from 'axios';
+import { useNavigate } from 'react-router-dom';
 import {
   Alert,
-  Avatar,
   Box,
   Button,
-  Chip,
   CircularProgress,
   Dialog,
   DialogActions,
@@ -13,18 +12,12 @@ import {
   DialogContentText,
   DialogTitle,
   FormControl,
+  IconButton,
   InputLabel,
   MenuItem,
-  Paper,
   Select,
-  Stack,
   Typography,
-  useMediaQuery,
-  useTheme,
 } from '@mui/material';
-import ContentCopyIcon from '@mui/icons-material/ContentCopy';
-import IosShareIcon from '@mui/icons-material/IosShare';
-import RefreshIcon from '@mui/icons-material/Refresh';
 import { useUserContext } from '../../context/UserContext';
 import { useToast } from '../Toast';
 import {
@@ -36,6 +29,10 @@ import {
   useSetMemberRole,
 } from '../../hooks/useGroups';
 import type { GroupMember, JoinRequestRow, UnclaimedProfile } from '../../api/groups';
+import { CARD_SX, COLORS, EYEBROW_SX, FONTS, SECTION_LABEL_SX } from '../../theme/tokens';
+import { InitialAvatar } from '../shared/ui';
+import { BackIcon } from '../shell/icons';
+import { useIsDesktop } from '../shell/shell';
 
 function errorMessage(err: unknown, fallback: string): string {
   if (axios.isAxiosError(err) && typeof err.response?.data?.error === 'string') {
@@ -44,17 +41,8 @@ function errorMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
-const sectionTitleSx = {
-  textTransform: 'uppercase',
-  letterSpacing: '0.08em',
-  fontSize: '0.7rem',
-  fontWeight: 700,
-  color: 'text.secondary',
-  mb: 1,
-} as const;
-
-/** The invite link with Copy / Share / Regenerate. Admins only. */
-function InviteSection({ code }: { code: string }) {
+/** The invite link with Copy / Share / New link. Admins only. */
+function InviteSection({ code, desktop }: { code: string; desktop: boolean }) {
   const { showToast } = useToast();
   const regenerate = useRegenerateInviteCode();
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -93,46 +81,48 @@ function InviteSection({ code }: { code: string }) {
   };
 
   return (
-    <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}>
-      <Typography sx={sectionTitleSx}>Invite link</Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-        Anyone with this link can ask to join. You approve each request.
-      </Typography>
-      <Box
-        data-testid="invite-link"
-        sx={{
-          p: 1.25,
-          borderRadius: 2,
-          bgcolor: 'action.hover',
-          fontFamily: 'monospace',
-          fontSize: '0.85rem',
-          wordBreak: 'break-all',
-          mb: 1.5,
-        }}
-      >
-        {link}
+    <Box component="section" aria-label="Invite link" sx={{ ...CARD_SX, borderRadius: desktop ? '22px' : '20px', p: desktop ? 2.5 : 2, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+        <Typography component="h2" sx={{ fontSize: desktop ? 17 : 15, fontWeight: 600 }}>
+          Invite link
+        </Typography>
+        <Typography sx={{ fontSize: desktop ? 14 : 13, color: COLORS.muted, lineHeight: 1.45 }}>
+          Anyone with this link can ask to join. You approve each request.
+        </Typography>
       </Box>
-      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-        <Button variant="contained" startIcon={<ContentCopyIcon />} onClick={() => void copy()}>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minHeight: 48, pl: 1.75, pr: 0.75, py: 0.5, borderRadius: '14px', bgcolor: COLORS.bg, border: '1px dashed #D3CFC6' }}>
+        <Box data-testid="invite-link" sx={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {link}
+        </Box>
+        <Button variant="contained" size="small" onClick={() => void copy()} sx={{ flexShrink: 0 }}>
           Copy
         </Button>
+      </Box>
+      {desktop && (
+        <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, fontSize: 13, color: COLORS.muted }}>
+          Code
+          <Box component="span" sx={{ fontFamily: FONTS.display, fontSize: 20, fontWeight: 600, letterSpacing: '0.12em', color: COLORS.ink }}>
+            {code}
+          </Box>
+        </Box>
+      )}
+      <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', ...(desktop ? { borderTop: `1px solid ${COLORS.divider}`, pt: 1.75 } : {}) }}>
         {canShare && (
-          <Button variant="outlined" startIcon={<IosShareIcon />} onClick={() => void share()}>
+          <Button variant="outlined" onClick={() => void share()} sx={{ flex: desktop ? undefined : 1 }}>
             Share
           </Button>
         )}
-        <Button
-          variant="text"
-          color="inherit"
-          startIcon={<RefreshIcon />}
-          disabled={regenerate.isPending}
-          onClick={() => setConfirmOpen(true)}
-        >
-          Regenerate
+        <Button variant="outlined" disabled={regenerate.isPending} onClick={() => setConfirmOpen(true)} sx={{ flex: desktop ? undefined : 1 }}>
+          New link
         </Button>
-      </Stack>
+      </Box>
+      {desktop && (
+        <Typography sx={{ fontSize: 12, color: COLORS.muted, lineHeight: 1.45, mt: -0.5 }}>
+          A new link stops the current link and code from working. People already in the group are not affected.
+        </Typography>
+      )}
       {error && (
-        <Alert severity="error" role="alert" sx={{ mt: 1.5 }}>
+        <Alert severity="error" role="alert">
           {error}
         </Alert>
       )}
@@ -140,18 +130,18 @@ function InviteSection({ code }: { code: string }) {
       <Dialog open={confirmOpen} onClose={() => setConfirmOpen(false)}>
         <DialogTitle>Create a new invite link?</DialogTitle>
         <DialogContent>
-          <DialogContentText>
-            The current link and code stop working. People already in the group are not affected.
-          </DialogContentText>
+          <DialogContentText>The current link and code stop working. People already in the group are not affected.</DialogContentText>
         </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setConfirmOpen(false)}>Cancel</Button>
+        <DialogActions sx={{ px: 3, pb: 2.5 }}>
+          <Button variant="outlined" onClick={() => setConfirmOpen(false)}>
+            Cancel
+          </Button>
           <Button variant="contained" onClick={() => void confirmRegenerate()}>
             Create new link
           </Button>
         </DialogActions>
       </Dialog>
-    </Paper>
+    </Box>
   );
 }
 
@@ -167,25 +157,17 @@ function LinkProfileDialog({
   onClose: () => void;
   onLink: (profileId: string) => void;
 }) {
-  const theme = useTheme();
-  const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
+  const isDesktop = useIsDesktop();
   const [profileId, setProfileId] = useState('');
 
   return (
-    <Dialog open onClose={onClose} fullScreen={fullScreen} fullWidth maxWidth="xs">
+    <Dialog open onClose={onClose} fullScreen={!isDesktop} fullWidth maxWidth="xs">
       <DialogTitle>Link {request.display_name} to an existing profile</DialogTitle>
       <DialogContent>
-        <DialogContentText sx={{ mb: 2 }}>
-          {request.email} will sign in as this profile and keep its goals and history.
-        </DialogContentText>
+        <DialogContentText sx={{ mb: 2 }}>{request.email} will sign in as this profile and keep its goals and history.</DialogContentText>
         <FormControl fullWidth>
           <InputLabel id="link-profile-label">Existing profile</InputLabel>
-          <Select
-            labelId="link-profile-label"
-            label="Existing profile"
-            value={profileId}
-            onChange={(e) => setProfileId(e.target.value)}
-          >
+          <Select labelId="link-profile-label" label="Existing profile" value={profileId} onChange={(e) => setProfileId(e.target.value)}>
             {profiles.map((p) => (
               <MenuItem key={p.id} value={p.id}>
                 {p.display_name}
@@ -194,8 +176,10 @@ function LinkProfileDialog({
           </Select>
         </FormControl>
       </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
+      <DialogActions sx={{ px: 3, pb: 2.5 }}>
+        <Button variant="outlined" onClick={onClose}>
+          Cancel
+        </Button>
         <Button variant="contained" disabled={!profileId} onClick={() => onLink(profileId)}>
           Link and approve
         </Button>
@@ -205,7 +189,7 @@ function LinkProfileDialog({
 }
 
 /** Pending join requests with Approve / Approve & link / Reject. Admins only. */
-function RequestsSection() {
+function RequestsSection({ desktop }: { desktop: boolean }) {
   const requests = useJoinRequests(true);
   const approve = useApproveJoinRequest();
   const reject = useRejectJoinRequest();
@@ -226,52 +210,53 @@ function RequestsSection() {
   const unclaimed = requests.data?.unclaimed_profiles ?? [];
 
   return (
-    <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}>
-      <Typography sx={sectionTitleSx}>Join requests</Typography>
+    <Box component="section" aria-label="Join requests" sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+      <Typography component="h2" sx={{ ...SECTION_LABEL_SX, mx: 0.5, display: 'flex', alignItems: 'center', gap: 1 }}>
+        Join requests
+        {list.length > 0 && (
+          <Box component="span" sx={{ height: 22, minWidth: 22, px: '6px', boxSizing: 'border-box', borderRadius: '11px', bgcolor: COLORS.ink, color: '#FFFFFF', fontSize: 12, letterSpacing: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+            {list.length}
+          </Box>
+        )}
+      </Typography>
       {requests.isLoading && <CircularProgress size={22} />}
       {requests.isError && <Alert severity="error">Could not load join requests.</Alert>}
       {requests.isSuccess && list.length === 0 && (
-        <Typography variant="body2" color="text.secondary">
-          No one is waiting to join.
-        </Typography>
+        <Box sx={{ ...CARD_SX, p: 2 }}>
+          <Typography sx={{ fontSize: 14, color: COLORS.muted }}>No one is waiting to join.</Typography>
+        </Box>
       )}
-      <Stack spacing={1.5}>
-        {list.map((r) => (
-          <Box key={r.id} sx={{ p: 1.5, borderRadius: 2, bgcolor: 'action.hover' }}>
-            <Typography fontWeight={700}>{r.display_name}</Typography>
-            <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.25 }}>
-              {r.email}
-            </Typography>
-            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-              <Button
-                size="small"
-                variant="contained"
-                disabled={busy}
-                onClick={() =>
-                  void run(() => approve.mutateAsync({ requestId: r.id }), 'Could not approve the request.')
-                }
-              >
-                Approve as new member
-              </Button>
-              {unclaimed.length > 0 && (
-                <Button size="small" variant="outlined" disabled={busy} onClick={() => setLinking(r)}>
-                  Approve &amp; link to existing profile
-                </Button>
-              )}
-              <Button
-                size="small"
-                color="error"
-                disabled={busy}
-                onClick={() => void run(() => reject.mutateAsync(r.id), 'Could not reject the request.')}
-              >
-                Reject
-              </Button>
-            </Stack>
+      {list.map((r) => (
+        <Box key={r.id} component="article" sx={{ ...CARD_SX, p: 2, display: 'flex', flexDirection: desktop ? 'row' : 'column', flexWrap: 'wrap', alignItems: desktop ? 'center' : 'stretch', gap: 1.5 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flex: desktop ? '1 1 200px' : undefined }}>
+            <InitialAvatar name={r.display_name} color={COLORS.faint} size={40} />
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+              <Typography sx={{ fontSize: 15, fontWeight: 600 }}>{r.display_name}</Typography>
+              <Typography sx={{ fontSize: 13, color: COLORS.muted, overflowWrap: 'anywhere' }}>{r.email}</Typography>
+            </Box>
           </Box>
-        ))}
-      </Stack>
+          <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+            <Button size="small" variant="outlined" disabled={busy} onClick={() => void run(() => reject.mutateAsync(r.id), 'Could not reject the request.')}>
+              Reject
+            </Button>
+            {unclaimed.length > 0 && (
+              <Button size="small" variant="outlined" disabled={busy} onClick={() => setLinking(r)}>
+                Approve &amp; link to existing profile
+              </Button>
+            )}
+            <Button
+              size="small"
+              variant="contained"
+              disabled={busy}
+              onClick={() => void run(() => approve.mutateAsync({ requestId: r.id }), 'Could not approve the request.')}
+            >
+              Approve as new member
+            </Button>
+          </Box>
+        </Box>
+      ))}
       {error && (
-        <Alert severity="error" role="alert" sx={{ mt: 1.5 }}>
+        <Alert severity="error" role="alert">
           {error}
         </Alert>
       )}
@@ -283,66 +268,110 @@ function RequestsSection() {
           onLink={(profileId) => {
             const request = linking;
             setLinking(null);
-            void run(
-              () => approve.mutateAsync({ requestId: request.id, linkUserId: profileId }),
-              'Could not link that profile.',
-            );
+            void run(() => approve.mutateAsync({ requestId: request.id, linkUserId: profileId }), 'Could not link that profile.');
           }}
         />
       )}
-    </Paper>
+    </Box>
   );
 }
 
-function MemberRow({
-  member,
-  isMe,
-  isAdminView,
-  isLastAdmin,
-  onRoleChange,
-  busy,
-}: {
+interface MemberRowProps {
   member: GroupMember;
   isMe: boolean;
   isAdminView: boolean;
   isLastAdmin: boolean;
   onRoleChange: (role: 'admin' | 'member') => void;
   busy: boolean;
-}) {
+}
+
+function RoleButton({ member, isLastAdmin, onRoleChange, busy }: Omit<MemberRowProps, 'isMe' | 'isAdminView'>) {
   const isAdmin = member.role === 'admin';
   return (
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, py: 1 }}>
-      <Avatar sx={{ bgcolor: member.avatar_color, fontWeight: 800 }}>
-        {member.display_name[0]?.toUpperCase()}
-      </Avatar>
+    <Button
+      size="small"
+      variant="outlined"
+      disabled={busy || (isAdmin && isLastAdmin)}
+      onClick={() => onRoleChange(isAdmin ? 'member' : 'admin')}
+      aria-label={`${isAdmin ? 'Remove admin from' : 'Make admin'} ${member.display_name}`}
+      title={isAdmin && isLastAdmin ? 'A group needs at least one admin' : undefined}
+    >
+      {isAdmin ? 'Remove admin' : 'Make admin'}
+    </Button>
+  );
+}
+
+function MemberRow(props: MemberRowProps) {
+  const { member, isMe, isAdminView } = props;
+  return (
+    <Box component="li" sx={{ display: 'flex', alignItems: 'center', gap: 1.5, py: 1.25, pl: 2, pr: 1.5 }}>
+      <InitialAvatar name={member.display_name} color={member.avatar_color} size={36} />
       <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography fontWeight={700} noWrap>
+        <Typography noWrap sx={{ fontSize: 15, fontWeight: 600 }}>
           {member.display_name}
           {isMe && (
-            <Typography component="span" variant="body2" color="text.secondary">
+            <Box component="span" sx={{ color: COLORS.muted, fontWeight: 500 }}>
               {' '}
               (you)
-            </Typography>
+            </Box>
           )}
         </Typography>
-        {!member.claimed && (
-          <Typography variant="caption" color="text.secondary">
-            Hasn&apos;t signed in yet
-          </Typography>
+        {(member.role === 'admin' || !member.claimed) && (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 0.5, flexWrap: 'wrap' }}>
+            {member.role === 'admin' && (
+              <Box component="span" sx={{ height: 22, px: 1.25, borderRadius: '11px', bgcolor: COLORS.segBg, fontSize: 12, fontWeight: 600, display: 'inline-flex', alignItems: 'center' }}>
+                Admin
+              </Box>
+            )}
+            {!member.claimed && <Typography component="span" sx={{ fontSize: 12, color: COLORS.pace.close }}>Hasn&apos;t signed in yet</Typography>}
+          </Box>
         )}
       </Box>
-      {isAdmin && <Chip size="small" color="primary" label="Admin" />}
-      {isAdminView && (
-        <Button
-          size="small"
-          disabled={busy || (isAdmin && isLastAdmin)}
-          onClick={() => onRoleChange(isAdmin ? 'member' : 'admin')}
-          aria-label={`${isAdmin ? 'Remove admin from' : 'Make admin'} ${member.display_name}`}
-          title={isAdmin && isLastAdmin ? 'A group needs at least one admin' : undefined}
-        >
-          {isAdmin ? 'Remove admin' : 'Make admin'}
-        </Button>
-      )}
+      {isAdminView && <RoleButton {...props} />}
+    </Box>
+  );
+}
+
+function MembersTable({ members, rowProps }: { members: GroupMember[]; rowProps: (m: GroupMember) => MemberRowProps }) {
+  const cell = { py: 1.25, px: 0, fontSize: 14, textAlign: 'left' as const };
+  return (
+    <Box component="section" aria-label="Members" sx={{ ...CARD_SX, borderRadius: '22px', px: 2.5, py: 1, overflowX: 'auto' }}>
+      <Box component="table" sx={{ width: '100%', borderCollapse: 'collapse', minWidth: 480 }}>
+        <Box component="caption" sx={{ ...SECTION_LABEL_SX, textAlign: 'left', my: 1.5 }}>
+          Members · {members.length}
+        </Box>
+        <thead>
+          <Box component="tr" sx={{ color: COLORS.muted, '& th': { ...cell, fontSize: 12, fontWeight: 600 } }}>
+            <th>Name</th>
+            <th>Role</th>
+            <th>Sign-in</th>
+            <Box component="th" sx={{ textAlign: 'right !important' }}>Actions</Box>
+          </Box>
+        </thead>
+        <tbody>
+          {members.map((m) => {
+            const props = rowProps(m);
+            return (
+              <Box component="tr" key={m.id} sx={{ borderTop: `1px solid ${COLORS.divider}`, '& td': cell }}>
+                <td>
+                  <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1.25, fontWeight: 600 }}>
+                    <InitialAvatar name={m.display_name} color={m.avatar_color} size={32} />
+                    {m.display_name}
+                    {props.isMe && <Box component="span" sx={{ color: COLORS.muted, fontWeight: 500 }}>(you)</Box>}
+                  </Box>
+                </td>
+                <td>{m.role === 'admin' ? 'Admin' : 'Member'}</td>
+                <Box component="td" sx={{ color: m.claimed ? COLORS.ink : COLORS.pace.close }}>
+                  {m.claimed ? 'Signed in' : "Hasn't signed in yet"}
+                </Box>
+                <Box component="td" sx={{ textAlign: 'right !important' }}>
+                  {props.isAdminView && <RoleButton {...props} />}
+                </Box>
+              </Box>
+            );
+          })}
+        </tbody>
+      </Box>
     </Box>
   );
 }
@@ -352,6 +381,8 @@ export default function MembersPage() {
   const { selectedUser } = useUserContext();
   const group = useCurrentGroup();
   const setRole = useSetMemberRole();
+  const navigate = useNavigate();
+  const isDesktop = useIsDesktop();
   const [error, setError] = useState<string | null>(null);
 
   const isAdmin = selectedUser?.role === 'admin';
@@ -379,39 +410,75 @@ export default function MembersPage() {
     }
   };
 
-  return (
-    <Stack spacing={2} sx={{ maxWidth: 640, mx: 'auto' }}>
-      <Box>
-        <Typography variant="h5" component="h1" fontWeight={800}>
+  const rowProps = (m: GroupMember): MemberRowProps => ({
+    member: m,
+    isMe: m.id === selectedUser?.id,
+    isAdminView: isAdmin,
+    isLastAdmin: adminCount <= 1,
+    busy: setRole.isPending,
+    onRoleChange: (role) => void changeRole(m, role),
+  });
+
+  const roleError = error && (
+    <Alert severity="error" role="alert">
+      {error}
+    </Alert>
+  );
+
+  const header = (
+    <Box component="header" sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+      {!isDesktop && (
+        <IconButton aria-label="Back to Today" onClick={() => navigate('/dashboard')} sx={{ width: 44, height: 44, ml: -1.25 }}>
+          <BackIcon />
+        </IconButton>
+      )}
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+        <Box component="span" sx={isDesktop ? { fontSize: 14, fontWeight: 600, color: COLORS.muted } : EYEBROW_SX}>
+          {isAdmin ? 'Manage group' : 'Your group'} · {members.length} {members.length === 1 ? 'member' : 'members'}
+        </Box>
+        <Typography component="h1" variant="h4" sx={{ fontSize: isDesktop ? 34 : 26 }}>
           {name}
         </Typography>
-        <Typography variant="body2" color="text.secondary">
-          {members.length} {members.length === 1 ? 'member' : 'members'}
-        </Typography>
       </Box>
+    </Box>
+  );
 
-      {isAdmin && invite_code && <InviteSection code={invite_code} />}
-      {isAdmin && <RequestsSection />}
+  if (isDesktop) {
+    return (
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+        {header}
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 3, alignItems: 'flex-start' }}>
+          <Box sx={{ flex: '3 1 520px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
+            {isAdmin && <RequestsSection desktop />}
+            <MembersTable members={members} rowProps={rowProps} />
+            {roleError}
+          </Box>
+          {isAdmin && invite_code && (
+            <Box sx={{ flex: '2 1 320px', minWidth: 0 }}>
+              <InviteSection code={invite_code} desktop />
+            </Box>
+          )}
+        </Box>
+      </Box>
+    );
+  }
 
-      <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}>
-        <Typography sx={sectionTitleSx}>Members</Typography>
-        {members.map((m) => (
-          <MemberRow
-            key={m.id}
-            member={m}
-            isMe={m.id === selectedUser?.id}
-            isAdminView={isAdmin}
-            isLastAdmin={adminCount <= 1}
-            busy={setRole.isPending}
-            onRoleChange={(role) => void changeRole(m, role)}
-          />
-        ))}
-        {error && (
-          <Alert severity="error" role="alert" sx={{ mt: 1.5 }}>
-            {error}
-          </Alert>
-        )}
-      </Paper>
-    </Stack>
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, pt: 1 }}>
+      {header}
+      {isAdmin && <RequestsSection desktop={false} />}
+      {isAdmin && invite_code && <InviteSection code={invite_code} desktop={false} />}
+      <Box component="section" aria-label="Members" sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+        <Typography component="h2" sx={{ ...SECTION_LABEL_SX, mx: 0.5 }}>
+          Members · {members.length}
+        </Typography>
+        <Box component="ul" sx={{ ...CARD_SX, listStyle: 'none', m: 0, p: 0, '& > li + li': { borderTop: `1px solid ${COLORS.divider}` } }}>
+          {members.map((m) => (
+            <MemberRow key={m.id} {...rowProps(m)} />
+          ))}
+        </Box>
+        {roleError}
+      </Box>
+    </Box>
   );
 }

@@ -1,28 +1,17 @@
 import React, { useState, useEffect } from 'react';
-import {
-  TextField,
-  Button,
-  Stack,
-  IconButton,
-  Typography,
-  CircularProgress,
-  Box,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  useTheme,
-} from '@mui/material';
-import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
-import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
-import { alpha } from '@mui/material/styles';
+import { Box, Button, ButtonBase, CircularProgress, IconButton, InputBase, TextField, Typography } from '@mui/material';
+import { format, parseISO } from 'date-fns';
 import { GoalWithProgress } from '../../types';
 import { useCreateProgress } from '../../hooks/useProgress';
 import { useToast } from '../Toast';
 import { getUnitsForCategory, convertUnit } from '../../constants/unitConversions';
 import { usePeriodContext } from '../../context/PeriodContext';
-import { formatDayLabel } from '../../utils/dates';
+import { fmtValue, getMonthlyLabel } from '../../utils/frequency';
+import { quickAmounts } from '../../utils/pace';
+import { COLORS, EYEBROW_SX, FONTS } from '../../theme/tokens';
 import BottomSheet from '../shared/BottomSheet';
-import { getMonthlyLabel } from '../../utils/frequency';
+import { SegmentedControl } from '../shared/ui';
+import { CloseIcon } from '../shell/icons';
 
 interface ProgressLogDialogProps {
   open: boolean;
@@ -30,72 +19,55 @@ interface ProgressLogDialogProps {
   goal: GoalWithProgress & { id: string };
 }
 
-// Quick value suggestions by unit
-const QUICK_VALUES: Record<string, number[]> = {
-  minutes: [15, 30, 45, 60],
-  mins: [15, 30, 45, 60],
-  hours: [0.5, 1, 1.5, 2],
-  km: [1, 2, 5, 10],
-  miles: [1, 2, 3, 5],
-  pages: [10, 20, 30, 50],
-  books: [1],
-  sessions: [1, 2, 3],
-};
+const round2 = (n: number) => Math.round(n * 100) / 100;
 
-function getQuickValues(unit: string): number[] {
-  const key = unit.toLowerCase();
-  return QUICK_VALUES[key] ?? [];
-}
-
+/** Log sheet: a big amount, preset chips, an optional note and one clear action. */
 export default function ProgressLogDialog({ open, onClose, goal }: ProgressLogDialogProps) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === 'dark';
   const { showToast } = useToast();
   const { selectedDay } = usePeriodContext();
-
-  const [value, setValue] = useState<string>('');
-  const [note, setNote] = useState<string>('');
-  const [error, setError] = useState<string>('');
-  const [logUnit, setLogUnit] = useState<string>(goal.unit);
-
+  const isMeasurement = goal.goal_type === 'measurement';
+  const categoryName = goal.category?.name ?? '';
   const availableUnits = goal.category ? getUnitsForCategory(goal.category.name) : [];
-  const quickValues = getQuickValues(logUnit);
+  const presets = quickAmounts(goal);
 
+  const initialValue = () => (isMeasurement ? String(goal.current_value) : presets[1] !== undefined ? String(presets[1]) : '');
+
+  const [value, setValue] = useState<string>(initialValue);
+  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+  const [logUnit, setLogUnit] = useState(goal.unit);
   const createProgress = useCreateProgress();
 
   useEffect(() => {
     if (open) {
-      setValue('');
+      setValue(initialValue());
       setNote('');
       setError('');
       setLogUnit(goal.unit);
     }
-  }, [open, goal.unit]);
+    // Reset only when the sheet opens or the goal changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, goal.id]);
 
-  const handleClose = () => {
-    setValue('');
-    setNote('');
-    setError('');
-    setLogUnit(goal.unit);
-    onClose();
-  };
+  const num = parseFloat(value);
+  const valid = !isNaN(num) && num > 0;
+  // Presets are in the goal's unit; only offer them while logging in that unit
+  const showPresets = presets.length > 0 && logUnit === goal.unit;
 
   const handleSubmit = async () => {
-    const num = parseFloat(value);
-    if (isNaN(num) || num <= 0) {
-      setError('Enter a valid positive number');
+    if (!valid) {
+      setError('Enter a positive number');
       return;
     }
     setError('');
 
     let submittedValue = num;
-    let loggedUnitPayload: string | undefined;
-    let loggedValuePayload: number | undefined;
-
+    let loggedUnit: string | undefined;
+    let loggedValue: number | undefined;
     if (logUnit !== goal.unit) {
-      submittedValue = convertUnit(num, logUnit, goal.unit, goal.category?.name ?? '');
-      loggedUnitPayload = logUnit;
-      loggedValuePayload = num;
+      submittedValue = convertUnit(num, logUnit, goal.unit, categoryName);
+      loggedUnit = logUnit;
+      loggedValue = num;
     }
 
     try {
@@ -104,170 +76,164 @@ export default function ProgressLogDialog({ open, onClose, goal }: ProgressLogDi
         value: submittedValue,
         logged_for: selectedDay,
         note: note.trim() || undefined,
-        logged_unit: loggedUnitPayload,
-        logged_value: loggedValuePayload,
+        logged_unit: loggedUnit,
+        logged_value: loggedValue,
       });
-      showToast({ message: goal.goal_type === 'measurement' ? 'Measurement logged!' : 'Progress logged! 🎉', severity: 'success' });
-      handleClose();
+      showToast({ message: isMeasurement ? 'Measurement saved' : 'Progress logged', severity: 'success' });
+      onClose();
     } catch {
-      showToast({ message: 'Failed to log progress. Try again.', severity: 'error' });
+      showToast({ message: 'Could not save. Try again.', severity: 'error' });
     }
   };
 
-  const displayTitle = goal.title || getMonthlyLabel(goal);
-
-  const content = (
-    <>
-      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pb: 1 }}>
-        <Box flex={1} mr={1} minWidth={0}>
-          <Typography variant="h6" fontWeight={800} noWrap sx={{ letterSpacing: '-0.02em', maxWidth: 260 }}>
-            {displayTitle}
-          </Typography>
-          <Typography variant="caption" color="text.secondary">
-            Logging for <strong>{formatDayLabel(selectedDay)}</strong>
-          </Typography>
-        </Box>
-        <IconButton size="small" onClick={handleClose} sx={{ color: 'text.secondary' }}>
-          <CloseRoundedIcon />
-        </IconButton>
-      </DialogTitle>
-
-      <DialogContent sx={{ pt: '12px !important' }}>
-        <Stack spacing={2.5}>
-          {/* Unit pills — above value input when multiple units available */}
-          {availableUnits.length > 1 && (
-            <Box display="flex" gap={1} flexWrap="wrap">
-              {availableUnits.map((u) => (
-                <Box
-                  key={u}
-                  onClick={() => setLogUnit(u)}
-                  sx={{
-                    px: 1.75,
-                    py: 0.6,
-                    borderRadius: '100px',
-                    border: '1.5px solid',
-                    borderColor: logUnit === u ? 'primary.main' : 'divider',
-                    cursor: 'pointer',
-                    fontSize: '0.82rem',
-                    fontWeight: logUnit === u ? 700 : 500,
-                    color: logUnit === u ? 'primary.main' : 'text.secondary',
-                    transition: 'all 0.15s ease',
-                    '&:active': { transform: 'scale(0.93)' },
-                  }}
-                >
-                  {u}
-                </Box>
-              ))}
-            </Box>
-          )}
-
-          {/* Full-width value input */}
-          <Box>
-            <TextField
-              label={goal.goal_type === 'measurement' ? `Current ${logUnit}` : `Value (${logUnit})`}
-              type="number"
-              value={value}
-              onChange={(e) => { setValue(e.target.value); if (error) setError(''); }}
-              error={!!error}
-              helperText={error}
-              autoFocus
-              inputProps={{
-                min: 0,
-                step: 'any',
-                style: { textAlign: 'center', fontSize: '2.2rem', fontWeight: 800, letterSpacing: '-0.03em', paddingTop: 18, paddingBottom: 18 },
-              }}
-              fullWidth
-              size="medium"
-              sx={{ '& .MuiOutlinedInput-root': { borderRadius: '16px' } }}
-            />
-
-            {/* Unit conversion helper */}
-            {logUnit !== goal.unit && value && !isNaN(parseFloat(value)) && parseFloat(value) > 0 && (
-              <Typography variant="caption" color="text.secondary" display="block" mt={0.75} textAlign="center">
-                = {convertUnit(parseFloat(value), logUnit, goal.unit, goal.category?.name ?? '').toFixed(2)} {goal.unit} stored
-              </Typography>
-            )}
-
-            {/* Measurement helper */}
-            {goal.goal_type === 'measurement' && goal.start_value != null && (
-              <Typography variant="caption" color="text.secondary" display="block" mt={0.5} textAlign="center">
-                Started at {goal.start_value} {goal.unit} · Goal: {goal.target_value} {goal.unit}
-              </Typography>
-            )}
-          </Box>
-
-          {/* Quick value pills */}
-          {quickValues.length > 0 && (
-            <Box>
-              <Typography variant="caption" color="text.secondary" fontWeight={600} display="block" mb={1} sx={{ textTransform: 'uppercase', letterSpacing: '0.07em', fontSize: '0.65rem' }}>
-                Quick add
-              </Typography>
-              <Box display="flex" gap={1} flexWrap="wrap">
-                {quickValues.map((qv) => (
-                  <Box
-                    key={qv}
-                    onClick={() => setValue(String(Number(value || 0) + qv))}
-                    sx={{
-                      px: 2,
-                      py: 0.75,
-                      borderRadius: '100px',
-                      border: '1.5px solid',
-                      borderColor: 'divider',
-                      cursor: 'pointer',
-                      fontSize: '0.82rem',
-                      fontWeight: 700,
-                      color: 'primary.main',
-                      bgcolor: isDark ? alpha('#6C5CE7', 0.1) : alpha('#6C5CE7', 0.06),
-                      transition: 'all 0.12s ease',
-                      '&:hover': { borderColor: 'primary.main', bgcolor: alpha('#6C5CE7', 0.12) },
-                      '&:active': { transform: 'scale(0.93)' },
-                    }}
-                  >
-                    +{qv}
-                  </Box>
-                ))}
-              </Box>
-            </Box>
-          )}
-
-          {/* Note */}
-          <TextField
-            label="Note (optional)"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            multiline
-            maxRows={3}
-            rows={2}
-            placeholder="Optional note…"
-            fullWidth
-            sx={{ '& .MuiOutlinedInput-root': { borderRadius: '16px' } }}
-          />
-        </Stack>
-      </DialogContent>
-
-      <DialogActions sx={{ px: 2.5, pb: 2.5, pt: 1.5 }}>
-        <Button
-          onClick={handleSubmit}
-          variant="contained"
-          fullWidth
-          size="large"
-          disabled={createProgress.isPending}
-          startIcon={
-            createProgress.isPending
-              ? <CircularProgress size={16} color="inherit" />
-              : <CheckRoundedIcon />
-          }
-          sx={{ py: 1.6, fontSize: '1rem', borderRadius: 3, minHeight: 54 }}
-        >
-          {goal.goal_type === 'measurement' ? 'Log Measurement' : 'Log Progress'}
-        </Button>
-      </DialogActions>
-    </>
-  );
+  const title = goal.title || getMonthlyLabel(goal);
+  const dayLabel = format(parseISO(selectedDay), 'EEE, MMM d');
+  const shown = valid ? fmtValue(round2(num)) : '0';
+  const cta = isMeasurement ? `Save ${shown} ${logUnit}` : `Log ${shown} ${logUnit}`;
 
   return (
-    <BottomSheet open={open} onClose={handleClose} maxWidth="xs">
-      {content}
+    <BottomSheet open={open} onClose={onClose} maxWidth="xs" ariaLabel={`${isMeasurement ? 'Log measurement' : 'Log progress'} for ${title}`}>
+      <Box sx={{ px: 2.5, pt: { xs: 1, md: 3 }, pb: 3.5, display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+        <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
+          <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' }}>
+            <Box component="span" sx={EYEBROW_SX}>
+              {goal.category ? `${goal.category.name} · ` : ''}for {dayLabel}
+            </Box>
+            <Typography component="h2" sx={{ fontSize: 18, fontWeight: 600 }}>
+              {title}
+            </Typography>
+          </Box>
+          <IconButton aria-label="Close" onClick={onClose} sx={{ mt: -0.5, mr: -1 }}>
+            <CloseIcon size={20} />
+          </IconButton>
+        </Box>
+
+        {availableUnits.length > 1 && (
+          <SegmentedControl
+            ariaLabel="Unit"
+            size="small"
+            options={availableUnits.map((u) => ({ value: u, label: u }))}
+            value={logUnit}
+            onChange={(u) => {
+              setLogUnit(u);
+              setValue('');
+            }}
+            sx={{ alignSelf: 'center' }}
+          />
+        )}
+
+        <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'center', gap: 1 }}>
+          {!isMeasurement && (
+            <Box component="span" aria-hidden="true" sx={{ fontFamily: FONTS.display, fontSize: 56, fontWeight: 600, lineHeight: 1 }}>
+              +
+            </Box>
+          )}
+          <InputBase
+            value={value}
+            onChange={(e) => {
+              setValue(e.target.value);
+              if (error) setError('');
+            }}
+            inputProps={{
+              'aria-label': isMeasurement ? `Current ${logUnit}` : `Amount (${logUnit})`,
+              inputMode: 'decimal',
+              type: 'number',
+              step: 'any',
+              min: 0,
+            }}
+            autoFocus
+            placeholder="0"
+            sx={{
+              width: `${Math.max(2, value.length + 1)}ch`,
+              maxWidth: 220,
+              '& input': {
+                p: 0,
+                textAlign: 'center',
+                fontFamily: FONTS.display,
+                fontSize: 56,
+                fontWeight: 600,
+                letterSpacing: '-0.03em',
+                lineHeight: 1,
+                MozAppearance: 'textfield',
+                '&::-webkit-outer-spin-button, &::-webkit-inner-spin-button': { WebkitAppearance: 'none', m: 0 },
+              },
+            }}
+          />
+          <Box component="span" sx={{ fontSize: 17, fontWeight: 600, color: COLORS.muted }}>
+            {logUnit}
+          </Box>
+        </Box>
+        {error && (
+          <Typography role="alert" sx={{ mt: -1.5, textAlign: 'center', fontSize: 13, color: COLORS.pace.behind }}>
+            {error}
+          </Typography>
+        )}
+        {logUnit !== goal.unit && valid && (
+          <Typography sx={{ mt: -1.5, textAlign: 'center', fontSize: 12, color: COLORS.muted }}>
+            Saved as {fmtValue(round2(convertUnit(num, logUnit, goal.unit, categoryName)))} {goal.unit}
+          </Typography>
+        )}
+
+        {showPresets && (
+          <Box sx={{ display: 'flex', gap: 1, justifyContent: 'center', flexWrap: 'wrap' }}>
+            {presets.map((p) => {
+              const selected = !isMeasurement && valid && round2(num) === p;
+              const label = isMeasurement ? `${p > 0 ? '+' : '−'}${fmtValue(Math.abs(p))}` : `+${fmtValue(p)}`;
+              return (
+                <ButtonBase
+                  key={p}
+                  aria-label={isMeasurement ? `${p > 0 ? 'Up' : 'Down'} ${fmtValue(Math.abs(p))} ${goal.unit}` : `${fmtValue(p)} ${goal.unit}`}
+                  aria-pressed={isMeasurement ? undefined : selected}
+                  onClick={() =>
+                    setValue(String(isMeasurement ? round2((valid ? num : goal.current_value) + p) : p))
+                  }
+                  sx={{
+                    minWidth: 72,
+                    height: 44,
+                    px: 2,
+                    borderRadius: '999px',
+                    border: `1px solid ${selected ? COLORS.ink : COLORS.control}`,
+                    bgcolor: selected ? COLORS.ink : COLORS.surface,
+                    color: selected ? '#FFFFFF' : COLORS.ink,
+                    fontFamily: FONTS.body,
+                    fontSize: 15,
+                    fontWeight: 600,
+                  }}
+                >
+                  {label}
+                </ButtonBase>
+              );
+            })}
+          </Box>
+        )}
+
+        {isMeasurement && goal.start_value != null && (
+          <Typography sx={{ mt: -1, textAlign: 'center', fontSize: 12, color: COLORS.muted }}>
+            Started at {fmtValue(goal.start_value)} {goal.unit} · goal {fmtValue(goal.target_value)} {goal.unit}
+          </Typography>
+        )}
+
+        <TextField
+          label="Note (optional)"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="e.g. Surah Al-Kahf after Fajr"
+          fullWidth
+          InputLabelProps={{ shrink: true }}
+          sx={{ '& .MuiOutlinedInput-root': { bgcolor: COLORS.inputBg } }}
+        />
+
+        <Button
+          variant="contained"
+          size="large"
+          fullWidth
+          onClick={handleSubmit}
+          disabled={createProgress.isPending}
+          startIcon={createProgress.isPending ? <CircularProgress size={16} color="inherit" /> : undefined}
+        >
+          {cta}
+        </Button>
+      </Box>
     </BottomSheet>
   );
 }

@@ -1,25 +1,23 @@
 import React from 'react';
-import {
-  Drawer,
-  Dialog,
-  Box,
-  useMediaQuery,
-  useTheme,
-} from '@mui/material';
+import { Drawer, Dialog, Box } from '@mui/material';
+import { COLORS } from '../../theme/tokens';
+import { useIsDesktop } from '../shell/shell';
 
 interface BottomSheetProps {
   open: boolean;
   onClose: () => void;
   children: React.ReactNode;
-  /** Max height on mobile as vh (0–100). Default 92 */
+  /** Max height on phones as vh (0–100). Default 92 */
   maxHeightVh?: number;
   /** Desktop dialog max width. Default 'sm' */
   maxWidth?: 'xs' | 'sm' | 'md';
+  /** Accessible name for the sheet */
+  ariaLabel?: string;
 }
 
 /**
- * Renders as a bottom-sheet Drawer on mobile and a centered Dialog on desktop.
- * Provides the drag handle bar automatically on mobile.
+ * A bottom sheet on phones (with a drag handle) and a centred dialog on desktop,
+ * matching the app shell's breakpoint.
  */
 export default function BottomSheet({
   open,
@@ -27,51 +25,39 @@ export default function BottomSheet({
   children,
   maxHeightVh = 92,
   maxWidth = 'sm',
+  ariaLabel,
 }: BottomSheetProps) {
-  const theme = useTheme();
-  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
+  const isDesktop = useIsDesktop();
 
-  if (isMobile) {
+  if (!isDesktop) {
     return (
       <Drawer
         anchor="bottom"
         open={open}
         onClose={onClose}
         PaperProps={{
+          role: 'dialog',
+          'aria-label': ariaLabel,
           sx: {
             borderTopLeftRadius: 28,
             borderTopRightRadius: 28,
             maxHeight: `${maxHeightVh}vh`,
+            maxWidth: 560,
+            mx: 'auto',
             pb: 'env(safe-area-inset-bottom, 0px)',
-            overflow: 'visible',
           },
         }}
       >
-        {/* Drag handle */}
-        <Box display="flex" justifyContent="center" pt={1.25} pb={0.5} flexShrink={0}>
-          <Box
-            sx={{
-              width: 40,
-              height: 4,
-              borderRadius: 2,
-              bgcolor: 'divider',
-            }}
-          />
+        <Box display="flex" justifyContent="center" pt={1.5} pb={0.5} flexShrink={0}>
+          <Box sx={{ width: 40, height: 4, borderRadius: 2, bgcolor: COLORS.control }} />
         </Box>
-        <Box sx={{ overflow: 'auto', flex: 1 }}>
-          {children}
-        </Box>
+        <Box sx={{ overflow: 'auto', flex: 1 }}>{children}</Box>
       </Drawer>
     );
   }
 
   return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      maxWidth={maxWidth}
-      fullWidth
-    >
+    <Dialog open={open} onClose={onClose} maxWidth={maxWidth} fullWidth aria-label={ariaLabel}>
       {children}
     </Dialog>
   );

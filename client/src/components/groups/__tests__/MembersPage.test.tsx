@@ -2,6 +2,7 @@ import React from 'react';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 import type { GroupDetail, JoinRequests } from '../../../api/groups';
 
@@ -51,7 +52,9 @@ function renderPage() {
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MembersPage />
+      <MemoryRouter>
+        <MembersPage />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -142,7 +145,7 @@ describe('MembersPage as an admin', () => {
   it('regenerates the invite code only after confirming', async () => {
     regenerateInviteCode.mockResolvedValue('NEWCODE9');
     renderPage();
-    await userEvent.click(await screen.findByRole('button', { name: 'Regenerate' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'New link' }));
     expect(regenerateInviteCode).not.toHaveBeenCalled();
     expect(screen.getByText(/current link and code stop working/i)).toBeInTheDocument();
 

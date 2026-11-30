@@ -58,7 +58,7 @@ export default function ClaimPage() {
             variant="contained"
             size="large"
             onClick={() => navigate('/')}
-            sx={{ py: 1.5, fontWeight: 800, borderRadius: 3, bgcolor: '#fff', color: '#6C5CE7' }}
+           
           >
             Back to the start
           </Button>
@@ -73,7 +73,7 @@ export default function ClaimPage() {
         title="Claim your profile"
         subtitle={signedIn ? 'Linking your profile…' : undefined}
       >
-        <CircularProgress sx={{ color: '#fff' }} />
+        <CircularProgress />
       </AuthShell>
     );
   }

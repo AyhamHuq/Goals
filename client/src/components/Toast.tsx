@@ -1,10 +1,6 @@
 import React, { createContext, useContext, useState, useCallback } from 'react';
-import { Snackbar, Box, Typography, useTheme } from '@mui/material';
-import CheckCircleRoundedIcon from '@mui/icons-material/CheckCircleRounded';
-import ErrorRoundedIcon from '@mui/icons-material/ErrorRounded';
-import InfoRoundedIcon from '@mui/icons-material/InfoRounded';
-import WarningRoundedIcon from '@mui/icons-material/WarningRounded';
-import { alpha } from '@mui/material/styles';
+import { Snackbar, Box, Typography } from '@mui/material';
+import { COLORS } from '../theme/tokens';
 
 type Severity = 'success' | 'error' | 'info' | 'warning';
 
@@ -20,61 +16,34 @@ interface ToastContextValue {
 
 const ToastContext = createContext<ToastContextValue>({ showToast: () => {} });
 
-const TOAST_ICONS: Record<Severity, React.ReactNode> = {
-  success: <CheckCircleRoundedIcon sx={{ fontSize: 18 }} />,
-  error: <ErrorRoundedIcon sx={{ fontSize: 18 }} />,
-  info: <InfoRoundedIcon sx={{ fontSize: 18 }} />,
-  warning: <WarningRoundedIcon sx={{ fontSize: 18 }} />,
-};
-
-const TOAST_COLORS: Record<Severity, string> = {
-  success: '#00C9A7',
-  error: '#EF5350',
-  info: '#6C5CE7',
-  warning: '#FFB830',
+/** Small dot that tells the kinds of message apart on the ink pill. */
+const TOAST_DOT: Record<Severity, string> = {
+  success: COLORS.successTint.dot,
+  error: '#F4A582',
+  info: '#FFFFFF',
+  warning: '#F2C46D',
 };
 
 function CustomToast({ message, severity = 'success', onClose }: ToastOptions & { onClose: () => void }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === 'dark';
-  const color = TOAST_COLORS[severity];
-  const icon = TOAST_ICONS[severity];
-
   return (
     <Box
+      onClick={onClose}
       sx={{
         display: 'flex',
         alignItems: 'center',
         gap: 1.25,
         px: 2,
         py: 1.25,
-        borderRadius: '100px',
-        background: isDark
-          ? `rgba(20, 20, 30, 0.95)`
-          : `rgba(255, 255, 255, 0.97)`,
-        backdropFilter: 'blur(20px)',
-        WebkitBackdropFilter: 'blur(20px)',
-        border: `1px solid ${alpha(color, 0.25)}`,
-        borderLeft: `3px solid ${color}`,
-        boxShadow: `0 8px 32px rgba(0,0,0,${isDark ? 0.5 : 0.12}), 0 0 0 1px ${alpha(color, 0.08)}`,
-        maxWidth: 320,
+        borderRadius: '999px',
+        bgcolor: COLORS.ink,
+        color: '#FFFFFF',
+        boxShadow: '0 8px 24px rgba(59,56,51,0.25)',
+        maxWidth: 340,
         cursor: 'pointer',
-        animation: 'slideInTop 250ms cubic-bezier(0.2,0.8,0.2,1) both',
-        '@keyframes slideInTop': {
-          from: { opacity: 0, transform: 'translateY(-16px) scale(0.96)' },
-          to: { opacity: 1, transform: 'translateY(0) scale(1)' },
-        },
       }}
-      onClick={onClose}
     >
-      <Box sx={{ color, flexShrink: 0, display: 'flex' }}>
-        {icon}
-      </Box>
-      <Typography
-        variant="body2"
-        fontWeight={600}
-        sx={{ color: isDark ? 'rgba(255,255,255,0.9)' : '#1A1A2E', letterSpacing: '-0.01em', lineHeight: 1.35 }}
-      >
+      <Box component="span" aria-hidden="true" sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: TOAST_DOT[severity], flexShrink: 0 }} />
+      <Typography component="span" sx={{ fontSize: 14, fontWeight: 600, lineHeight: 1.35 }}>
         {message}
       </Typography>
     </Box>

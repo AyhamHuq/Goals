@@ -1,59 +1,91 @@
-import React, { useState } from 'react';
-import { Outlet, useLocation } from 'react-router-dom';
-import { Box, Fade, useMediaQuery, useTheme } from '@mui/material';
-import TopAppBar from './TopAppBar';
-import BottomNav from './BottomNav';
+import React, { useMemo, useState } from 'react';
+import { Outlet, useLocation, useSearchParams } from 'react-router-dom';
+import { Box } from '@mui/material';
 import GoalFormDialog from './goals/GoalFormDialog';
+import NotificationSettings from './NotificationSettings';
+import SideNav from './shell/SideNav';
+import BottomTabs, { BOTTOM_TABS_HEIGHT } from './shell/BottomTabs';
+import ProfileSheet from './shell/ProfileSheet';
+import { ShellActions, useIsDesktop } from './shell/shell';
 import { useUserContext } from '../context/UserContext';
 import { usePeriodContext } from '../context/PeriodContext';
+import { COLORS } from '../theme/tokens';
+
+/** Max width of the phone layout's column, so tablets get a comfortable centred page. */
+const PHONE_COLUMN = 560;
 
 export default function Layout() {
-  const theme = useTheme();
-  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
-  const isDark = theme.palette.mode === 'dark';
+  const isDesktop = useIsDesktop();
   const { selectedUser } = useUserContext();
   const { periodKey } = usePeriodContext();
   const location = useLocation();
-  const [addGoalOpen, setAddGoalOpen] = useState(false);
+  const [searchParams] = useSearchParams();
+  const [newGoalOpen, setNewGoalOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+
+  const actions = useMemo<ShellActions>(
+    () => ({
+      openNewGoal: () => setNewGoalOpen(true),
+      openProfile: () => setProfileOpen(true),
+      openNotifications: () => setNotificationsOpen(true),
+    }),
+    [],
+  );
+
+  // Full-screen goal detail and the members page have their own back button instead of tabs
+  const goalDetailOpen = location.pathname === '/dashboard' && searchParams.has('goal');
+  const showTabs = !isDesktop && !goalDetailOpen && location.pathname !== '/members';
 
   return (
-    <Box
-      sx={{
-        display: 'flex',
-        flexDirection: 'column',
-        minHeight: '100vh',
-        bgcolor: 'background.default',
-        // Subtle gradient overlay on the background
-        background: isDark
-          ? 'radial-gradient(ellipse at 10% 0%, rgba(108,92,231,0.08) 0%, transparent 50%), radial-gradient(ellipse at 90% 100%, rgba(255,107,107,0.05) 0%, transparent 50%)'
-          : 'radial-gradient(ellipse at 10% 0%, rgba(108,92,231,0.05) 0%, transparent 50%), radial-gradient(ellipse at 90% 100%, rgba(255,107,107,0.03) 0%, transparent 50%)',
-      }}
-    >
-      <TopAppBar />
-      <Fade key={location.pathname} in timeout={160}>
-        <Box
-          component="main"
-          sx={{
-            flex: 1,
-            p: { xs: 1.5, sm: 3 },
-            pb: isMobile
-              ? 'calc(76px + env(safe-area-inset-bottom, 0px))'
-              : { xs: 1.5, sm: 3 },
-            pl: { xs: 'max(12px, calc(12px + env(safe-area-inset-left, 0px)))', sm: 3 },
-            pr: { xs: 'max(12px, calc(12px + env(safe-area-inset-right, 0px)))', sm: 3 },
-          }}
-        >
-          <Outlet />
-        </Box>
-      </Fade>
-      <BottomNav onAddGoal={() => setAddGoalOpen(true)} />
+    <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: COLORS.bg }}>
+      {isDesktop && <SideNav onOpenNotifications={actions.openNotifications} />}
+
+      <Box
+        component="main"
+        sx={
+          isDesktop
+            ? { flex: 1, minWidth: 0, px: 5, pt: 4, pb: 5 }
+            : {
+                flex: 1,
+                minWidth: 0,
+                width: '100%',
+                maxWidth: PHONE_COLUMN,
+                mx: 'auto',
+                boxSizing: 'border-box',
+                pt: 'calc(20px + env(safe-area-inset-top, 0px))',
+                pl: 'max(20px, env(safe-area-inset-left, 0px))',
+                pr: 'max(20px, env(safe-area-inset-right, 0px))',
+                pb: showTabs ? `calc(${BOTTOM_TABS_HEIGHT + 24}px + env(safe-area-inset-bottom, 0px))` : 4,
+              }
+        }
+      >
+        <Outlet context={actions} />
+      </Box>
+
+      {showTabs && <BottomTabs />}
+
       {selectedUser && (
-        <GoalFormDialog
-          open={addGoalOpen}
-          onClose={() => setAddGoalOpen(false)}
-          userId={selectedUser.id}
-          periodKey={periodKey}
-        />
+        <>
+          <GoalFormDialog
+            open={newGoalOpen}
+            onClose={() => setNewGoalOpen(false)}
+            userId={selectedUser.id}
+            periodKey={periodKey}
+          />
+          <NotificationSettings
+            open={notificationsOpen}
+            onClose={() => setNotificationsOpen(false)}
+            user={selectedUser}
+          />
+          {!isDesktop && (
+            <ProfileSheet
+              open={profileOpen}
+              onClose={() => setProfileOpen(false)}
+              onOpenNotifications={actions.openNotifications}
+            />
+          )}
+        </>
       )}
     </Box>
   );

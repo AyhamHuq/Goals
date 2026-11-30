@@ -1,235 +1,161 @@
 import { createTheme, alpha } from '@mui/material/styles';
+import { COLORS, FONTS, RADII } from './tokens';
 
 export { alpha };
 
-export function createAppTheme(mode: 'light' | 'dark') {
-  const isDark = mode === 'dark';
-
+/** The app's only theme: light, flat cards on a warm grey ground (see tokens.ts). */
+export function createAppTheme() {
   return createTheme({
     palette: {
-      mode,
-      primary: {
-        main: '#6C5CE7',
-        light: '#A29BFE',
-        dark: '#4834D4',
-        contrastText: '#ffffff',
-      },
-      secondary: {
-        main: '#FF6B6B',
-        light: '#FF9F9F',
-        dark: '#E84343',
-        contrastText: '#ffffff',
-      },
-      success: {
-        main: '#00C9A7',
-        light: '#55EFC4',
-        dark: '#00A887',
-      },
-      warning: {
-        main: '#FFB830',
-        light: '#FFEAA7',
-        dark: '#E09B00',
-      },
-      error: {
-        main: '#EF5350',
-        light: '#FF7675',
-        dark: '#C62828',
-      },
-      background: isDark
-        ? { default: '#0F0F14', paper: '#1A1A24' }
-        : { default: '#F7F7FB', paper: '#FFFFFF' },
-      text: isDark
-        ? { primary: '#F0F0F8', secondary: '#9B9BB8' }
-        : { primary: '#1A1A2E', secondary: '#6B7280' },
-      divider: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.07)',
+      mode: 'light',
+      primary: { main: COLORS.ink, dark: COLORS.inkHover, light: COLORS.muted, contrastText: '#FFFFFF' },
+      secondary: { main: COLORS.muted, contrastText: '#FFFFFF' },
+      success: { main: COLORS.pace.on, light: COLORS.successTint.bg, dark: COLORS.successTint.fg, contrastText: '#FFFFFF' },
+      warning: { main: COLORS.pace.close, light: COLORS.streak.bg, dark: COLORS.streak.fg, contrastText: '#FFFFFF' },
+      error: { main: COLORS.pace.behind, light: COLORS.cheer.bg, dark: COLORS.danger, contrastText: '#FFFFFF' },
+      info: { main: COLORS.link, light: COLORS.info.bg, dark: COLORS.info.fg, contrastText: '#FFFFFF' },
+      background: { default: COLORS.bg, paper: COLORS.surface },
+      text: { primary: COLORS.ink, secondary: COLORS.muted, disabled: COLORS.faint },
+      divider: COLORS.border,
+      action: { hover: alpha(COLORS.ink, 0.04), selected: alpha(COLORS.ink, 0.08) },
     },
 
     typography: {
-      fontFamily: '"Inter", "Roboto", "Helvetica", "Arial", sans-serif',
-      h4: { fontWeight: 800, letterSpacing: '-0.03em' },
-      h5: { fontWeight: 800, letterSpacing: '-0.02em' },
-      h6: { fontWeight: 700, letterSpacing: '-0.01em' },
-      subtitle1: { fontWeight: 700 },
+      fontFamily: FONTS.body,
+      h1: { fontFamily: FONTS.display, fontWeight: 600, letterSpacing: '-0.02em' },
+      h2: { fontFamily: FONTS.display, fontWeight: 600, letterSpacing: '-0.02em' },
+      h3: { fontFamily: FONTS.display, fontWeight: 600, letterSpacing: '-0.02em' },
+      h4: { fontFamily: FONTS.display, fontWeight: 600, letterSpacing: '-0.02em', fontSize: '1.875rem', lineHeight: 1.1 },
+      h5: { fontFamily: FONTS.display, fontWeight: 600, letterSpacing: '-0.02em', fontSize: '1.5rem' },
+      h6: { fontWeight: 600, fontSize: '1.125rem', letterSpacing: 0 },
+      subtitle1: { fontWeight: 600 },
       subtitle2: { fontWeight: 600 },
-      body1: { fontWeight: 400 },
-      body2: { fontWeight: 400, color: isDark ? '#9B9BB8' : '#6B7280' },
+      body2: { color: COLORS.muted },
       caption: { fontWeight: 500 },
-      button: { fontWeight: 700, letterSpacing: '0' },
+      button: { fontWeight: 600, letterSpacing: 0, textTransform: 'none' },
     },
 
-    shape: { borderRadius: 16 },
+    shape: { borderRadius: 14 },
 
     components: {
       MuiCssBaseline: {
-        styleOverrides: `
-          @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
-          * { -webkit-tap-highlight-color: transparent; }
-          html { scroll-behavior: smooth; }
-        `,
+        styleOverrides: {
+          '*': { WebkitTapHighlightColor: 'transparent' },
+          body: { backgroundColor: COLORS.bg, color: COLORS.ink },
+          a: { color: COLORS.link },
+          'a:hover': { color: COLORS.info.fg },
+        },
+      },
+
+      MuiPaper: {
+        styleOverrides: { root: { backgroundImage: 'none' } },
       },
 
       MuiCard: {
+        defaultProps: { elevation: 0 },
         styleOverrides: {
           root: {
-            backgroundImage: 'none',
-            boxShadow: isDark
-              ? '0 2px 8px rgba(0,0,0,0.3), 0 8px 24px rgba(0,0,0,0.2)'
-              : '0 1px 4px rgba(0,0,0,0.04), 0 8px 20px rgba(0,0,0,0.05)',
-            border: `1px solid ${isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)'}`,
-            borderRadius: 16,
-            transition: 'box-shadow 0.25s ease, transform 0.18s ease',
-            '&:hover': {
-              boxShadow: isDark
-                ? '0 4px 16px rgba(108,92,231,0.2), 0 12px 32px rgba(0,0,0,0.3)'
-                : '0 4px 16px rgba(108,92,231,0.12), 0 12px 32px rgba(0,0,0,0.07)',
-            },
+            border: `1px solid ${COLORS.border}`,
+            borderRadius: RADII.card,
+            boxShadow: 'none',
           },
         },
       },
 
       MuiButton: {
+        defaultProps: { disableElevation: true },
         styleOverrides: {
           root: {
-            textTransform: 'none',
-            fontWeight: 700,
-            borderRadius: 12,
-            letterSpacing: '0',
-            '&:active': {
-              transform: 'scale(0.97)',
-              transition: 'transform 0.1s cubic-bezier(0.2, 0.8, 0.2, 1)',
-            },
+            borderRadius: RADII.pill,
+            minHeight: 44,
+            paddingLeft: 18,
+            paddingRight: 18,
+            fontWeight: 600,
           },
+          sizeSmall: { minHeight: 36, paddingLeft: 14, paddingRight: 14, fontSize: 13 },
+          sizeLarge: { minHeight: 52, fontSize: 16 },
           containedPrimary: {
-            background: 'linear-gradient(135deg, #6C5CE7 0%, #A29BFE 100%)',
-            boxShadow: '0 4px 14px rgba(108,92,231,0.4)',
-            '&:hover': {
-              background: 'linear-gradient(135deg, #4834D4 0%, #6C5CE7 100%)',
-              boxShadow: '0 6px 20px rgba(108,92,231,0.5)',
-            },
-            '&:disabled': {
-              background: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)',
-              boxShadow: 'none',
-            },
+            '&:hover': { backgroundColor: COLORS.inkHover },
+            '&.Mui-disabled': { backgroundColor: COLORS.track, color: COLORS.faint },
           },
-          containedSuccess: {
-            background: 'linear-gradient(135deg, #00C9A7 0%, #55EFC4 100%)',
-            color: '#fff',
-            boxShadow: '0 4px 14px rgba(0,201,167,0.35)',
-            '&:hover': {
-              background: 'linear-gradient(135deg, #00A887 0%, #00C9A7 100%)',
-              boxShadow: '0 6px 20px rgba(0,201,167,0.45)',
-            },
+          outlined: {
+            borderColor: COLORS.control,
+            backgroundColor: COLORS.surface,
+            color: COLORS.ink,
+            '&:hover': { borderColor: COLORS.ink, backgroundColor: COLORS.surface },
           },
-          sizeLarge: {
-            padding: '14px 28px',
-            fontSize: '1rem',
-            borderRadius: 14,
-          },
-          sizeMedium: {
-            padding: '10px 20px',
-          },
+          text: { color: COLORS.ink },
         },
+      },
+
+      MuiIconButton: {
+        styleOverrides: { root: { color: COLORS.ink } },
       },
 
       MuiLinearProgress: {
         styleOverrides: {
-          root: { borderRadius: 8, height: 6, backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.07)' },
-          bar: { borderRadius: 8 },
+          root: { borderRadius: 4, height: 8, backgroundColor: COLORS.track },
+          bar: { borderRadius: 4 },
         },
       },
 
       MuiChip: {
         styleOverrides: {
-          root: {
-            fontWeight: 600,
-            fontSize: '0.75rem',
-            borderRadius: 8,
-          },
+          root: { fontWeight: 600, fontSize: 13, borderRadius: RADII.pill },
         },
       },
 
       MuiDialog: {
         styleOverrides: {
-          paper: {
-            borderRadius: 24,
-            backgroundImage: 'none',
-            boxShadow: isDark
-              ? '0 24px 64px rgba(0,0,0,0.6)'
-              : '0 24px 64px rgba(0,0,0,0.15)',
-          },
+          paper: { borderRadius: 24, boxShadow: '0 24px 64px rgba(59,56,51,0.18)' },
         },
       },
 
+      MuiDialogTitle: {
+        styleOverrides: { root: { fontWeight: 600, fontSize: 18 } },
+      },
+
       MuiDrawer: {
+        styleOverrides: { paper: { backgroundImage: 'none' } },
+      },
+
+      MuiBackdrop: {
         styleOverrides: {
-          paper: {
-            backgroundImage: 'none',
-          },
+          root: { '&:not(.MuiBackdrop-invisible)': { backgroundColor: 'rgba(59,56,51,0.32)' } },
         },
       },
 
       MuiTextField: {
-        defaultProps: { variant: 'outlined', size: 'small' },
-        styleOverrides: {
-          root: {
-            '& .MuiOutlinedInput-root': {
-              borderRadius: 12,
-            },
-          },
-        },
+        defaultProps: { variant: 'outlined' },
       },
 
       MuiOutlinedInput: {
         styleOverrides: {
-          root: { borderRadius: 12 },
-        },
-      },
-
-      MuiAppBar: {
-        styleOverrides: {
           root: {
-            backgroundImage: 'none',
-            background: isDark ? 'rgba(15,15,20,0.85)' : 'rgba(255,255,255,0.82)',
-            backdropFilter: 'blur(20px) saturate(180%)',
-            WebkitBackdropFilter: 'blur(20px) saturate(180%)',
-            color: isDark ? '#F0F0F8' : '#1A1A2E',
-            boxShadow: `0 1px 0 ${isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.07)'}`,
+            borderRadius: RADII.input,
+            backgroundColor: COLORS.surface,
+            '& .MuiOutlinedInput-notchedOutline': { borderColor: COLORS.control },
+            '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: COLORS.muted },
+            '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: COLORS.ink, borderWidth: 2 },
           },
         },
       },
 
-      MuiBottomNavigation: {
-        styleOverrides: {
-          root: {
-            height: 60,
-            background: isDark ? 'rgba(15,15,20,0.85)' : 'rgba(255,255,255,0.82)',
-            backdropFilter: 'blur(20px) saturate(180%)',
-            WebkitBackdropFilter: 'blur(20px) saturate(180%)',
-          },
-        },
+      MuiInputLabel: {
+        styleOverrides: { root: { '&.Mui-focused': { color: COLORS.ink } } },
       },
 
-      MuiBottomNavigationAction: {
-        styleOverrides: {
-          root: {
-            minWidth: 56,
-            color: isDark ? 'rgba(255,255,255,0.4)' : 'rgba(0,0,0,0.35)',
-            '&.Mui-selected': {
-              color: '#6C5CE7',
-            },
-            '& .MuiBottomNavigationAction-label': {
-              fontSize: '0.68rem',
-              fontWeight: 600,
-            },
-          },
-        },
+      MuiTabs: {
+        styleOverrides: { indicator: { backgroundColor: COLORS.ink } },
       },
 
-      MuiIconButton: {
+      MuiTab: {
         styleOverrides: {
           root: {
-            borderRadius: 10,
-            '&:active': { transform: 'scale(0.92)' },
+            textTransform: 'none',
+            fontWeight: 600,
+            color: COLORS.muted,
+            '&.Mui-selected': { color: COLORS.ink },
           },
         },
       },
@@ -238,26 +164,35 @@ export function createAppTheme(mode: 'light' | 'dark') {
         styleOverrides: {
           switchBase: {
             '&.Mui-checked': {
-              color: '#6C5CE7',
-              '& + .MuiSwitch-track': { backgroundColor: '#6C5CE7' },
+              color: '#FFFFFF',
+              '& + .MuiSwitch-track': { backgroundColor: COLORS.pace.on, opacity: 1 },
             },
           },
         },
       },
 
       MuiAvatar: {
-        styleOverrides: {
-          root: { fontWeight: 700 },
-        },
+        styleOverrides: { root: { fontWeight: 700, color: '#FFFFFF' } },
+      },
+
+      MuiAlert: {
+        styleOverrides: { root: { borderRadius: RADII.input } },
       },
 
       MuiListItemButton: {
-        styleOverrides: {
-          root: {
-            borderRadius: 10,
-            '&:active': { transform: 'scale(0.98)' },
-          },
-        },
+        styleOverrides: { root: { borderRadius: 12 } },
+      },
+
+      MuiSkeleton: {
+        styleOverrides: { root: { backgroundColor: COLORS.track } },
+      },
+
+      MuiTooltip: {
+        styleOverrides: { tooltip: { backgroundColor: COLORS.ink, fontSize: 12 } },
+      },
+
+      MuiSnackbarContent: {
+        styleOverrides: { root: { backgroundColor: COLORS.ink, borderRadius: RADII.input } },
       },
     },
   });

@@ -1,16 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import {
-  Alert,
-  Box,
-  Button,
-  Divider,
-  Paper,
-  Tab,
-  Tabs,
-  TextField,
-  Typography,
-} from '@mui/material';
-import GoogleIcon from '@mui/icons-material/Google';
+import { Alert, Box, Button, Divider, TextField, Typography } from '@mui/material';
 import AuthShell from './AuthShell';
 import DemoAccountPicker from './DemoAccountPicker';
 import ForgotPasswordScreen from './ForgotPasswordScreen';
@@ -18,6 +7,12 @@ import { takeOAuthError } from './oauthErrors';
 import { COLORS } from '../../theme/tokens';
 import { authClient } from '../../lib/authClient';
 import { DemoAccount, getAuthConfig } from '../../api/auth';
+import { SegmentedControl } from '../shared/ui';
+import { GoogleIcon } from '../shell/icons';
+import { useIsDesktop } from '../shell/shell';
+
+const DEFAULT_TITLE = 'Family Goals';
+const DEFAULT_SUBTITLE = 'Track what matters, together.';
 
 type Mode = 'signin' | 'signup';
 
@@ -37,14 +32,15 @@ interface AuthScreenProps {
 }
 
 export default function AuthScreen({
-  title = 'Family Goals',
-  subtitle = 'Track what matters, together.',
+  title = DEFAULT_TITLE,
+  subtitle = DEFAULT_SUBTITLE,
   callbackURL = '/',
   defaultMode = 'signin',
   showDemoAccounts = true,
   onSuccess,
   notice,
 }: AuthScreenProps) {
+  const isDesktop = useIsDesktop();
   const [mode, setMode] = useState<Mode>(defaultMode);
   const [forgotOpen, setForgotOpen] = useState(false);
   const [passwordReset, setPasswordReset] = useState(false);
@@ -145,7 +141,7 @@ export default function AuthScreen({
     }
   };
 
-  const switchMode = (_: React.SyntheticEvent, value: Mode) => {
+  const switchMode = (value: Mode) => {
     setMode(value);
     setError(null);
   };
@@ -154,33 +150,28 @@ export default function AuthScreen({
     return <ForgotPasswordScreen passwordReset={passwordReset} onBack={() => setForgotOpen(false)} />;
   }
 
+  // The desktop hero already carries the brand line, so the form gets a plainer greeting
+  const usesDefaults = title === DEFAULT_TITLE && subtitle === DEFAULT_SUBTITLE;
+  const shownTitle = isDesktop && usesDefaults ? (isSignUp ? 'Create your account' : 'Welcome back') : title;
+  const shownSubtitle =
+    isDesktop && usesDefaults ? (isSignUp ? 'Then start a group or join your family’s.' : "Sign in to see today's goals.") : subtitle;
+
   return (
-    <AuthShell title={title} subtitle={subtitle}>
-      <Paper
-        elevation={0}
-        sx={{
-          width: '100%',
-          borderRadius: 4,
-          overflow: 'hidden',
-          boxShadow: '0 12px 40px rgba(0,0,0,0.25)',
-        }}
-      >
-        <Tabs
+    <AuthShell title={shownTitle} subtitle={shownSubtitle}>
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+        <SegmentedControl<Mode>
+          ariaLabel="Sign in or create account"
+          fullWidth
+          options={[
+            { value: 'signin', label: 'Sign in' },
+            { value: 'signup', label: 'Create account' },
+          ]}
           value={mode}
           onChange={switchMode}
-          variant="fullWidth"
-          aria-label="Sign in or create account"
-        >
-          <Tab value="signin" label="Sign in" sx={{ minHeight: 52, fontWeight: 700 }} />
-          <Tab value="signup" label="Create account" sx={{ minHeight: 52, fontWeight: 700 }} />
-        </Tabs>
+          sx={{ alignSelf: 'stretch' }}
+        />
 
-        <Box
-          component="form"
-          onSubmit={handleSubmit}
-          noValidate
-          sx={{ p: 2.5, display: 'grid', gap: 2 }}
-        >
+        <Box component="form" onSubmit={handleSubmit} noValidate sx={{ display: 'grid', gap: 2 }}>
           {notice && !error && (
             <Alert severity="success" role="status">
               {notice}
@@ -228,50 +219,31 @@ export default function AuthScreen({
                 variant="text"
                 size="small"
                 onClick={() => setForgotOpen(true)}
-                sx={{ fontWeight: 700, color: COLORS.primary }}
+                sx={{ color: COLORS.ink, px: 0.5 }}
               >
                 Forgot password?
               </Button>
             </Box>
           )}
 
-          <Button
-            type="submit"
-            variant="contained"
-            size="large"
-            disabled={!canSubmit}
-            sx={{
-              py: 1.5,
-              fontWeight: 800,
-              borderRadius: 3,
-              bgcolor: '#6C5CE7',
-              '&:hover': { bgcolor: '#5A4BD1' },
-            }}
-          >
+          <Button type="submit" variant="contained" size="large" disabled={!canSubmit} sx={{ mt: 0.5 }}>
             {busy ? 'Please wait…' : isSignUp ? 'Create account' : 'Sign in'}
           </Button>
 
           {googleEnabled && (
             <>
-              <Divider>
+              <Divider sx={{ '&::before, &::after': { borderColor: COLORS.control } }}>
                 <Typography variant="caption" color="text.secondary">
                   or
                 </Typography>
               </Divider>
-              <Button
-                variant="outlined"
-                size="large"
-                startIcon={<GoogleIcon />}
-                onClick={handleGoogle}
-                disabled={busy}
-                sx={{ py: 1.5, fontWeight: 700, borderRadius: 3 }}
-              >
+              <Button variant="outlined" size="large" startIcon={<GoogleIcon />} onClick={handleGoogle} disabled={busy}>
                 Continue with Google
               </Button>
             </>
           )}
         </Box>
-      </Paper>
+      </Box>
 
       {showDemoAccounts && demoAccounts.length > 0 && (
         <DemoAccountPicker accounts={demoAccounts} disabled={busy} onPick={handleDemo} />

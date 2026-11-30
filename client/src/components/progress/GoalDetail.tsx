@@ -1,0 +1,583 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Box,
+  Button,
+  ButtonBase,
+  CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  IconButton,
+  TextField,
+  Typography,
+} from '@mui/material';
+import { format, getDaysInMonth, isToday as isTodayDate, isYesterday, parseISO } from 'date-fns';
+import { GoalWithProgress, ProgressEntry } from '../../types';
+import { fetchGoalLikes, likeGoal, unlikeGoal } from '../../api/likes';
+import { useProgress, useUpdateProgress, useDeleteProgress } from '../../hooks/useProgress';
+import { useDeleteGoal } from '../../hooks/useGoals';
+import { useUserContext } from '../../context/UserContext';
+import { useToast } from '../Toast';
+import { convertUnit, getUnitsForCategory } from '../../constants/unitConversions';
+import { fmtValue, getMonthlyLabel } from '../../utils/frequency';
+import { goalFigures, monthlyTarget, paceColor, paceStatus, PaceStatus, progressSeries, projectFinish } from '../../utils/pace';
+import { COLORS, EYEBROW_SX, SECTION_LABEL_SX } from '../../theme/tokens';
+import GoalFormDialog from '../goals/GoalFormDialog';
+import PaceChart from '../shared/PaceChart';
+import { Figure, InitialAvatar, Pill, SegmentedControl } from '../shared/ui';
+import { BackIcon, CloseIcon, EditIcon, HeartIcon, PlusIcon, TrashIcon } from '../shell/icons';
+import ProgressLogDialog from './ProgressLogDialog';
+
+export interface GoalDetailProps {
+  goal: GoalWithProgress & { id: string };
+  /** page: full screen on phones; panel: beside the list on desktop; sheet: someone else's goal */
+  variant: 'page' | 'panel' | 'sheet';
+  /** True for someone else's goal: no editing, but entries can be cheered */
+  readOnly?: boolean;
+  /** Days of the month up to and including the selected day */
+  daysElapsed: number;
+  selectedDay: string;
+  /** Owner's name, shown in the sheet header */
+  ownerName?: string;
+  onBack?: () => void;
+  onClose?: () => void;
+}
+
+const STATUS_PILL: Record<PaceStatus, { bg: string; fg: string }> = {
+  on: { bg: COLORS.successTint.bg, fg: COLORS.successTint.fg },
+  close: { bg: COLORS.streak.bg, fg: COLORS.pace.close },
+  behind: { bg: COLORS.cheer.bg, fg: COLORS.pace.behind },
+};
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+function entryDay(loggedFor: string): string {
+  const d = parseISO(loggedFor.slice(0, 10));
+  if (isTodayDate(d)) return 'Today';
+  if (isYesterday(d)) return 'Yesterday';
+  return format(d, 'EEE, MMM d');
+}
+
+function EditEntryRow({
+  entry,
+  unit,
+  onSave,
+  onCancel,
+}: {
+  entry: ProgressEntry;
+  unit: string;
+  onSave: (id: string, value: number, note: string) => void;
+  onCancel: () => void;
+}) {
+  const [val, setVal] = useState(String(entry.value));
+  const [note, setNote] = useState(entry.note ?? '');
+  return (
+    <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap', py: 1 }}>
+      <TextField
+        size="small"
+        type="number"
+        value={val}
+        onChange={(e) => setVal(e.target.value)}
+        label={unit}
+        sx={{ width: 104 }}
+        inputProps={{ step: 'any' }}
+      />
+      <TextField size="small" value={note} onChange={(e) => setNote(e.target.value)} label="Note" sx={{ flex: 1, minWidth: 120 }} />
+      <Button size="small" variant="contained" onClick={() => onSave(entry.id, parseFloat(val), note)}>
+        Save
+      </Button>
+      <Button size="small" variant="text" onClick={onCancel}>
+        Cancel
+      </Button>
+    </Box>
+  );
+}
+
+export default function GoalDetail({
+  goal,
+  variant,
+  readOnly = false,
+  daysElapsed,
+  selectedDay,
+  ownerName,
+  onBack,
+  onClose,
+}: GoalDetailProps) {
+  const { selectedUser, users } = useUserContext();
+  const currentUserId = selectedUser?.id;
+  const { showToast } = useToast();
+  const { data: entries = [], isLoading } = useProgress(goal.id);
+  const updateProgress = useUpdateProgress();
+  const deleteProgress = useDeleteProgress();
+  const deleteGoal = useDeleteGoal();
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [deleteEntryId, setDeleteEntryId] = useState<string | null>(null);
+  const [editGoalOpen, setEditGoalOpen] = useState(false);
+  const [deleteGoalOpen, setDeleteGoalOpen] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
+
+  // Cheers ("likes") are stored per goal per day
+  const [likesByDate, setLikesByDate] = useState<Record<string, string[]>>({});
+  useEffect(() => {
+    let cancelled = false;
+    setLikesByDate({});
+    fetchGoalLikes(goal.id)
+      .then((res) => !cancelled && setLikesByDate(res.likes_by_date))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [goal.id]);
+
+  const people = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
+  const nameOf = (id: string) => (id === currentUserId ? 'you' : (people.get(id)?.display_name ?? 'someone'));
+
+  // ── Figures ────────────────────────────────────────────────────────────────
+  const isMeasurement = goal.goal_type === 'measurement';
+  const categoryName = goal.category?.name ?? '';
+  const base = isMeasurement
+    ? { current: goal.current_value, monthlyTarget: goal.target_value, expected: goal.expected_value, unit: goal.unit, isApprox: false }
+    : goalFigures(goal);
+  const unitOptions = getUnitsForCategory(categoryName);
+  const canToggleUnit = unitOptions.length > 1 && unitOptions.includes(base.unit);
+  const [displayUnit, setDisplayUnit] = useState(base.unit);
+  useEffect(() => setDisplayUnit(base.unit), [goal.id, base.unit]);
+  const conv = (v: number) => convertUnit(v, base.unit, displayUnit, categoryName);
+
+  const status = paceStatus(goal);
+  const color = paceColor(goal);
+  let statusText: string | null = null;
+  if (status && base.expected !== null) {
+    // Measurement goals that count down (weight loss) are ahead when below the expected value
+    const countsDown = isMeasurement && goal.target_value < (goal.start_value ?? goal.current_value);
+    const raw = (conv(base.current) - conv(base.expected)) * (countsDown ? -1 : 1);
+    const amount = round1(Math.abs(raw));
+    statusText = amount === 0 ? 'On pace' : `${fmtValue(amount)} ${raw > 0 ? 'ahead' : 'behind'}`;
+  }
+
+  const daysInMonth = getDaysInMonth(parseISO(`${goal.period_key}-01`));
+  const points = progressSeries(goal, entries, selectedDay);
+  const projection = projectFinish(goal, daysElapsed, selectedDay);
+  const monthName = format(parseISO(`${goal.period_key}-01`), 'MMMM');
+  const title = goal.title || getMonthlyLabel(goal);
+
+  let caption = 'Log progress to see where this is heading';
+  let captionRight = '';
+  if (projection?.done) caption = 'Target reached';
+  else if (projection?.onTime) {
+    caption = `Finishes around ${format(parseISO(projection.finishDate), 'MMM d')}`;
+    captionRight = `at ${fmtValue(round1(projection.perDay))} ${goal.unit} a day`;
+  } else if (projection) {
+    caption = `Needs ${fmtValue(round1(projection.requiredPerDay))} ${goal.unit} a day to finish`;
+    captionRight = `now ${fmtValue(round1(projection.perDay))} a day`;
+  }
+  const chartLabel =
+    `${isMeasurement ? 'Readings' : 'Running total'} by day for ${title}, compared with the steady pace to reach ` +
+    `${fmtValue(goal.target_value)} ${goal.unit} by the end of ${monthName}. ${caption}.`;
+
+  // ── Actions ────────────────────────────────────────────────────────────────
+  const handleCheer = async (date: string) => {
+    if (!currentUserId) return;
+    const current = likesByDate[date] ?? [];
+    const liked = current.includes(currentUserId);
+    setLikesByDate((prev) => ({
+      ...prev,
+      [date]: liked ? current.filter((id) => id !== currentUserId) : [...current, currentUserId],
+    }));
+    try {
+      const result = liked ? await unlikeGoal(goal.id, date) : await likeGoal(goal.id, date);
+      setLikesByDate((prev) => ({ ...prev, [date]: result.liked_by }));
+    } catch {
+      setLikesByDate((prev) => ({ ...prev, [date]: current }));
+    }
+  };
+
+  const handleSaveEntry = async (id: string, value: number, note: string) => {
+    if (isNaN(value) || value <= 0) return;
+    try {
+      await updateProgress.mutateAsync({ id, data: { value, note: note.trim() || undefined } });
+      showToast({ message: 'Entry updated', severity: 'success' });
+    } catch {
+      showToast({ message: 'Could not update the entry.', severity: 'error' });
+    }
+    setEditingId(null);
+  };
+
+  const handleDeleteEntry = async (id: string) => {
+    try {
+      await deleteProgress.mutateAsync(id);
+      showToast({ message: 'Entry deleted', severity: 'info' });
+    } catch {
+      showToast({ message: 'Could not delete the entry.', severity: 'error' });
+    }
+    setDeleteEntryId(null);
+  };
+
+  // ── Pieces ─────────────────────────────────────────────────────────────────
+  const unitToggle = canToggleUnit ? (
+    <SegmentedControl
+      ariaLabel="Show in"
+      size="small"
+      options={unitOptions.map((u) => ({ value: u, label: u[0].toUpperCase() + u.slice(1) }))}
+      value={displayUnit}
+      onChange={setDisplayUnit}
+    />
+  ) : null;
+
+  const ownerActions = !readOnly ? (
+    <Box sx={{ display: 'flex', gap: 0.5 }}>
+      <IconButton aria-label="Edit goal" onClick={() => setEditGoalOpen(true)} sx={{ width: 44, height: 44 }}>
+        <EditIcon size={20} />
+      </IconButton>
+      <IconButton aria-label="Delete goal" onClick={() => setDeleteGoalOpen(true)} sx={{ width: 44, height: 44 }}>
+        <TrashIcon size={20} />
+      </IconButton>
+    </Box>
+  ) : null;
+
+  const heading = (level: 'h1' | 'h2') => (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0 }}>
+      <Box component="span" sx={EYEBROW_SX}>
+        {[ownerName, goal.category?.name, monthName].filter(Boolean).join(' · ')}
+      </Box>
+      <Typography component={level} sx={{ m: 0, fontSize: variant === 'page' ? 22 : 20, fontWeight: 600, lineHeight: 1.25 }}>
+        {title}
+      </Typography>
+    </Box>
+  );
+
+  const figures = (
+    <Box sx={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 1.5, flexWrap: 'wrap' }}>
+      <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}>
+        <Figure size={variant === 'page' ? 56 : 44} sx={{ lineHeight: 1 }}>
+          {fmtValue(round1(conv(base.current)))}
+        </Figure>
+        <Typography component="span" sx={{ fontSize: 16, fontWeight: 500, color: COLORS.muted }}>
+          of {base.isApprox ? '~' : ''}
+          {fmtValue(round1(conv(base.monthlyTarget)))} {displayUnit}
+        </Typography>
+      </Box>
+      {status && statusText && (
+        <Pill bg={STATUS_PILL[status].bg} fg={STATUS_PILL[status].fg}>
+          {statusText}
+        </Pill>
+      )}
+    </Box>
+  );
+
+  const chart = (
+    <Box
+      component="figure"
+      sx={{
+        m: 0,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 1.25,
+        ...(variant === 'panel' ? {} : { bgcolor: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: '20px', p: '16px 16px 12px' }),
+      }}
+    >
+      <Box component="figcaption" sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, fontSize: 13, fontWeight: 600 }}>
+        <span>{caption}</span>
+        {captionRight && <Box component="span" sx={{ color: COLORS.muted, fontWeight: 500 }}>{captionRight}</Box>}
+      </Box>
+      <PaceChart
+        points={points}
+        daysInMonth={daysInMonth}
+        start={isMeasurement ? (goal.start_value ?? goal.current_value) : 0}
+        target={isMeasurement ? goal.target_value : monthlyTarget(goal)}
+        color={color}
+        projection={projection}
+        ariaLabel={chartLabel}
+        labels={{
+          start: format(parseISO(`${goal.period_key}-01`), 'MMM d'),
+          today: isTodayDate(parseISO(selectedDay)) ? 'Today' : format(parseISO(selectedDay), 'MMM d'),
+          end: format(parseISO(`${goal.period_key}-${daysInMonth}`), 'MMM d'),
+        }}
+      />
+    </Box>
+  );
+
+  // The first entry of each day carries that day's cheers
+  const seenDates = new Set<string>();
+  const entryRows = entries.map((entry) => {
+    const date = entry.logged_for.slice(0, 10);
+    const showCheers = !seenDates.has(date);
+    seenDates.add(date);
+    const likers = showCheers ? (likesByDate[date] ?? []) : [];
+    const iCheered = !!currentUserId && likers.includes(currentUserId);
+    const names = likers.map(nameOf).join(', ');
+    const converted = entry.logged_unit && entry.logged_unit !== goal.unit && entry.logged_value !== null;
+    const amount = converted
+      ? `${isMeasurement ? '' : '+'}${fmtValue(Number(entry.logged_value))} ${entry.logged_unit}`
+      : `${isMeasurement ? '' : '+'}${fmtValue(Number(entry.value))} ${goal.unit}`;
+    const meta = converted ? ` · ${entryDay(entry.logged_for)} · ${fmtValue(Number(entry.value))} ${goal.unit}` : ` · ${entryDay(entry.logged_for)}`;
+
+    if (editingId === entry.id) {
+      return (
+        <Box key={entry.id} sx={{ px: variant === 'panel' ? 0 : 2 }}>
+          <EditEntryRow entry={entry} unit={goal.unit} onSave={handleSaveEntry} onCancel={() => setEditingId(null)} />
+        </Box>
+      );
+    }
+
+    return (
+      <Box key={entry.id} sx={{ display: 'flex', alignItems: 'center', gap: 1.5, px: variant === 'panel' ? 0 : 2, py: 1.5 }}>
+        <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' }}>
+          <Typography component="span" sx={{ fontSize: 15, fontWeight: 600 }}>
+            {amount}
+            <Box component="span" sx={{ fontWeight: 500, color: COLORS.muted, fontSize: 13 }}>
+              {meta}
+            </Box>
+          </Typography>
+          <Typography component="span" sx={{ fontSize: 13, color: COLORS.muted }}>
+            {entry.note || 'No note'}
+          </Typography>
+        </Box>
+
+        {showCheers && readOnly && currentUserId && (
+          <ButtonBase
+            onClick={() => handleCheer(date)}
+            aria-pressed={iCheered}
+            aria-label={
+              iCheered
+                ? 'Remove your cheer'
+                : likers.length > 0
+                  ? `Cheered by ${names}. Add your cheer`
+                  : 'Add a cheer'
+            }
+            sx={{
+              height: 44,
+              minWidth: 44,
+              px: likers.length > 0 ? 1.25 : 0,
+              gap: 0.5,
+              borderRadius: '22px',
+              border: `1px solid ${likers.length > 0 ? COLORS.cheer.border : COLORS.border}`,
+              bgcolor: likers.length > 0 ? COLORS.cheer.bg : COLORS.surface,
+              color: likers.length > 0 ? COLORS.cheer.fg : COLORS.muted,
+              fontSize: 13,
+              fontWeight: 600,
+            }}
+          >
+            <HeartIcon filled={iCheered || likers.length > 0} />
+            {likers.length > 0 && likers.length}
+          </ButtonBase>
+        )}
+
+        {showCheers && !readOnly && likers.length > 0 && (
+          <Box role="img" aria-label={`Cheered by ${names}`} sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexShrink: 0 }}>
+            {/* Faces only where there is room; phones show just the count */}
+            <Box sx={{ display: { xs: 'none', sm: 'flex' } }}>
+              {likers.slice(0, 3).map((id, i) => (
+                <Box key={id} sx={{ ml: i === 0 ? 0 : '-8px' }}>
+                  <InitialAvatar name={people.get(id)?.display_name ?? '?'} color={people.get(id)?.avatar_color ?? COLORS.faint} size={24} ring />
+                </Box>
+              ))}
+            </Box>
+            <Pill bg={COLORS.cheer.bg} fg={COLORS.cheer.fg} icon={<HeartIcon filled size={14} />} sx={{ height: 28, px: 1 }}>
+              {likers.length}
+            </Pill>
+          </Box>
+        )}
+
+        {!readOnly && (
+          <Box sx={{ display: 'flex', flexShrink: 0, mr: -1 }}>
+            <IconButton aria-label="Edit entry" onClick={() => setEditingId(entry.id)} sx={{ width: 36, height: 44, color: COLORS.muted }}>
+              <EditIcon size={16} />
+            </IconButton>
+            <IconButton aria-label="Delete entry" onClick={() => setDeleteEntryId(entry.id)} sx={{ width: 36, height: 44, color: COLORS.muted }}>
+              <TrashIcon size={16} />
+            </IconButton>
+          </Box>
+        )}
+      </Box>
+    );
+  });
+
+  const entriesSection = (
+    <Box component="section" aria-label="Entries" sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+      <Typography component="h3" sx={{ ...SECTION_LABEL_SX, mb: 0.5 }}>
+        Entries
+      </Typography>
+      <Box
+        sx={{
+          display: 'flex',
+          flexDirection: 'column',
+          '& > * + *': { borderTop: `1px solid ${COLORS.divider}` },
+          ...(variant === 'panel' ? { borderTop: `1px solid ${COLORS.divider}` } : { bgcolor: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: '20px' }),
+        }}
+      >
+        {isLoading ? (
+          <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}>
+            <CircularProgress size={24} />
+          </Box>
+        ) : entries.length === 0 ? (
+          <Typography sx={{ px: variant === 'panel' ? 0 : 2, py: 2.5, fontSize: 14, color: COLORS.muted }}>
+            No entries yet{readOnly ? '.' : '. Log your first progress to start the line.'}
+          </Typography>
+        ) : (
+          entryRows
+        )}
+      </Box>
+    </Box>
+  );
+
+  // ── Layout per variant ─────────────────────────────────────────────────────
+  let body: React.ReactNode;
+  if (variant === 'page') {
+    body = (
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, pb: 'calc(96px + env(safe-area-inset-bottom, 0px))' }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mx: -1 }}>
+          <IconButton aria-label="Back to Today" onClick={onBack} sx={{ width: 44, height: 44 }}>
+            <BackIcon />
+          </IconButton>
+          {unitToggle}
+          {ownerActions ?? <Box sx={{ width: 44 }} />}
+        </Box>
+        {heading('h1')}
+        {figures}
+        {chart}
+        {entriesSection}
+        {!readOnly && (
+          <Box
+            sx={{
+              position: 'fixed',
+              left: 0,
+              right: 0,
+              bottom: 0,
+              zIndex: 1100,
+              bgcolor: COLORS.bg,
+              pt: 1.5,
+              pb: 'calc(20px + env(safe-area-inset-bottom, 0px))',
+            }}
+          >
+            <Box sx={{ maxWidth: 560, mx: 'auto', px: 2.5 }}>
+              <Button variant="contained" size="large" fullWidth startIcon={<PlusIcon size={18} />} onClick={() => setLogOpen(true)}>
+                Log {goal.unit}
+              </Button>
+            </Box>
+          </Box>
+        )}
+      </Box>
+    );
+  } else if (variant === 'panel') {
+    body = (
+      <Box
+        component="section"
+        aria-label={`Selected goal: ${title}`}
+        sx={{ bgcolor: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: '22px', p: 2.5, display: 'flex', flexDirection: 'column', gap: 2 }}
+      >
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 1.5 }}>
+          {heading('h2')}
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}>
+            {unitToggle}
+            {ownerActions}
+          </Box>
+        </Box>
+        {figures}
+        {chart}
+        {entriesSection}
+      </Box>
+    );
+  } else {
+    body = (
+      <Box sx={{ px: 2.5, pt: { xs: 1, md: 3 }, pb: 3, display: 'flex', flexDirection: 'column', gap: 2 }}>
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 1 }}>
+          {heading('h2')}
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+            {unitToggle}
+            {onClose && (
+              <IconButton aria-label="Close" onClick={onClose} sx={{ mr: -1 }}>
+                <CloseIcon size={20} />
+              </IconButton>
+            )}
+          </Box>
+        </Box>
+        {figures}
+        {chart}
+        {entriesSection}
+      </Box>
+    );
+  }
+
+  return (
+    <>
+      {body}
+
+      {!readOnly && (
+        <>
+          <ProgressLogDialog open={logOpen} onClose={() => setLogOpen(false)} goal={goal} />
+          <GoalFormDialog
+            open={editGoalOpen}
+            onClose={() => setEditGoalOpen(false)}
+            goal={{
+              id: goal.id,
+              user_id: goal.user_id,
+              category_id: goal.category_id,
+              period_key: goal.period_key,
+              title: goal.title,
+              target_value: goal.target_value,
+              unit: goal.unit,
+              frequency_type: goal.frequency_type,
+              goal_type: goal.goal_type,
+              start_value: goal.start_value,
+              is_archived: false,
+              created_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+            }}
+            userId={goal.user_id}
+            periodKey={goal.period_key}
+          />
+          <Dialog open={deleteGoalOpen} onClose={() => setDeleteGoalOpen(false)} maxWidth="xs">
+            <DialogTitle>Delete this goal?</DialogTitle>
+            <DialogContent>
+              <Typography variant="body2">The goal and all of its entries will be deleted. This can't be undone.</Typography>
+            </DialogContent>
+            <DialogActions sx={{ px: 3, pb: 2.5 }}>
+              <Button variant="outlined" onClick={() => setDeleteGoalOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                variant="contained"
+                color="error"
+                disabled={deleteGoal.isPending}
+                onClick={async () => {
+                  try {
+                    await deleteGoal.mutateAsync(goal.id);
+                    showToast({ message: 'Goal deleted', severity: 'info' });
+                    setDeleteGoalOpen(false);
+                    (onBack ?? onClose)?.();
+                  } catch {
+                    showToast({ message: 'Could not delete the goal.', severity: 'error' });
+                  }
+                }}
+              >
+                Delete
+              </Button>
+            </DialogActions>
+          </Dialog>
+          <Dialog open={!!deleteEntryId} onClose={() => setDeleteEntryId(null)} maxWidth="xs">
+            <DialogTitle>Delete this entry?</DialogTitle>
+            <DialogContent>
+              <Typography variant="body2">It will be removed from this goal's progress.</Typography>
+            </DialogContent>
+            <DialogActions sx={{ px: 3, pb: 2.5 }}>
+              <Button variant="outlined" onClick={() => setDeleteEntryId(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="contained"
+                color="error"
+                disabled={deleteProgress.isPending}
+                onClick={() => deleteEntryId && handleDeleteEntry(deleteEntryId)}
+              >
+                Delete
+              </Button>
+            </DialogActions>
+          </Dialog>
+        </>
+      )}
+    </>
+  );
+}

@@ -13,6 +13,7 @@ services:
       NODE_ENV: production
       SEED_USERS: ${SEED_USERS:-Alex,Jordan,Sam,Riley,Morgan}
       DEMO_SEED: "true"
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-demo-password}
 
   client:
     networks:

@@ -80,6 +80,8 @@ Goals/
 
 Normal mode starts the database, runs migrations + seed, and launches both dev servers. Sandbox mode does the same but against a separate `goals_sandbox` database. An amber banner appears in the UI when sandbox is active.
 
+**Signing in locally.** Every API route needs a signed-in member, so there is no avatar picker any more. In local dev (`NODE_ENV=development`), the sandbox and the public demo, the seed gives each profile a real login (`<name>@demo.local`, password `DEMO_PASSWORD`, default `demo-password`) and the sign-in screen shows a **Try as…** row of avatars: tap one to sign in as that profile. The first profile is the group admin. To sign in with your own email instead, use the form above the row.
+
 ### Manual setup
 
 ```bash
@@ -107,7 +109,7 @@ Frontend: http://localhost:5173 · Backend: http://localhost:3001 · Health: htt
 
 ### Accounts & sign-in (Better Auth)
 
-Sign-in is built on [Better Auth](https://www.better-auth.com) (free, self-hosted; data lives in the app's Postgres). The old avatar picker still works; accounts are being introduced in stages (see [docs/auth-plan.md](docs/auth-plan.md)). Today, people attach a login to their existing profile through a one-time **claim link**: admin dashboard → Users → **Copy claim link**, then send it to them.
+Sign-in is built on [Better Auth](https://www.better-auth.com) (free, self-hosted; data lives in the app's Postgres). **Every API route now needs a signed-in member**; the avatar picker is gone. Accounts are being introduced in stages (see [docs/auth-plan.md](docs/auth-plan.md)). People attach a login to their existing profile through a one-time **claim link**: admin dashboard → Users → **Copy claim link**, then send it to them. A login that is not attached to a profile sees a "your account isn't linked to a group yet" screen.
 
 Environment variables (see `.env.example`):
 
@@ -118,6 +120,10 @@ Environment variables (see `.env.example`):
 | `TRUSTED_ORIGINS` | Optional extra comma-separated origins allowed to call the auth API |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional. "Continue with Google" is shown only when both are set. Email + password always works |
 | `ADMIN_USER_ID` | Optional. Profile id of the family admin; gets `role = 'admin'` on startup |
+| `DEMO_SEED`, `SANDBOX` | `true` for the public demo / the sandbox. Turns on one-tap "Try as…" sign-in (also on in `NODE_ENV=development`, never otherwise) |
+| `DEMO_PASSWORD` | Optional. Shared password of the `<name>@demo.local` demo logins (default `demo-password`). Only used when quick sign-in is on; the public demo shows it to every visitor, so do not reuse a real password |
+
+`BETTER_AUTH_URL` / `TRUSTED_ORIGINS` also form the CORS allowlist: other origins can no longer call the API with credentials. The demo and sandbox stacks need `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL` set like any other deployment.
 
 **Creating a free Google OAuth client** (only if you want "Continue with Google"):
 
@@ -203,7 +209,7 @@ Application endpoints are under `/api`; the server healthcheck is at `/health` o
 | Area | Key Endpoints |
 |------|--------------|
 | Health | `GET /health` on the server/backend origin; includes `sandbox: bool` and is used by Docker healthchecks |
-| Users | `GET /api/users`, `PATCH /api/users/:id/touch`, `PATCH /api/users/:id/preferences` |
+| Users | `GET /api/users` (my group), `PATCH /api/users/:id/touch`, `PATCH /api/users/:id/preferences` (myself only) |
 | Categories | `GET/POST /api/categories` |
 | Goals | `GET/POST /api/goals`, `PUT/DELETE /api/goals/:id`, `POST /api/goals/copy-from-previous` |
 | Progress | `GET/POST /api/progress`, `PUT/DELETE /api/progress/:id` |
@@ -211,11 +217,13 @@ Application endpoints are under `/api`; the server healthcheck is at `/health` o
 | History | `GET /api/history`, `GET /api/history/:period_key` |
 | Push | `GET /api/push/vapid-public-key`, `POST /api/push/subscribe`, `DELETE /api/push/unsubscribe` |
 | Accounts | `ALL /api/auth/*` (Better Auth), `GET /api/me`, `GET /api/auth-config`, `POST /api/claims/:token` |
-| Admin | `POST /api/admin/auth`, `GET /api/admin/check`, `POST /api/admin/claims`, analytics/export endpoints under `/api/admin/*` |
+| Admin | `POST /api/admin/auth`, `GET /api/admin/check`, `GET /api/admin/groups`, `POST /api/admin/claims`, analytics/export endpoints under `/api/admin/*` |
+
+Everything except the Accounts, Admin, `/health`, `/api/sandbox` and `GET /api/push/vapid-public-key` rows needs a session: **401** without one, **403** `no_profile` for a login without a profile. The acting user always comes from the session; `user_id` / `liker_user_id` / `group_id` in requests are ignored for writes, other people's data is readable only inside your own group, and anything outside it is a **404**. See [ARCHITECTURE.md](./ARCHITECTURE.md#access-rules).
 
 ## Key Design Decisions
 
-- **Accounts are being phased in**: the avatar picker (user chosen from a list, persisted in `localStorage`) still works and routes are still trust-based. Better Auth identities attach to existing profiles via one-time claim links; enforcement comes in a later PR (see [docs/auth-plan.md](docs/auth-plan.md)).
+- **Sessions are enforced**: the acting user comes from the Better Auth session on every route (`requireMember`), never from the request. Existing profiles get a login via one-time claim links. Groups and join requests follow in later PRs (see [docs/auth-plan.md](docs/auth-plan.md)).
 - **No cached progress**: `current_value` is always `SUM(progress_entries.value)` — computed server-side.
 - **Pacing computed server-side**: `dashboardService.ts` handles all frequency math so the client is purely presentational.
 - **Migrations on startup**: Server calls `runMigrations()` before `listen()` — zero manual steps in production.
@@ -233,7 +241,7 @@ Application endpoints are under `/api`; the server healthcheck is at `/health` o
 
 - ~~**V2**: Custom domain + Caddy reverse proxy (HTTPS via Let's Encrypt)~~ ✅ Done — `goals.ayhamhuq.com` active in production
 - ~~**V2**: PWA push notifications replacing Twilio SMS~~ ✅ Done — `web-push` + VAPID, service worker, `push_subscriptions` table
-- **V3**: Authentication — 🚧 in progress: Better Auth foundation + profile claiming (PR 1); session enforcement, groups and join requests follow ([docs/auth-plan.md](docs/auth-plan.md)). Stronger admin authorization still to do
+- **V3**: Authentication — 🚧 in progress: Better Auth foundation + profile claiming (PR 1), session enforcement on every route (PR 2); groups and join requests follow ([docs/auth-plan.md](docs/auth-plan.md)). Stronger admin authorization still to do
 - **V3**: Comments, pacing suggestions
 - **V4**: Category leaderboards, shared group goals
 - **V5**: Charts, heatmaps, PWA offline support

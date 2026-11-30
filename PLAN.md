@@ -48,22 +48,25 @@ Both `percentage` and `on_track` (current >= expected) computed in `dashboardSer
 | Area | Endpoints |
 |------|-----------|
 | Health | `GET /health` |
-| Users | `GET /api/users`, `PATCH /api/users/:id/touch` |
+| Users | `GET /api/users` (my group), `PATCH /api/users/:id/touch` (myself) |
 | Categories | `GET /api/categories`, `POST /api/categories` |
 | Goals | `GET/POST /api/goals`, `PUT/DELETE /api/goals/:id`, `POST /api/goals/copy-from-previous` |
 | Progress | `GET/POST /api/progress`, `PUT/DELETE /api/progress/:id` |
 | Dashboard | `GET /api/dashboard/personal`, `GET /api/dashboard/group` |
 | History | `GET /api/history`, `GET /api/history/:period_key` |
 | Accounts | `ALL /api/auth/*` (Better Auth), `GET /api/me`, `GET /api/auth-config`, `POST /api/claims/:token` |
-| Admin | `POST /api/admin/auth`, `GET /api/admin/check`, `POST /api/admin/claims`, analytics endpoints under `/api/admin/*` |
+| Admin | `POST /api/admin/auth`, `GET /api/admin/check`, `GET /api/admin/groups`, `POST /api/admin/claims`, analytics endpoints under `/api/admin/*` |
+
+All non-admin, non-account endpoints require a signed-in member (401 / 403 `no_profile`); see ARCHITECTURE.md "Access rules".
 
 ## Frontend Components
 
 ```
 App (ErrorBoundary, ToastProvider)
-├── UserSelectScreen (avatar grid, localStorage persistence)
+├── AuthScreen (sign in / create account / Google; "Try as…" demo row in demo, sandbox and dev) — at "/" when signed out
+├── NoProfileScreen (signed in, login not attached to a group yet) — at "/"
 ├── Layout
-│   ├── TopAppBar (user avatar/switcher, period selector, Personal/Group tabs)
+│   ├── TopAppBar (user avatar menu with Sign out, period selector, Personal/Group tabs)
 │   ├── BottomNavigation (mobile: Dashboard / Add Goal / History)
 │   └── MainContent
 │       ├── PersonalDashboard (greeting, stats bar, GoalCards, loading/empty states)
@@ -97,7 +100,7 @@ Goals/
 │   │   │   ├── goals/          (GoalFormDialog)
 │   │   │   ├── progress/       (ProgressLogDialog, ProgressHistoryDrawer, QuickLogButton)
 │   │   │   ├── history/        (HistoryView, ArchivedMonthDetail)
-│   │   │   └── auth/           (AuthScreen, ClaimPage for /claim/:token)
+│   │   │   └── auth/           (AuthScreen, DemoAccountPicker, NoProfileScreen, ClaimPage for /claim/:token)
 │   │   ├── utils/              (frequency labels, date helpers)
 │   │   ├── types/              (shared TypeScript interfaces)
 │   │   ├── theme.ts            (MUI theme — indigo/pink, Inter font, 12px radius)
@@ -108,6 +111,7 @@ Goals/
 ├── server/                     (Express + pg)
 │   ├── src/
 │   │   ├── auth/               (auth.ts — Better Auth instance, currentMember.ts — session → profile seam)
+│   │   ├── middleware/         (requireAuth.ts — requireMember / requireGroupAdmin, adminAuth.ts — admin PIN)
 │   │   ├── db/
 │   │   │   ├── pool.ts         (pg.Pool from DATABASE_URL)
 │   │   │   ├── migrate.ts      (runs on startup; idempotent via schema_migrations table)
@@ -141,7 +145,7 @@ Goals/
 | 10 | Unit system overhaul — multi-unit logging, conversion constants, Professional Learning category | ✅ Done |
 | 11 | PWA push notifications — replaced Twilio SMS with Web Push (VAPID, service worker, push_subscriptions, custom DNS + Caddy HTTPS) | ✅ Done |
 | 12 | Admin dashboard — hostname-gated admin UI and `/api/admin/*` analytics protected by `ADMIN_PIN` | ✅ Done |
-| 13 | Accounts — PR 1: Better Auth + profile claiming (identity tables, `/api/me`, claim links, `/claim/:token`; picker unchanged, nothing enforced yet). PRs 2-5 in [docs/auth-plan.md](docs/auth-plan.md) | 🚧 In progress |
+| 13 | Accounts — PR 1: Better Auth + profile claiming (identity tables, `/api/me`, claim links, `/claim/:token`). PR 2: sessions enforced on every route (`requireMember`, group-scoped reads, ownership in SQL, CORS allowlist, `GET /api/admin/groups`), avatar picker replaced by sign-in with one-tap demo accounts, Sign out. PRs 3-5 in [docs/auth-plan.md](docs/auth-plan.md) | 🚧 In progress |
 
 ## Verification
 

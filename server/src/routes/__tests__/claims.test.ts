@@ -92,6 +92,9 @@ describe('POST /api/claims/:token', () => {
     expect(res.body.member).toEqual(member);
     const [sql, params] = mockQuery.mock.calls[2];
     expect(sql).toMatch(/used_at/);
+    // the login now has a profile: its pending join request is closed in the same statement
+    expect(sql).toMatch(/UPDATE group_join_requests SET status = 'cancelled'/);
+    expect(sql).toMatch(/auth_user_id = [$]2 AND status = .pending./);
     expect(sql).toMatch(/auth_user_id/);
     expect(params).toEqual([TOKEN_HASH, 'auth-1']);
   });

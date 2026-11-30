@@ -110,6 +110,19 @@ describe('createGroup', () => {
     expect(categories.every((c) => c[1][0] === 'g1')).toBe(true);
   });
 
+  it('cancels the pending join request in the same transaction', async () => {
+    routeQueries([/INSERT INTO groups/, { rows: [group] }], [/INSERT INTO users/, { rows: [member] }]);
+    await createGroup('auth-1', 'The Smiths', 'Sam');
+
+    const [cancel] = calls(/UPDATE group_join_requests/);
+    expect(sqlOf(cancel)).toMatch(/status = 'cancelled'/);
+    expect(sqlOf(cancel)).toMatch(/status = 'pending'/);
+    expect(cancel[1]).toEqual(['auth-1']);
+    const sql = mockQuery.mock.calls.map(sqlOf);
+    expect(sql.indexOf(sqlOf(cancel))).toBeGreaterThan(sql.findIndex((s) => /INSERT INTO users/.test(s)));
+    expect(sql.indexOf(sqlOf(cancel))).toBeLessThan(sql.indexOf('COMMIT'));
+  });
+
   it('answers already_member (and rolls back) when the login already has a profile', async () => {
     routeQueries(
       [/INSERT INTO groups/, { rows: [group] }],
@@ -330,13 +343,16 @@ describe('approveJoinRequest', () => {
     expect(calls(/INSERT INTO users/)).toHaveLength(0);
   });
 
-  it('answers already_member when the requester already has a profile', async () => {
+  it('answers already_member when the requester already has a profile, and closes the stale request', async () => {
     routeQueries(
       [/FROM group_join_requests/, { rows: [pending] }],
       [/SELECT 1 FROM users WHERE auth_user_id/, { rows: [{ '?column?': 1 }] }],
     );
     expect(await approveJoinRequest(ADMIN, REQUEST_ID)).toEqual({ status: 'already_member' });
     expect(calls(/INSERT INTO users/)).toHaveLength(0);
+    const [cancel] = calls(/SET status = 'cancelled'/);
+    expect(cancel[1]).toEqual([REQUEST_ID]);
+    expect(mockQuery.mock.calls.map(sqlOf)).toContain('COMMIT'); // the cancel must be kept
   });
 
   it('answers already_member when a concurrent approval wins the unique login constraint', async () => {

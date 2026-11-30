@@ -52,12 +52,18 @@ export async function redeemClaimToken(token: string, authUserId: string): Promi
 
   try {
     // Consume the token and link the profile in one statement so neither half can
-    // succeed alone, and a concurrent redeem loses cleanly.
+    // succeed alone, and a concurrent redeem loses cleanly. The same statement closes any
+    // join request the login had waiting: it has a profile now (a CTE runs even though
+    // nothing reads from it, and only when the claim was valid, hence the EXISTS).
     const { rows } = await pool.query<User>(
       `WITH claim AS (
          UPDATE profile_claims SET used_at = NOW()
          WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()
          RETURNING user_id
+       ),
+       cancelled AS (
+         UPDATE group_join_requests SET status = 'cancelled', decided_at = NOW()
+         WHERE auth_user_id = $2 AND status = 'pending' AND EXISTS (SELECT 1 FROM claim)
        )
        UPDATE users SET auth_user_id = $2
        WHERE id = (SELECT user_id FROM claim)

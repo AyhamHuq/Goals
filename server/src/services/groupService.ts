@@ -89,6 +89,12 @@ export async function createGroup(
 
         await client.query('UPDATE groups SET created_by = $1 WHERE id = $2', [member.id, group.id]);
 
+        // The login has a profile now, so a request it still had waiting is moot
+        await client.query(
+          "UPDATE group_join_requests SET status = 'cancelled', decided_at = NOW() WHERE auth_user_id = $1 AND status = 'pending'",
+          [authUserId],
+        );
+
         for (let i = 0; i < DEFAULT_CATEGORIES.length; i++) {
           await client.query(
             'INSERT INTO categories (group_id, name, icon, sort_order) VALUES ($1, $2, $3, $4)',
@@ -296,7 +302,14 @@ export async function approveJoinRequest(
       const { rows: existing } = await client.query('SELECT 1 FROM users WHERE auth_user_id = $1', [
         request.auth_user_id,
       ]);
-      if (existing.length > 0) return { status: 'already_member' };
+      if (existing.length > 0) {
+        // Stale: the login got a profile some other way. Close the request so it stops showing up.
+        await client.query(
+          "UPDATE group_join_requests SET status = 'cancelled', decided_at = NOW() WHERE id = $1",
+          [requestId],
+        );
+        return { status: 'already_member' };
+      }
 
       let member: User;
       if (linkUserId) {

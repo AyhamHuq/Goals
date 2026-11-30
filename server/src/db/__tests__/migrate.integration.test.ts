@@ -108,6 +108,45 @@ describe('runMigrations (integration)', () => {
     }
   });
 
+  it('redeeming a claim link closes the login pending join request (real SQL)', async () => {
+    const { createClaimToken, redeemClaimToken } = await import('../../services/claimService');
+    const { rows: groups } = await pool.query<{ id: string }>(
+      "INSERT INTO groups (name) VALUES ('Claim cancel test') RETURNING id",
+    );
+    const groupId = groups[0].id;
+    await pool.query(
+      "INSERT INTO auth_user (id, name, email) VALUES ('claim-test-1', 'C', 'claim-test@example.com')",
+    );
+    try {
+      const { rows: users } = await pool.query<{ id: string }>(
+        "INSERT INTO users (group_id, display_name) VALUES ($1, 'Old profile') RETURNING id",
+        [groupId],
+      );
+      await pool.query(
+        `INSERT INTO group_join_requests (group_id, auth_user_id, display_name)
+         VALUES ($1, 'claim-test-1', 'Claimer')`,
+        [groupId],
+      );
+      const token = await createClaimToken(users[0].id);
+
+      const result = await redeemClaimToken(token, 'claim-test-1');
+      expect(result.status).toBe('ok');
+
+      const { rows } = await pool.query<{ status: string; decided_at: Date | null }>(
+        "SELECT status, decided_at FROM group_join_requests WHERE auth_user_id = 'claim-test-1'",
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0].status).toBe('cancelled');
+      expect(rows[0].decided_at).not.toBeNull();
+    } finally {
+      await pool.query('DELETE FROM group_join_requests WHERE group_id = $1', [groupId]);
+      await pool.query('DELETE FROM profile_claims WHERE user_id IN (SELECT id FROM users WHERE group_id = $1)', [groupId]);
+      await pool.query('DELETE FROM users WHERE group_id = $1', [groupId]);
+      await pool.query('DELETE FROM groups WHERE id = $1', [groupId]);
+      await pool.query("DELETE FROM auth_user WHERE id = 'claim-test-1'");
+    }
+  });
+
   describe('migration 012 (groups, invite codes, join requests)', () => {
     const CODE_PATTERN = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/;
 

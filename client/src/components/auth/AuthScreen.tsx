@@ -12,8 +12,9 @@ import {
 } from '@mui/material';
 import GoogleIcon from '@mui/icons-material/Google';
 import AuthShell from './AuthShell';
+import DemoAccountPicker from './DemoAccountPicker';
 import { authClient } from '../../lib/authClient';
-import { getAuthConfig } from '../../api/auth';
+import { DemoAccount, getAuthConfig } from '../../api/auth';
 
 type Mode = 'signin' | 'signup';
 
@@ -25,6 +26,8 @@ interface AuthScreenProps {
   /** Where Google sends the browser back to after consent (same-origin path or URL). */
   callbackURL?: string;
   defaultMode?: Mode;
+  /** Show the "Try as..." row when the server offers demo accounts (not wanted on /claim). */
+  showDemoAccounts?: boolean;
   onSuccess?: () => void;
 }
 
@@ -33,6 +36,7 @@ export default function AuthScreen({
   subtitle = 'Track what matters, together.',
   callbackURL = '/',
   defaultMode = 'signin',
+  showDemoAccounts = true,
   onSuccess,
 }: AuthScreenProps) {
   const [mode, setMode] = useState<Mode>(defaultMode);
@@ -42,12 +46,19 @@ export default function AuthScreen({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [googleEnabled, setGoogleEnabled] = useState(false);
+  const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>([]);
+  const [demoPassword, setDemoPassword] = useState('');
 
   useEffect(() => {
     let cancelled = false;
     getAuthConfig()
       .then((cfg) => {
-        if (!cancelled) setGoogleEnabled(cfg.google);
+        if (cancelled) return;
+        setGoogleEnabled(cfg.google);
+        if (cfg.quickLogin && cfg.demoAccounts?.length && cfg.demoPassword) {
+          setDemoAccounts(cfg.demoAccounts);
+          setDemoPassword(cfg.demoPassword);
+        }
       })
       .catch(() => {
         /* email + password always works, so a failed probe just hides the Google button */
@@ -94,6 +105,27 @@ export default function AuthScreen({
       await authClient.signIn.social({ provider: 'google', callbackURL });
     } catch {
       setError('Could not start Google sign-in. Try email and password instead.');
+      setBusy(false);
+    }
+  };
+
+  // "Try as...": a real email + password sign-in with the shared demo password
+  const handleDemo = async (account: DemoAccount) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await authClient.signIn.email({
+        email: account.email,
+        password: demoPassword,
+      });
+      if (result.error) {
+        setError(result.error.message || 'Could not sign in as that demo user.');
+      } else {
+        onSuccess?.();
+      }
+    } catch {
+      setError('Could not reach the server. Check your connection and try again.');
+    } finally {
       setBusy(false);
     }
   };
@@ -204,6 +236,10 @@ export default function AuthScreen({
           )}
         </Box>
       </Paper>
+
+      {showDemoAccounts && demoAccounts.length > 0 && (
+        <DemoAccountPicker accounts={demoAccounts} disabled={busy} onPick={handleDemo} />
+      )}
     </AuthShell>
   );
 }

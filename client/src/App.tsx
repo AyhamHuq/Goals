@@ -1,6 +1,7 @@
 import React, { lazy, Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
-import UserSelectScreen from './components/UserSelectScreen';
+import AuthScreen from './components/auth/AuthScreen';
+import NoProfileScreen from './components/auth/NoProfileScreen';
 import Layout from './components/Layout';
 import PersonalDashboard from './components/dashboard/PersonalDashboard';
 import GroupDashboard from './components/dashboard/GroupDashboard';
@@ -49,9 +50,22 @@ function AdminApp() {
   );
 }
 
+/**
+ * What "/" shows depends on who is signed in: the sign-in screen, the "no profile yet"
+ * screen (a login that is not attached to a group), or - with a profile - the dashboard.
+ */
+function Home() {
+  const { authLoading, authUser, selectedUser, refreshMe } = useUserContext();
+  if (authLoading) return <PageLoader />;
+  if (!authUser) return <AuthScreen onSuccess={() => void refreshMe()} />;
+  if (!selectedUser) return <NoProfileScreen />;
+  return <Navigate to="/dashboard" replace />;
+}
+
+/** Only for signed-in members; everyone else is sent back to "/" to sign in (or see why not). */
 function RequireUser({ children }: { children: React.ReactNode }) {
   const { selectedUser, usersLoading } = useUserContext();
-  if (usersLoading) return null;
+  if (usersLoading) return <PageLoader />;
   if (!selectedUser) return <Navigate to="/" replace />;
   return <>{children}</>;
 }
@@ -59,7 +73,7 @@ function RequireUser({ children }: { children: React.ReactNode }) {
 function MainApp() {
   return (
     <Routes>
-      <Route path="/" element={<UserSelectScreen />} />
+      <Route path="/" element={<Home />} />
       <Route
         path="/claim/:token"
         element={

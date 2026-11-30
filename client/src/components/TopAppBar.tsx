@@ -17,7 +17,7 @@ import {
 } from '@mui/material';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
-import SwitchAccountIcon from '@mui/icons-material/SwitchAccount';
+import LogoutIcon from '@mui/icons-material/Logout';
 import LightModeIcon from '@mui/icons-material/LightMode';
 import DarkModeIcon from '@mui/icons-material/DarkMode';
 import SettingsBrightnessIcon from '@mui/icons-material/SettingsBrightness';
@@ -25,6 +25,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { useUserContext } from '../context/UserContext';
 import { usePeriodContext } from '../context/PeriodContext';
 import { useThemeMode } from '../context/ThemeContext';
+import { useSignOut } from '../hooks/useSignOut';
 import { formatDayLabel, formatDayLabelShort } from '../utils/dates';
 
 export default function TopAppBar() {
@@ -34,6 +35,7 @@ export default function TopAppBar() {
   const { selectedUser } = useUserContext();
   const { selectedDay, isToday, goToToday, goToPreviousDay, goToNextDay } = usePeriodContext();
   const { mode, setMode } = useThemeMode();
+  const signOut = useSignOut();
 
   const [userDrawerOpen, setUserDrawerOpen] = useState(false);
 
@@ -108,7 +110,7 @@ export default function TopAppBar() {
                       {selectedUser.display_name}
                     </Typography>
                     <Typography variant="caption" color="text.secondary">
-                      Active user
+                      Signed in
                     </Typography>
                   </Box>
                 </Box>
@@ -154,14 +156,14 @@ export default function TopAppBar() {
                 <ListItemButton
                   onClick={() => {
                     setUserDrawerOpen(false);
-                    navigate('/');
+                    void signOut();
                   }}
                   sx={{ borderRadius: 2, py: 1.25 }}
                 >
                   <ListItemIcon sx={{ minWidth: 36 }}>
-                    <SwitchAccountIcon fontSize="small" />
+                    <LogoutIcon fontSize="small" />
                   </ListItemIcon>
-                  <ListItemText primary="Switch user" primaryTypographyProps={{ fontWeight: 600, fontSize: '0.9rem' }} />
+                  <ListItemText primary="Sign out" primaryTypographyProps={{ fontWeight: 600, fontSize: '0.9rem' }} />
                 </ListItemButton>
               </List>
               <Box sx={{ height: 8 }} />

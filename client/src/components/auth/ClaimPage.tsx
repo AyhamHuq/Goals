@@ -29,7 +29,7 @@ function claimErrorMessage(err: unknown): string {
 export default function ClaimPage() {
   const { token = '' } = useParams<{ token: string }>();
   const navigate = useNavigate();
-  const { setSelectedUser } = useUserContext();
+  const { refreshMe } = useUserContext();
   const { data: session, isPending } = authClient.useSession();
   const [error, setError] = useState<string | null>(null);
   // Tokens are single-use, so guard against React StrictMode / re-render double calls.
@@ -41,12 +41,11 @@ export default function ClaimPage() {
     if (isPending || !signedIn || redeemed.current === token) return;
     redeemed.current = token;
     claimProfile(token)
-      .then((member) => {
-        setSelectedUser(member);
-        navigate('/dashboard', { replace: true });
-      })
+      // The profile now has a login: re-read /api/me so the app sees the member before routing
+      .then(() => refreshMe())
+      .then(() => navigate('/dashboard', { replace: true }))
       .catch((err) => setError(claimErrorMessage(err)));
-  }, [isPending, signedIn, token, setSelectedUser, navigate]);
+  }, [isPending, signedIn, token, refreshMe, navigate]);
 
   if (error) {
     return (
@@ -61,7 +60,7 @@ export default function ClaimPage() {
             onClick={() => navigate('/')}
             sx={{ py: 1.5, fontWeight: 800, borderRadius: 3, bgcolor: '#fff', color: '#6C5CE7' }}
           >
-            Back to the profile picker
+            Back to the start
           </Button>
         </Box>
       </AuthShell>
@@ -84,6 +83,7 @@ export default function ClaimPage() {
       title="Claim your profile"
       subtitle="Sign in or create an account to keep your goals and history."
       callbackURL={`/claim/${encodeURIComponent(token)}`}
+      showDemoAccounts={false}
     />
   );
 }

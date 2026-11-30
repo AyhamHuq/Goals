@@ -5,10 +5,9 @@ export async function getVapidPublicKey(): Promise<string> {
   return res.data.publicKey;
 }
 
-export async function subscribeUser(userId: string, subscription: PushSubscription): Promise<void> {
+export async function subscribeUser(subscription: PushSubscription): Promise<void> {
   const sub = subscription.toJSON();
   await apiClient.post('/push/subscribe', {
-    userId,
     subscription: {
       endpoint: sub.endpoint,
       keys: {

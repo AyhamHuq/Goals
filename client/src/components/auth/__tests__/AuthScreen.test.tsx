@@ -111,3 +111,67 @@ describe('AuthScreen', () => {
     expect(signInSocial).toHaveBeenCalledWith({ provider: 'google', callbackURL: '/claim/abc' });
   });
 });
+
+describe('AuthScreen demo accounts ("Try as...")', () => {
+  const demoConfig = {
+    google: false,
+    quickLogin: true,
+    demoPassword: 'demo-password',
+    demoAccounts: [
+      { display_name: 'Alex', email: 'alex@demo.local', avatar_color: '#1976d2' },
+      { display_name: 'Jordan', email: 'jordan@demo.local', avatar_color: '#388e3c' },
+    ],
+  };
+
+  it('does not show the row on a normal deployment', async () => {
+    render(<AuthScreen />);
+    await waitFor(() => expect(getAuthConfig).toHaveBeenCalled());
+    expect(screen.queryByText(/try as/i)).not.toBeInTheDocument();
+  });
+
+  it('shows one avatar per demo account when quick login is on', async () => {
+    getAuthConfig.mockResolvedValue(demoConfig);
+    render(<AuthScreen />);
+    expect(await screen.findByRole('button', { name: 'Try as Alex' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try as Jordan' })).toBeInTheDocument();
+  });
+
+  it('signs in with the demo password in one tap', async () => {
+    const onSuccess = vi.fn();
+    getAuthConfig.mockResolvedValue(demoConfig);
+    signInEmail.mockResolvedValue({ data: {}, error: null });
+    render(<AuthScreen onSuccess={onSuccess} />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Try as Jordan' }));
+
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled());
+    expect(signInEmail).toHaveBeenCalledWith({
+      email: 'jordan@demo.local',
+      password: 'demo-password',
+    });
+  });
+
+  it('shows the error when the demo sign-in fails', async () => {
+    getAuthConfig.mockResolvedValue(demoConfig);
+    signInEmail.mockResolvedValue({ data: null, error: { message: 'Invalid email or password' } });
+    render(<AuthScreen />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Try as Alex' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid email or password');
+  });
+
+  it('can be hidden (the claim page does not want it)', async () => {
+    getAuthConfig.mockResolvedValue(demoConfig);
+    render(<AuthScreen showDemoAccounts={false} />);
+    await waitFor(() => expect(getAuthConfig).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: /try as/i })).not.toBeInTheDocument();
+  });
+
+  it('ignores a config that lists accounts without turning quick login on', async () => {
+    getAuthConfig.mockResolvedValue({ ...demoConfig, quickLogin: false });
+    render(<AuthScreen />);
+    await waitFor(() => expect(getAuthConfig).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: /try as/i })).not.toBeInTheDocument();
+  });
+});

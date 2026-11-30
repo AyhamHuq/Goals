@@ -11,6 +11,7 @@ export interface User {
   last_active_at: string | null;
   created_at: string;
   push_reminders_enabled: boolean;
+  role?: 'admin' | 'member';
 }
 
 export interface Category {

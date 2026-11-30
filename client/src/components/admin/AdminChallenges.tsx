@@ -19,6 +19,7 @@ import {
   useSetLeader,
   useCancelChallenge,
   useAdminUsers,
+  useAdminGroups,
 } from '../../hooks/useAdmin';
 
 function defaultFrom(): string {
@@ -41,20 +42,10 @@ export default function AdminChallenges() {
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [selectedLeader, setSelectedLeader] = useState('');
 
-  // Get group_id from users API on mount
-  const [groupIdState, setGroupIdState] = useState<string | undefined>(undefined);
-
-  React.useEffect(() => {
-    if (!groupIdState) {
-      import('../../api/client').then(({ default: apiClient }) => {
-        apiClient.get('/users').then(res => {
-          if (res.data?.length > 0) {
-            setGroupIdState(res.data[0].group_id);
-          }
-        }).catch(() => {});
-      });
-    }
-  }, [groupIdState]);
+  // Challenges are per group. Until the admin dashboard has a group selector, manage the first
+  // (oldest) group; /api/users is session-scoped now and the admin host has no member session.
+  const { data: groups } = useAdminGroups();
+  const groupIdState = groups?.[0]?.id;
 
   const { data: users } = useAdminUsers(defaultFrom(), today());
   const { data: currentChallenge, isLoading: loadingCurrent } = useCurrentChallenge(groupIdState);

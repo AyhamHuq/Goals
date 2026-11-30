@@ -2,8 +2,8 @@ import React from 'react';
 import { Box, Typography, useMediaQuery, useTheme } from '@mui/material';
 
 /**
- * Full-screen gradient backdrop with the animated logo, matching UserSelectScreen so the
- * sign-in flow feels like part of the same app. Safe-area padding keeps it usable in the
+ * Full-screen gradient backdrop with the animated logo, matching the app's other full-screen
+ * views so the sign-in flow feels like part of the same app. Safe-area padding keeps it usable in the
  * iOS home-screen PWA.
  */
 export default function AuthShell({

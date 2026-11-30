@@ -29,6 +29,18 @@ export async function checkAdminAuth(): Promise<boolean> {
   }
 }
 
+export interface AdminGroup {
+  id: string;
+  name: string;
+  member_count: number;
+}
+
+/** Every group; the admin host has no member session, so /api/users cannot supply group ids. */
+export async function getAdminGroups(): Promise<AdminGroup[]> {
+  const res = await apiClient.get<AdminGroup[]>('/admin/groups', { withCredentials: true });
+  return res.data;
+}
+
 export async function getAdminOverview(from: string, to: string): Promise<OverviewStats> {
   const res = await apiClient.get('/admin/overview', { params: { from, to }, withCredentials: true });
   return res.data;

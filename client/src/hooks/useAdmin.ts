@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
+  getAdminGroups,
   getAdminOverview,
   getAdminTrends,
   getAdminHeatmap,
@@ -16,6 +17,14 @@ import {
   cancelAdminChallenge,
   getChallengeHistory,
 } from '../api/admin';
+
+export function useAdminGroups() {
+  return useQuery({
+    queryKey: ['admin', 'groups'],
+    queryFn: getAdminGroups,
+    staleTime: 60_000,
+  });
+}
 
 export function useAdminOverview(from: string, to: string) {
   return useQuery({

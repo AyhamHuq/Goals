@@ -1,8 +1,19 @@
 import apiClient from './client';
 import { User } from '../types';
 
+export interface DemoAccount {
+  display_name: string;
+  email: string;
+  avatar_color: string;
+}
+
 export interface AuthConfig {
   google: boolean;
+  /** One-tap demo sign-in is on (demo, sandbox, local dev). */
+  quickLogin?: boolean;
+  demoAccounts?: DemoAccount[];
+  /** Shared password of the demo accounts; only sent when quickLogin is on. */
+  demoPassword?: string;
 }
 
 export interface AuthUser {

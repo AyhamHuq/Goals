@@ -1,12 +1,12 @@
 import apiClient from './client';
 
-export async function markDayComplete(userId: string, completedDate: string): Promise<void> {
-  await apiClient.post('/daily-completions', { user_id: userId, completed_date: completedDate });
+export async function markDayComplete(completedDate: string): Promise<void> {
+  await apiClient.post('/daily-completions', { completed_date: completedDate });
 }
 
-export async function unmarkDayComplete(userId: string, completedDate: string): Promise<void> {
+export async function unmarkDayComplete(completedDate: string): Promise<void> {
   await apiClient.delete('/daily-completions', {
-    params: { user_id: userId, completed_date: completedDate },
+    params: { completed_date: completedDate },
   });
 }
 

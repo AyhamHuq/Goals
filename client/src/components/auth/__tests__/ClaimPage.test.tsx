@@ -7,7 +7,7 @@ import type { User } from '../../../types';
 
 const useSession = vi.fn();
 const claimProfile = vi.fn();
-const setSelectedUser = vi.fn();
+const refreshMe = vi.fn();
 
 vi.mock('../../../lib/authClient', () => ({
   authClient: {
@@ -21,7 +21,7 @@ vi.mock('../../../api/auth', () => ({
   getAuthConfig: () => Promise.resolve({ google: false }),
 }));
 vi.mock('../../../context/UserContext', () => ({
-  useUserContext: () => ({ setSelectedUser }),
+  useUserContext: () => ({ refreshMe }),
 }));
 
 import ClaimPage from '../ClaimPage';
@@ -34,7 +34,7 @@ function renderAt(path = '/claim/tok123') {
       <Routes>
         <Route path="/claim/:token" element={<ClaimPage />} />
         <Route path="/dashboard" element={<div>dashboard page</div>} />
-        <Route path="/" element={<div>picker page</div>} />
+        <Route path="/" element={<div>start page</div>} />
       </Routes>
     </MemoryRouter>,
   );
@@ -47,7 +47,8 @@ function httpError(status: number) {
 beforeEach(() => {
   useSession.mockReset();
   claimProfile.mockReset();
-  setSelectedUser.mockReset();
+  refreshMe.mockReset();
+  refreshMe.mockResolvedValue(undefined);
 });
 
 describe('ClaimPage', () => {
@@ -66,14 +67,14 @@ describe('ClaimPage', () => {
     expect(claimProfile).not.toHaveBeenCalled();
   });
 
-  it('claims the profile once signed in, selects it and goes to the dashboard', async () => {
+  it('claims the profile once signed in, re-reads /api/me and goes to the dashboard', async () => {
     useSession.mockReturnValue({ data: { user: { id: 'a1' } }, isPending: false });
     claimProfile.mockResolvedValue(member);
     renderAt();
     expect(await screen.findByText('dashboard page')).toBeInTheDocument();
     expect(claimProfile).toHaveBeenCalledTimes(1);
     expect(claimProfile).toHaveBeenCalledWith('tok123');
-    expect(setSelectedUser).toHaveBeenCalledWith(member);
+    expect(refreshMe).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -85,7 +86,7 @@ describe('ClaimPage', () => {
     claimProfile.mockRejectedValue(httpError(status));
     renderAt();
     expect(await screen.findByText(message)).toBeInTheDocument();
-    expect(setSelectedUser).not.toHaveBeenCalled();
+    expect(refreshMe).not.toHaveBeenCalled();
     expect(screen.queryByText('dashboard page')).not.toBeInTheDocument();
   });
 
@@ -96,12 +97,12 @@ describe('ClaimPage', () => {
     expect(await screen.findByText(/something went wrong/i)).toBeInTheDocument();
   });
 
-  it('offers a way back to the profile picker after an error', async () => {
+  it('offers a way back to the start after an error', async () => {
     useSession.mockReturnValue({ data: { user: { id: 'a1' } }, isPending: false });
     claimProfile.mockRejectedValue(httpError(410));
     renderAt();
-    const back = await screen.findByRole('button', { name: /profile picker/i });
+    const back = await screen.findByRole('button', { name: /back to the start/i });
     await userEvent.click(back);
-    await waitFor(() => expect(screen.getByText('picker page')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('start page')).toBeInTheDocument());
   });
 });

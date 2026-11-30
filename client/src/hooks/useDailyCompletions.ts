@@ -4,8 +4,9 @@ import { markDayComplete, unmarkDayComplete } from '../api/dailyCompletions';
 export function useMarkDayComplete() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ userId, completedDate }: { userId: string; completedDate: string }) =>
-      markDayComplete(userId, completedDate),
+    // userId is accepted for existing callers; the server acts on the signed-in member
+    mutationFn: ({ completedDate }: { userId?: string; completedDate: string }) =>
+      markDayComplete(completedDate),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
@@ -15,8 +16,8 @@ export function useMarkDayComplete() {
 export function useUnmarkDayComplete() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ userId, completedDate }: { userId: string; completedDate: string }) =>
-      unmarkDayComplete(userId, completedDate),
+    mutationFn: ({ completedDate }: { userId?: string; completedDate: string }) =>
+      unmarkDayComplete(completedDate),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },

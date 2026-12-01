@@ -47,7 +47,7 @@ function renderCard(goal: GoalWithProgress & { id: string }, props: Partial<Reac
 describe('GoalCard', () => {
   describe('content', () => {
     it('shows the title and the category above it', () => {
-      renderCard(makeGoal({ title: 'Read 300 pages', category: { id: 'c1', name: 'Quran' } }));
+      renderCard(makeGoal({ title: 'Read 300 pages', category: { id: 'c1', name: 'Quran', units: [] } }));
       expect(screen.getByText('Read 300 pages')).toBeInTheDocument();
       expect(screen.getByText('Quran')).toBeInTheDocument();
     });

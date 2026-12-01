@@ -14,13 +14,27 @@ export interface User {
   role?: 'admin' | 'member';
 }
 
+/** One unit a goal type can be tracked in. `to_base` is how many main units one of it is. */
+export interface CategoryUnit {
+  id: string;
+  name: string;
+  /** null = no rate yet (legacy unit); the main unit is always 1 */
+  to_base: number | null;
+  is_main: boolean;
+  sort_order: number;
+}
+
+/** A goal type, as returned by GET /api/categories (main unit first in `units`). */
 export interface Category {
   id: string;
-  group_id: string;
   name: string;
+  /** Icon key (scale, pulse, speech, book, case, bookmark, cap, heart, leaf, star, ...) */
   icon: string | null;
   sort_order: number;
-  created_at: string;
+  goal_type: GoalType;
+  units: CategoryUnit[];
+  /** Non-archived goals the group has in this type for the current month */
+  goals_this_month: number;
 }
 
 export interface Goal {
@@ -57,7 +71,7 @@ export interface GoalWithProgress {
   category_id: string | null;
   period_key: string;
   title: string;
-  category: { id: string; name: string } | null;
+  category: { id: string; name: string; units: CategoryUnit[] } | null;
   target_value: number;
   unit: string;
   frequency_type: FrequencyType;

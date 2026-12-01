@@ -197,4 +197,48 @@ describe('getMonthlyDisplay', () => {
     const goal = makeGoal({ expected_value: null });
     expect(getMonthlyDisplay(goal).expected).toBeNull();
   });
+
+  describe('with the category units', () => {
+    const unit = (name: string, to_base: number | null, is_main = false, sort_order = 0) => ({
+      id: `u-${name}`, name, to_base, is_main, sort_order,
+    });
+    const FITNESS = {
+      id: 'c1',
+      name: 'Fitness',
+      units: [unit('minutes', 1, true, 0), unit('hours', 60, false, 1), unit('steps', null, false, 2)],
+    };
+
+    it('scales to the biggest unit the monthly total reaches (minutes to hours)', () => {
+      const goal = makeGoal({
+        category: FITNESS, frequency_type: 'daily', target_value: 30, unit: 'minutes', current_value: 450, expected_value: 300,
+      });
+      const display = getMonthlyDisplay(goal);
+      expect(display).toMatchObject({ unit: 'hours', monthlyTarget: 15, current: 7.5 });
+      expect(display.expected).toBeCloseTo(5);
+    });
+
+    it('keeps the unit when the total is below one of the next unit', () => {
+      const goal = makeGoal({ category: FITNESS, frequency_type: 'daily', target_value: 1, unit: 'minutes' });
+      expect(getMonthlyDisplay(goal)).toMatchObject({ unit: 'minutes', monthlyTarget: 30 });
+    });
+
+    it('scales down to a smaller unit when the target is below one of the goal unit', () => {
+      const goal = makeGoal({ category: FITNESS, target_value: 0.5, unit: 'hours', current_value: 0.25 });
+      expect(getMonthlyDisplay(goal)).toMatchObject({ unit: 'minutes', monthlyTarget: 30, current: 15 });
+    });
+
+    it('does not scale a unit that has no rate', () => {
+      const goal = makeGoal({ category: FITNESS, frequency_type: 'daily', target_value: 8000, unit: 'steps' });
+      expect(getMonthlyDisplay(goal)).toMatchObject({ unit: 'steps', monthlyTarget: 240000 });
+    });
+
+    it('falls back to minutes to hours when the category has no rates for minutes', () => {
+      const goal = makeGoal({
+        category: { id: 'c2', name: 'Learning', units: [unit('minutes', null, true)] },
+        frequency_type: 'daily', target_value: 30, unit: 'minutes',
+      });
+      // Not "converted": the fallback still reads 900 minutes as 15 hours
+      expect(getMonthlyDisplay(goal)).toMatchObject({ unit: 'hours', monthlyTarget: 15 });
+    });
+  });
 });

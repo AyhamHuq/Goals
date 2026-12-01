@@ -51,7 +51,15 @@ function makeGoal(overrides: Partial<GoalWithProgress> = {}): GoalWithProgress &
     category_id: 'c1',
     period_key: '2026-11',
     title: 'Read 300 pages',
-    category: { id: 'c1', name: 'Quran' },
+    category: {
+      id: 'c1',
+      name: 'Quran',
+      units: [
+        { id: 'u1', name: 'pages', to_base: 1, is_main: true, sort_order: 0 },
+        { id: 'u2', name: 'juz', to_base: 20, is_main: false, sort_order: 1 },
+        { id: 'u3', name: 'hizb', to_base: null, is_main: false, sort_order: 2 },
+      ],
+    },
     target_value: 300,
     unit: 'pages',
     frequency_type: 'total',
@@ -96,6 +104,8 @@ describe('GoalDetail', () => {
 
   it('switches the figures to another unit of the category', async () => {
     renderDetail();
+    // hizb has no rate, so it cannot be offered
+    expect(screen.queryByRole('tab', { name: 'Hizb' })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', { name: 'Juz' }));
     expect(screen.getByText('9.1')).toBeInTheDocument();
     expect(screen.getByText(/of 15 juz/)).toBeInTheDocument();

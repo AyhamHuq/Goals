@@ -1,5 +1,5 @@
-import { GoalWithProgress } from '../types';
-import { UNIT_CONVERSIONS } from '../constants/unitConversions';
+import { CategoryUnit, GoalWithProgress } from '../types';
+import { convertibleUnits, convertUnit } from '../constants/unitConversions';
 
 export function getFrequencyLabel(
   frequencyType: string,
@@ -55,31 +55,25 @@ function scaleMinutesToHours(
 }
 
 /**
- * Auto-scale a value to a more readable unit using the category's unit conversion map.
- * Picks the largest unit where the converted value is >= 1.
- * Falls back to scaleMinutesToHours for unknown categories.
+ * Auto-scale a value to a more readable unit using the category's units.
+ * Picks the largest unit the value converts to as >= 1.
+ * Falls back to scaleMinutesToHours when the unit has nothing to convert to.
  */
 function scaleForDisplay(
   value: number,
   unit: string,
-  categoryName: string | null | undefined,
+  units: readonly CategoryUnit[] | undefined,
 ): { value: number; unit: string } {
-  if (!categoryName) return scaleMinutesToHours(value, unit);
-  const map = UNIT_CONVERSIONS[categoryName];
-  if (!map) return scaleMinutesToHours(value, unit);
+  const candidates = convertibleUnits(unit, units);
+  if (candidates.length < 2) return scaleMinutesToHours(value, unit);
 
-  const currentFactor = map.toBase[unit];
-  if (!currentFactor) return { value, unit };
-
-  const valueInBase = value * currentFactor;
-  // Sort units ascending by their toBase factor (smaller units first)
-  const sortedBySize = map.units
-    .filter((u) => map.toBase[u] !== undefined)
-    .sort((a, b) => map.toBase[a] - map.toBase[b]);
+  // Smallest unit first (a unit's rate is how many main units it is), so the last match is the largest
+  const rate = (name: string) => units!.find((u) => u.name === name)!.to_base as number;
+  const bySize = [...candidates].sort((a, b) => rate(a) - rate(b));
 
   let best = { value, unit };
-  for (const candidate of sortedBySize) {
-    const candidateValue = valueInBase / map.toBase[candidate];
+  for (const candidate of bySize) {
+    const candidateValue = convertUnit(value, unit, candidate, units);
     if (candidateValue >= 1) {
       best = { value: Math.round(candidateValue * 10) / 10, unit: candidate };
     }
@@ -124,7 +118,7 @@ export function getMonthlyDisplay(goal: GoalWithProgress): MonthlyDisplay {
   }
 
   const rawMonthly = getMonthlyTotal(goal.frequency_type, goal.target_value);
-  const { value: monthlyTarget, unit } = scaleForDisplay(rawMonthly, goal.unit, goal.category?.name);
+  const { value: monthlyTarget, unit } = scaleForDisplay(rawMonthly, goal.unit, goal.category?.units);
 
   // If unit changed (minutes → hours), scale current and expected by the same factor
   const scale = monthlyTarget / rawMonthly;

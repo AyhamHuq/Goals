@@ -1,5 +1,7 @@
 import { pool } from '../db/pool';
 import { ensureDemoLogins } from './demoLoginService';
+import { FAMILY_CATEGORIES, plainUnit, type SeedCategory } from '../constants/defaultCategories';
+import { insertCategoryWithUnits } from './categoryUnits';
 
 // Seeded pseudo-random number generator for reproducible demo data
 function mulberry32(seed: number) {
@@ -60,22 +62,21 @@ export async function seedDemoDatabase(): Promise<void> {
     }
 
     // ── Categories ────────────────────────────────────────────────────────
-    const categories = [
-      { name: 'Weight Loss',           icon: '⚖️',  order: 0 },
-      { name: 'Arabic Learning',       icon: '📖',  order: 1 },
-      { name: 'Fitness',               icon: '🏋️',  order: 2 },
-      { name: 'Quran',                 icon: '🕌',  order: 3 },
-      { name: 'Professional Learning', icon: '💼',  order: 4 },
-    ];
+    // The family types, plus every other unit the demo goals below are tracked in (no rates)
+    const extraUnits: Record<string, string[]> = {
+      'Arabic Learning': ['minutes', 'cards'],
+      Fitness: ['miles', 'sessions', 'steps'],
+      Quran: ['juz'],
+      'Professional Learning': ['pages', 'problems'],
+    };
+    const categories: SeedCategory[] = FAMILY_CATEGORIES.map((cat) => ({
+      ...cat,
+      units: [...cat.units, ...(extraUnits[cat.name] ?? []).map(plainUnit)],
+    }));
 
     const catIds: Record<string, string> = {};
-    for (const cat of categories) {
-      const res = await client.query<{ id: string }>(
-        `INSERT INTO categories (group_id, name, icon, sort_order)
-         VALUES ($1, $2, $3, $4) RETURNING id`,
-        [groupId, cat.name, cat.icon, cat.order]
-      );
-      catIds[cat.name] = res.rows[0].id;
+    for (let i = 0; i < categories.length; i++) {
+      catIds[categories[i].name] = await insertCategoryWithUnits(client, groupId, categories[i], i);
     }
 
     // ── Date range: 90 days back from today (2026-04-17) ─────────────────
@@ -159,7 +160,7 @@ export async function seedDemoDatabase(): Promise<void> {
         {
           title: 'Practice Arabic',
           target_value: 60,
-          unit: 'min',
+          unit: 'minutes',
           frequency_type: 'daily',
           goal_type: 'accumulation',
           category: 'Arabic Learning',
@@ -280,7 +281,7 @@ export async function seedDemoDatabase(): Promise<void> {
         {
           title: 'Arabic reading',
           target_value: 45,
-          unit: 'min',
+          unit: 'minutes',
           frequency_type: 'daily',
           goal_type: 'accumulation',
           category: 'Arabic Learning',

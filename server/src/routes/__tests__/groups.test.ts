@@ -91,7 +91,7 @@ describe('POST /api/groups', () => {
 
   it('creates the group with me as admin', async () => {
     mockNoProfile();
-    routeQueries([/INSERT INTO groups/, { rows: [group] }], [/INSERT INTO users/, { rows: [member] }]);
+    routeQueries([/INSERT INTO groups/, { rows: [group] }], [/INSERT INTO users/, { rows: [member] }], [/INSERT INTO categories/, { rows: [{ id: 'cat-1' }] }]);
     const res = await request(app).post('/api/groups').send({ name: ' The Smiths ', display_name: 'Sam' });
     expect(res.status).toBe(201);
     expect(res.body).toEqual({ group, member });

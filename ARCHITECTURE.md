@@ -25,11 +25,26 @@ CREATE TABLE IF NOT EXISTS categories (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     group_id    UUID NOT NULL REFERENCES groups(id),
     name        VARCHAR(100) NOT NULL,
-    icon        VARCHAR(50),
+    icon        VARCHAR(50),     -- icon key (scale, pulse, speech, book, case, bookmark, cap, heart, leaf, star), not an emoji
     sort_order  SMALLINT NOT NULL DEFAULT 0,
+    goal_type   VARCHAR(15) NOT NULL DEFAULT 'accumulation' CHECK (goal_type IN ('accumulation','measurement')),  -- 013
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE(group_id, name)
 );
+
+-- 013: the units a goal type can be tracked in, with the exchange rates between them
+CREATE TABLE category_units (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    category_id UUID NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+    name        VARCHAR(50) NOT NULL,
+    to_base     NUMERIC CHECK (to_base IS NULL OR to_base > 0),   -- how many main units one of this unit is; NULL = no rate yet
+    is_main     BOOLEAN NOT NULL DEFAULT FALSE,                   -- the main unit is always to_base = 1
+    sort_order  SMALLINT NOT NULL DEFAULT 0,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CHECK (NOT is_main OR COALESCE(to_base, 0) = 1)
+);
+CREATE UNIQUE INDEX category_units_name_idx ON category_units (category_id, lower(name));
+CREATE UNIQUE INDEX category_units_one_main_idx ON category_units (category_id) WHERE is_main;
 
 CREATE TABLE IF NOT EXISTS goals (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -40,6 +55,8 @@ CREATE TABLE IF NOT EXISTS goals (
     target_value    NUMERIC(10,2) NOT NULL,
     unit            VARCHAR(50) NOT NULL,
     frequency_type  VARCHAR(10) NOT NULL CHECK (frequency_type IN ('total','daily','weekly')),
+    goal_type       VARCHAR(15) NOT NULL DEFAULT 'accumulation' CHECK (goal_type IN ('accumulation','measurement')),  -- 002
+    start_value     NUMERIC(10,2),   -- 002: where a measurement goal starts
     is_archived     BOOLEAN NOT NULL DEFAULT FALSE,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -181,12 +198,25 @@ PATCH /api/users/:id/touch
 
 ```
 GET /api/categories
-→ Category[]  (my group's, ordered by sort_order; a group_id param is ignored)
+→ [{ id, name, icon, sort_order, goal_type, units: [{ id, name, to_base, is_main, sort_order }], goals_this_month }]
+  (my group's goal types, ordered by sort_order; a group_id param is ignored)
+  units: main unit first; to_base is a number (main = 1) or null (no rate yet)
+  goals_this_month: the group's non-archived goals in the type for the current month (UTC YYYY-MM)
 
 POST /api/categories
 Body: { name: string, icon?: string }   (group_id is ignored: always my group)
-→ 201 Category
+→ 201 Category row (accumulation, no units; the propose / approve flow replaces this in the next PRs)
 ```
+
+#### Goal types and units
+
+A *goal type* is a category plus its units and the exchange rates between them (Swimming: laps, with 1 lap = 25 meters). It is data per group, not client constants.
+
+- `goal_type` on the category (`accumulation` running total, `measurement` latest reading) decides how goals in it behave; the goal form takes it from the category.
+- Each unit has `to_base`: how many main units one of it is. The main unit is `to_base = 1`; rates may be approximate. `NULL` means the unit has no rate yet, so values cannot be converted to or from it.
+- Migration 013 retired the old hardcoded equivalencies (juz, kg, steps, lectures ↔ hours, ...). It backfilled each category's units from the units its goals use (case-insensitive, most common spelling). The main unit is the type's old default unit if a goal uses it (Weight Loss lbs, Fitness minutes, Arabic Learning lectures, Quran pages, Professional Learning hours, Health days, Reading pages, Learning minutes, Mindfulness minutes), otherwise the most-used unit; every other unit has `to_base NULL`. A category with no goals gets just its default main unit when it has one. Icons were mapped from emoji to keys and `goal_type` was set to `measurement` for Weight Loss and for categories with measurement goals.
+- New groups get `DEFAULT_CATEGORIES` (Fitness minutes, Health days, Reading pages, Learning minutes, Professional Learning hours, Mindfulness minutes), each with its main unit and no rates.
+- Client helpers (`client/src/constants/unitConversions.ts`) work on a unit list: `convertUnit(value, from, to, units)`, `convertibleUnits(unit, units)` (the unit and every unit with a rate, when the unit itself has one) and `rateLabel(a, b)` ("1 juz = 20 pages").
 
 ### Goals
 
@@ -195,11 +225,11 @@ GET /api/goals?user_id=<uuid>&period_key=<YYYY-MM>
 → Goal[]  (with category_name, category_icon joined; user_id defaults to me, must be in my group else 404)
 
 POST /api/goals
-Body: { category_id?, period_key, title, target_value, unit, frequency_type }   (user_id ignored: the goal is mine)
+Body: { category_id?, period_key, title, target_value, unit, frequency_type, goal_type?, start_value? }   (user_id ignored: the goal is mine; start_value is required when goal_type is 'measurement')
 → 201 Goal  (400 if category_id is not one of my group's categories)
 
 PUT /api/goals/:id
-Body: { title?, target_value?, unit?, frequency_type?, category_id? }
+Body: { title?, target_value?, unit?, frequency_type?, goal_type?, start_value?, category_id? }
 → Goal  (404 unless it is my goal)
 
 DELETE /api/goals/:id
@@ -358,7 +388,10 @@ Client: `AdminLayout` has a group selector ("All groups" plus each group) whose 
     {
       "id": "uuid",
       "title": "Read books",
-      "category": { "id": "uuid", "name": "Reading" },
+      "category": {
+        "id": "uuid", "name": "Reading",
+        "units": [{ "id": "uuid", "name": "pages", "to_base": 1, "is_main": true, "sort_order": 0 }]
+      },
       "target_value": 4,
       "unit": "books",
       "frequency_type": "total",
@@ -444,7 +477,7 @@ Re-claiming a profile deliberately replaces its `auth_user_id`; it doubles as th
 **Invite codes.** Every group has an 8-character `invite_code` from the alphabet `ABCDEFGHJKMNPQRSTUVWXYZ23456789` (no 0/O/1/I/L), generated with `crypto.randomInt` (`groupService.generateInviteCode`) and stored upper-case; lookups upper-case and trim the input, so codes are case-insensitive. The shareable link is `<origin>/join/<code>`. Admins can regenerate the code (the old one stops working immediately). Existing groups got random codes in migration 012. Only admins ever receive the code from the API.
 
 **Flow.**
-1. *Create:* `POST /api/groups` runs in one transaction: group (with a fresh code), the creator's profile as `admin` with the first palette colour, `groups.created_by`, and the generic `DEFAULT_CATEGORIES` (`server/src/constants/defaultCategories.ts`: Fitness, Health, Reading, Learning, Professional Learning, Mindfulness). The family seed list in `seedService.ts` is unchanged.
+1. *Create:* `POST /api/groups` runs in one transaction: group (with a fresh code), the creator's profile as `admin` with the first palette colour, `groups.created_by`, and the generic `DEFAULT_CATEGORIES` (`server/src/constants/defaultCategories.ts`: Fitness, Health, Reading, Learning, Professional Learning, Mindfulness), each with its icon key, `goal_type` and main unit (`category_units`). The family seed (`FAMILY_CATEGORIES`, used by `seedService.ts` and `demoSeedService.ts`) also creates units.
 2. *Join:* the person enters a code (or opens `/join/<code>`); `GET /api/groups/lookup/:code` shows the group name and size; `POST /api/groups/join` stores a `pending` row in `group_join_requests` (partial unique index: one pending request per login) and pushes every admin of that group. `/api/me` now reports the `pendingRequest`, so the client shows the waiting screen, which re-checks on focus and every ~20 s. `DELETE /api/groups/join` cancels.
 3. *Decide:* an admin sees pending requests on the Members page. **Approve as new member** inserts a profile (next palette colour, next `sort_order`). **Approve & link to existing profile** takes an *unclaimed* profile of the admin's group (`auth_user_id IS NULL`) and sets its `auth_user_id` to the requester's login, so goal history is kept; this is the way for an existing family member who signed up without their claim link to get their old profile back. Both run in a transaction that locks the request row (`FOR UPDATE`), re-checks it is still `pending` and that the login has no profile yet, and records `status`, `linked_user_id`, `decided_at`, `decided_by`. **Reject** only records the decision; the person may ask again.
 4. *Roles:* admins can promote or demote members of their own group. `setMemberRole` locks the group row first so two admins cannot demote each other at once; the last admin cannot be demoted (409).
@@ -500,7 +533,7 @@ Edge cases handled:
 **How the client shows pace** (`client/src/utils/pace.ts`, unit-tested):
 - `paceStatus`: `on` when `on_track`; otherwise `close` if at least 80% of the expected amount (for measurement goals, 80% of the expected change from the start value), else `behind`. These map to the green / amber / orange pace colours in `theme/tokens.ts`.
 - `paceTickPct`: where the dark "you should be here today" tick sits on each bar (`expected / monthly target`, or the expected share of the change for measurement goals).
-- `paceDeltaText`: "12 pages ahead of pace" / "0.4 lbs behind pace", in the same unit the card shows (`goalFigures`: the goal's own unit when its category converts units, otherwise the readable scaling such as minutes → hours).
+- `paceDeltaText`: "12 pages ahead of pace" / "0.4 lbs behind pace", in the same unit the card shows (`goalFigures`: the goal's own unit when its category's units (`goal.category.units`) convert to each other, otherwise the readable scaling such as minutes → hours).
 - `projectFinish`: the finish date at the average daily rate so far ("Finishes around Nov 28"), or the per-day amount still needed. `progressSeries` builds the goal detail chart line from the goal's entries.
 - `quickAmounts`: the preset chips in the log sheet (half, one and two days of pace; ± a small step for measurement goals).
 

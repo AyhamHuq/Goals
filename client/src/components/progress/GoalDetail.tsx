@@ -19,7 +19,7 @@ import { useProgress, useUpdateProgress, useDeleteProgress } from '../../hooks/u
 import { useDeleteGoal } from '../../hooks/useGoals';
 import { useUserContext } from '../../context/UserContext';
 import { useToast } from '../Toast';
-import { convertUnit, getUnitsForCategory } from '../../constants/unitConversions';
+import { convertUnit, convertibleUnits } from '../../constants/unitConversions';
 import { fmtValue, getMonthlyLabel } from '../../utils/frequency';
 import { goalFigures, monthlyTarget, paceColor, paceStatus, PaceStatus, progressSeries, projectFinish } from '../../utils/pace';
 import { COLORS, EYEBROW_SX, SECTION_LABEL_SX } from '../../theme/tokens';
@@ -136,15 +136,15 @@ export default function GoalDetail({
 
   // ── Figures ────────────────────────────────────────────────────────────────
   const isMeasurement = goal.goal_type === 'measurement';
-  const categoryName = goal.category?.name ?? '';
+  const categoryUnits = goal.category?.units;
   const base = isMeasurement
     ? { current: goal.current_value, monthlyTarget: goal.target_value, expected: goal.expected_value, unit: goal.unit, isApprox: false }
     : goalFigures(goal);
-  const unitOptions = getUnitsForCategory(categoryName);
-  const canToggleUnit = unitOptions.length > 1 && unitOptions.includes(base.unit);
+  const unitOptions = convertibleUnits(base.unit, categoryUnits);
+  const canToggleUnit = unitOptions.length > 1;
   const [displayUnit, setDisplayUnit] = useState(base.unit);
   useEffect(() => setDisplayUnit(base.unit), [goal.id, base.unit]);
-  const conv = (v: number) => convertUnit(v, base.unit, displayUnit, categoryName);
+  const conv = (v: number) => convertUnit(v, base.unit, displayUnit, categoryUnits);
 
   const status = paceStatus(goal);
   const color = paceColor(goal);

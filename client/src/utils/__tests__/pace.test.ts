@@ -214,21 +214,45 @@ describe('todayLoggedText', () => {
   });
 });
 
+const unit = (name: string, to_base: number | null, is_main = false, sort_order = 0) => ({
+  id: `u-${name}`,
+  name,
+  to_base,
+  is_main,
+  sort_order,
+});
+
+const QURAN = {
+  id: 'c',
+  name: 'Quran',
+  units: [unit('pages', 1, true, 0), unit('juz', 20, false, 1), unit('hizb', null, false, 2)],
+};
+
 describe('goalFigures', () => {
   it('keeps a convertible goal in its own unit', () => {
-    const f = goalFigures(makeGoal({ category: { id: 'c', name: 'Quran' } }));
+    const f = goalFigures(makeGoal({ category: QURAN }));
     expect(f).toMatchObject({ unit: 'pages', monthlyTarget: 300, isApprox: false });
     expect(f.current).toBeCloseTo(182);
     expect(f.expected).toBeCloseTo(170);
   });
 
-  it('keeps the readable scaling for goals without a conversion map', () => {
-    const f = goalFigures(makeGoal({ frequency_type: 'daily', target_value: 30, unit: 'minutes', current_value: 600 }));
-    expect(f).toMatchObject({ unit: 'hours', monthlyTarget: 15, isApprox: true });
+  it('keeps a convertible goal in its own unit when it is not the main unit', () => {
+    // 15 juz is the biggest unit that reaches 1, so the goal's own unit is what the card shows
+    const f = goalFigures(makeGoal({ category: QURAN, unit: 'juz', target_value: 15, current_value: 9, expected_value: 8 }));
+    expect(f).toMatchObject({ unit: 'juz', monthlyTarget: 15 });
+    expect(f.current).toBeCloseTo(9);
+  });
+
+  it('keeps the readable scaling when the category has no conversion', () => {
+    const goal = { frequency_type: 'daily' as const, target_value: 30, unit: 'minutes', current_value: 600 };
+    const expected = { unit: 'hours', monthlyTarget: 15, isApprox: true };
+    expect(goalFigures(makeGoal({ ...goal }))).toMatchObject(expected);
+    const noRates = { id: 'c', name: 'Fitness', units: [unit('minutes', 1, true), unit('steps', null)] };
+    expect(goalFigures(makeGoal({ ...goal, category: noRates }))).toMatchObject(expected);
   });
 
   it('says how far ahead in the goal’s unit for convertible goals', () => {
-    expect(paceDeltaText(makeGoal({ category: { id: 'c', name: 'Quran' } }))).toBe('12 pages ahead of pace');
+    expect(paceDeltaText(makeGoal({ category: QURAN }))).toBe('12 pages ahead of pace');
   });
 });
 

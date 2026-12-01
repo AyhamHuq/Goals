@@ -12,7 +12,7 @@ export function createTestPool(): Pool {
 /** Truncate all data tables in FK-safe order, preserving schema. */
 export async function cleanTestDb(pool: Pool): Promise<void> {
   await pool.query(
-    'TRUNCATE TABLE progress_entries, goals, categories, users, groups RESTART IDENTITY CASCADE',
+    'TRUNCATE TABLE progress_entries, goals, category_units, categories, users, groups RESTART IDENTITY CASCADE',
   );
 }
 

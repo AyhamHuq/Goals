@@ -1,7 +1,7 @@
 import { addDays, format, getDaysInMonth, parseISO } from 'date-fns';
 import { GoalWithProgress } from '../types';
 import { COLORS } from '../theme/tokens';
-import { convertUnit, UNIT_CONVERSIONS } from '../constants/unitConversions';
+import { convertibleUnits, convertUnit } from '../constants/unitConversions';
 import { fmtValue, getMonthlyDisplay, MonthlyDisplay } from './frequency';
 
 // Pace helpers for the redesign: where a goal should be by the selected day and how it compares.
@@ -28,14 +28,13 @@ export const PACE_LABEL: Record<PaceStatus, string> = {
 /**
  * The figures a goal is shown with: the monthly view from getMonthlyDisplay, but kept in the
  * goal's own unit when its category can convert units (300 pages, not 15 juz). Goals without
- * a conversion map keep the readable scaling (900 minutes shown as 15 hours).
+ * a conversion keep the readable scaling (900 minutes shown as 15 hours).
  */
 export function goalFigures(goal: GoalWithProgress): MonthlyDisplay {
   const m = getMonthlyDisplay(goal);
-  const category = goal.category?.name ?? '';
-  const map = UNIT_CONVERSIONS[category];
-  if (m.unit === goal.unit || !map || map.toBase[goal.unit] === undefined || map.toBase[m.unit] === undefined) return m;
-  const back = (v: number) => convertUnit(v, m.unit, goal.unit, category);
+  const units = goal.category?.units;
+  if (m.unit === goal.unit || !convertibleUnits(goal.unit, units).some((u) => u.toLowerCase() === m.unit.toLowerCase())) return m;
+  const back = (v: number) => convertUnit(v, m.unit, goal.unit, units);
   return {
     ...m,
     monthlyTarget: Math.round(back(m.monthlyTarget) * 100) / 100,

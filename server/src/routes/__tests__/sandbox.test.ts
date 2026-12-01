@@ -43,6 +43,7 @@ describe('POST /api/sandbox/reset', () => {
       'users',
       'groups',
       'goals',
+      'category_units',
       'auth_user',
       'auth_verification',
       'group_join_requests',

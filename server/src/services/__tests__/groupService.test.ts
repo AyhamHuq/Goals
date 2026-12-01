@@ -86,7 +86,7 @@ describe('createGroup', () => {
   const member = { id: 'm1', group_id: 'g1', display_name: 'Sam', role: 'admin', auth_user_id: 'auth-1' };
 
   it('creates the group, the admin profile, created_by and default categories in one transaction', async () => {
-    routeQueries([/INSERT INTO groups/, { rows: [group] }], [/INSERT INTO users/, { rows: [member] }]);
+    routeQueries([/INSERT INTO groups/, { rows: [group] }], [/INSERT INTO users/, { rows: [member] }], [/INSERT INTO categories/, { rows: [{ id: 'cat-1' }] }]);
 
     const result = await createGroup('auth-1', 'The Smiths', 'Sam');
 
@@ -110,8 +110,50 @@ describe('createGroup', () => {
     expect(categories.every((c) => c[1][0] === 'g1')).toBe(true);
   });
 
+  it('gives each default category its icon key, goal type and one main unit', async () => {
+    let n = 0;
+    routeQueries(
+      [/INSERT INTO groups/, { rows: [group] }],
+      [/INSERT INTO users/, { rows: [member] }],
+      [/INSERT INTO categories/, () => ({ rows: [{ id: `cat-${n++}` }] })],
+    );
+    await createGroup('auth-1', 'The Smiths', 'Sam');
+
+    const categories = calls(/INSERT INTO categories/);
+    expect(categories.map((c) => c[1].slice(1))).toEqual(
+      DEFAULT_CATEGORIES.map((c, i) => [c.name, c.icon, i, c.goal_type]),
+    );
+
+    const units = calls(/INSERT INTO category_units/);
+    expect(units).toHaveLength(DEFAULT_CATEGORIES.length);
+    units.forEach((u, i) => {
+      expect(sqlOf(u)).toMatch(/to_base/);
+      expect(u[1]).toEqual([`cat-${i}`, DEFAULT_CATEGORIES[i].units[0].name, 1, true, 0]);
+    });
+    // Created in the same transaction
+    const sql = mockQuery.mock.calls.map(sqlOf);
+    const unitInserts = sql.filter((s) => /INSERT INTO category_units/.test(s));
+    const lastUnitInsert = sql.lastIndexOf(unitInserts[unitInserts.length - 1]);
+    expect(sql.lastIndexOf('COMMIT')).toBeGreaterThan(lastUnitInsert);
+  });
+
+  it('seeds the six default types with their main units', () => {
+    expect(DEFAULT_CATEGORIES.map((c) => [c.name, c.units.map((u) => u.name)])).toEqual([
+      ['Fitness', ['minutes']],
+      ['Health', ['days']],
+      ['Reading', ['pages']],
+      ['Learning', ['minutes']],
+      ['Professional Learning', ['hours']],
+      ['Mindfulness', ['minutes']],
+    ]);
+    expect(DEFAULT_CATEGORIES.every((c) => c.goal_type === 'accumulation')).toBe(true);
+    expect(DEFAULT_CATEGORIES.map((c) => c.icon)).toEqual([
+      'pulse', 'heart', 'bookmark', 'cap', 'case', 'leaf',
+    ]);
+  });
+
   it('cancels the pending join request in the same transaction', async () => {
-    routeQueries([/INSERT INTO groups/, { rows: [group] }], [/INSERT INTO users/, { rows: [member] }]);
+    routeQueries([/INSERT INTO groups/, { rows: [group] }], [/INSERT INTO users/, { rows: [member] }], [/INSERT INTO categories/, { rows: [{ id: 'cat-1' }] }]);
     await createGroup('auth-1', 'The Smiths', 'Sam');
 
     const [cancel] = calls(/UPDATE group_join_requests/);
@@ -144,6 +186,7 @@ describe('createGroup', () => {
         },
       ],
       [/INSERT INTO users/, { rows: [member] }],
+      [/INSERT INTO categories/, { rows: [{ id: 'cat-1' }] }],
     );
     const result = await createGroup('auth-1', 'The Smiths', 'Sam');
     expect(result.status).toBe('ok');

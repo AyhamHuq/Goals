@@ -4,7 +4,7 @@ import { format, parseISO } from 'date-fns';
 import { GoalWithProgress } from '../../types';
 import { useCreateProgress } from '../../hooks/useProgress';
 import { useToast } from '../Toast';
-import { getUnitsForCategory, convertUnit } from '../../constants/unitConversions';
+import { convertibleUnits, convertUnit } from '../../constants/unitConversions';
 import { usePeriodContext } from '../../context/PeriodContext';
 import { fmtValue, getMonthlyLabel } from '../../utils/frequency';
 import { quickAmounts } from '../../utils/pace';
@@ -26,8 +26,8 @@ export default function ProgressLogDialog({ open, onClose, goal }: ProgressLogDi
   const { showToast } = useToast();
   const { selectedDay } = usePeriodContext();
   const isMeasurement = goal.goal_type === 'measurement';
-  const categoryName = goal.category?.name ?? '';
-  const availableUnits = goal.category ? getUnitsForCategory(goal.category.name) : [];
+  const categoryUnits = goal.category?.units;
+  const availableUnits = convertibleUnits(goal.unit, categoryUnits);
   const presets = quickAmounts(goal);
 
   const initialValue = () => (isMeasurement ? String(goal.current_value) : presets[1] !== undefined ? String(presets[1]) : '');
@@ -65,7 +65,7 @@ export default function ProgressLogDialog({ open, onClose, goal }: ProgressLogDi
     let loggedUnit: string | undefined;
     let loggedValue: number | undefined;
     if (logUnit !== goal.unit) {
-      submittedValue = convertUnit(num, logUnit, goal.unit, categoryName);
+      submittedValue = convertUnit(num, logUnit, goal.unit, categoryUnits);
       loggedUnit = logUnit;
       loggedValue = num;
     }
@@ -170,7 +170,7 @@ export default function ProgressLogDialog({ open, onClose, goal }: ProgressLogDi
         )}
         {logUnit !== goal.unit && valid && (
           <Typography sx={{ mt: -1.5, textAlign: 'center', fontSize: 12, color: COLORS.muted }}>
-            Saved as {fmtValue(round2(convertUnit(num, logUnit, goal.unit, categoryName)))} {goal.unit}
+            Saved as {fmtValue(round2(convertUnit(num, logUnit, goal.unit, categoryUnits)))} {goal.unit}
           </Typography>
         )}
 

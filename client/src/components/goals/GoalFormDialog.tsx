@@ -18,7 +18,6 @@ import { useCreateGoal, useUpdateGoal } from '../../hooks/useGoals';
 import { useCategories } from '../../hooks/useCategories';
 import { useUserContext } from '../../context/UserContext';
 import { useToast } from '../Toast';
-import { GOAL_TEMPLATES } from '../../constants/goalTemplates';
 import BottomSheet from '../shared/BottomSheet';
 
 interface GoalFormDialogProps {
@@ -69,14 +68,9 @@ export default function GoalFormDialog({
   const [form, setForm] = useState<FormState>(defaultForm);
   const [errors, setErrors] = useState<Partial<Record<keyof FormState, string>>>({});
 
-  const selectedTemplate = form.category_id
-    ? (() => {
-        const cat = categories.find((c) => c.id === form.category_id);
-        return cat ? GOAL_TEMPLATES.find((t) => t.label.toLowerCase() === cat.name.toLowerCase()) : undefined;
-      })()
-    : undefined;
-
-  const unitOptions: string[] = selectedTemplate?.units ?? [];
+  // The selected category's units, main unit first (the server returns them in that order)
+  const selectedCategory = categories.find((c) => c.id === form.category_id);
+  const unitOptions: string[] = selectedCategory?.units.map((u) => u.name) ?? [];
   const allUnitOptions =
     unitOptions.length > 0 && form.unit && !unitOptions.includes(form.unit)
       ? [...unitOptions, form.unit]
@@ -103,16 +97,12 @@ export default function GoalFormDialog({
 
   const handleCategoryChange = (catId: string) => {
     const cat = categories.find((c) => c.id === catId);
-    const template = cat
-      ? GOAL_TEMPLATES.find((t) => t.label.toLowerCase() === cat.name.toLowerCase())
-      : undefined;
     setForm((f) => ({
       ...f,
       category_id: catId,
-      ...(template && {
-        goal_type: template.goal_type,
-        unit: template.units[0] ?? template.unit,
-        frequency_type: template.frequency_type,
+      ...(cat && {
+        goal_type: cat.goal_type,
+        unit: cat.units[0]?.name ?? '',
         start_value: '',
       }),
     }));

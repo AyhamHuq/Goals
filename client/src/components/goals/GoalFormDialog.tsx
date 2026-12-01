@@ -48,7 +48,6 @@ interface GoalFormDialogProps {
 type Step = 'pick' | 'details' | 'propose';
 type Selection = { kind: 'none' } | { kind: 'existing'; id: string } | { kind: 'proposed' };
 
-const capitalise = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** The server's own message for a failed call (409 "name taken", 400 "unknown unit"), or a fallback. */
@@ -446,7 +445,9 @@ export default function GoalFormDialog({
   if (needsApproval && selectedType) {
     approvalText = selectedType.isNew
       ? `${selectedType.name} is a new type, so an admin needs to approve it.`
-      : `${newUnitName ? capitalise(newUnitName) : 'This new unit'} is a new unit, so an admin needs to approve it.`;
+      : newUnitName
+        ? `The unit ${newUnitName} is new, so an admin needs to approve it.`
+        : "New units need an admin's approval.";
   }
 
   const validate = (): boolean => {
@@ -727,7 +728,17 @@ export default function GoalFormDialog({
         </IconButton>
       </Box>
 
-      <Box sx={{ display: 'flex', flexWrap: 'wrap' }}>
+      {/* The header and footer stay put; this middle area scrolls when the form outgrows the window */}
+      <Box
+        data-testid="new-goal-body"
+        sx={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          flex: '1 1 auto',
+          minHeight: 0,
+          overflowY: 'auto',
+        }}
+      >
         <TypeNav
           types={categories}
           selectedId={approved?.id}

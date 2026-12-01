@@ -358,7 +358,7 @@ describe('New goal: adding a unit to an approved type', () => {
       screen.getByText('So 1 juz = 2 hizb. Logs in any of these units convert automatically.'),
     ).toBeInTheDocument();
     expect(screen.getByRole('note')).toHaveTextContent(
-      'Hizb is a new unit, so an admin needs to approve it.',
+      'The unit hizb is new, so an admin needs to approve it.',
     );
     expect(screen.getByRole('radio', { name: 'hizb · new' })).toHaveAttribute(
       'aria-checked',
@@ -409,6 +409,20 @@ describe('New goal: adding a unit to an approved type', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Create goal' }));
     await waitFor(() => expect(createGoal).toHaveBeenCalled());
     expect(proposeUnit).toHaveBeenCalledTimes(1);
+  });
+
+  it('words the notice without a unit name yet, and keeps the unit as typed', async () => {
+    renderForm();
+    await pickType('Quran');
+    await userEvent.click(screen.getByRole('button', { name: '+ New unit' }));
+    expect(screen.getByRole('note')).toHaveTextContent(
+      "New units need an admin's approval. Your goal shows on Today right away",
+    );
+    expect(screen.getByRole('note')).not.toHaveTextContent('This new unit');
+    await userEvent.type(screen.getByLabelText('Unit name'), 'km');
+    expect(screen.getByRole('note')).toHaveTextContent(
+      'The unit km is new, so an admin needs to approve it.',
+    );
   });
 
   it('picking another unit drops the new one', async () => {
@@ -550,6 +564,15 @@ describe('New goal on desktop', () => {
     expect(
       screen.getByRole('button', { name: 'Create and send for approval' }),
     ).toBeInTheDocument();
+  });
+
+  it('scrolls the middle of the dialog so the footer stays reachable', async () => {
+    renderForm();
+    const body = await screen.findByTestId('new-goal-body');
+    expect(body).toHaveStyle({ overflowY: 'auto' });
+    expect(body).toHaveStyle({ minHeight: '0' });
+    // the footer is outside the scrolling region
+    expect(body).not.toContainElement(screen.getByRole('button', { name: 'Cancel' }));
   });
 
   it('has no propose button when editing', async () => {

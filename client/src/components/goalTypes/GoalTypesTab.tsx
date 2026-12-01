@@ -6,6 +6,7 @@ import {
   Box,
   Button,
   CircularProgress,
+  DialogActions,
   DialogContent,
   DialogTitle,
   Typography,
@@ -156,16 +157,17 @@ function EditTypeSheet({ type, onClose }: { type: Category; onClose: () => void 
               {error}
             </Typography>
           )}
-          <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1.25, pb: 1 }}>
-            <Button variant="outlined" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button variant="contained" disabled={update.isPending} onClick={() => void save()}>
-              Save changes
-            </Button>
-          </Box>
         </Box>
       </DialogContent>
+      {/* Outside the scrolling content, so Save stays reachable as "+ Add unit" rows grow the form */}
+      <DialogActions sx={{ px: 3, pb: 2.5, pt: 1.5 }}>
+        <Button variant="outlined" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button variant="contained" disabled={update.isPending} onClick={() => void save()}>
+          Save changes
+        </Button>
+      </DialogActions>
     </BottomSheet>
   );
 }

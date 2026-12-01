@@ -29,8 +29,15 @@ CREATE TABLE IF NOT EXISTS categories (
     sort_order  SMALLINT NOT NULL DEFAULT 0,
     goal_type   VARCHAR(15) NOT NULL DEFAULT 'accumulation' CHECK (goal_type IN ('accumulation','measurement')),  -- 013
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE(group_id, name)
+    -- 014: approval (see "Goal types & approval"); existing rows are 'approved'
+    status        VARCHAR(10) NOT NULL DEFAULT 'approved' CHECK (status IN ('pending','approved','rejected')),
+    proposed_by   UUID REFERENCES users(id) ON DELETE SET NULL,
+    decided_by    UUID REFERENCES users(id) ON DELETE SET NULL,
+    decided_at    TIMESTAMPTZ,
+    decision_note VARCHAR(300)
+    -- 001's UNIQUE(group_id, name) was replaced in 014 by the partial index below
 );
+CREATE UNIQUE INDEX categories_group_name_idx ON categories (group_id, lower(name)) WHERE status <> 'rejected';  -- 014
 
 -- 013: the units a goal type can be tracked in, with the exchange rates between them
 CREATE TABLE category_units (
@@ -41,9 +48,16 @@ CREATE TABLE category_units (
     is_main     BOOLEAN NOT NULL DEFAULT FALSE,                   -- the main unit is always to_base = 1
     sort_order  SMALLINT NOT NULL DEFAULT 0,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CHECK (NOT is_main OR COALESCE(to_base, 0) = 1)
+    CHECK (NOT is_main OR COALESCE(to_base, 0) = 1),
+    -- 014: approval, same columns as categories
+    status        VARCHAR(10) NOT NULL DEFAULT 'approved' CHECK (status IN ('pending','approved','rejected')),
+    proposed_by   UUID REFERENCES users(id) ON DELETE SET NULL,
+    decided_by    UUID REFERENCES users(id) ON DELETE SET NULL,
+    decided_at    TIMESTAMPTZ,
+    decision_note VARCHAR(300)
 );
-CREATE UNIQUE INDEX category_units_name_idx ON category_units (category_id, lower(name));
+-- 014 made this partial: a rejected unit does not block proposing the same name again
+CREATE UNIQUE INDEX category_units_name_idx ON category_units (category_id, lower(name)) WHERE status <> 'rejected';
 CREATE UNIQUE INDEX category_units_one_main_idx ON category_units (category_id) WHERE is_main;
 
 CREATE TABLE IF NOT EXISTS goals (
@@ -56,7 +70,8 @@ CREATE TABLE IF NOT EXISTS goals (
     unit            VARCHAR(50) NOT NULL,
     frequency_type  VARCHAR(10) NOT NULL CHECK (frequency_type IN ('total','daily','weekly')),
     goal_type       VARCHAR(15) NOT NULL DEFAULT 'accumulation' CHECK (goal_type IN ('accumulation','measurement')),  -- 002
-    start_value     NUMERIC(10,2),   -- 002: where a measurement goal starts
+    start_value     NUMERIC(10,2),   -- 002: where a measurement goal starts (NULL after review switched a goal to a measurement type: no progress yet)
+    status          VARCHAR(10) NOT NULL DEFAULT 'active' CHECK (status IN ('active','pending','rejected')),  -- 014
     is_archived     BOOLEAN NOT NULL DEFAULT FALSE,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -165,6 +180,8 @@ Since accounts PR 2, **every `/api/*` route needs a signed-in member** (`require
 | `POST /api/groups`, `GET /api/groups/lookup/:code`, `POST/DELETE /api/groups/join` | session required, profile not required (`requireSession`) |
 | `GET /api/groups/current` | member (`requireMember`) |
 | `GET /api/groups/requests`, `POST /api/groups/requests/:id/approve\|reject`, `POST /api/groups/invite-code/regenerate`, `PATCH /api/groups/members/:id/role` | group admin (`requireGroupAdmin`) |
+| `POST /api/categories`, `POST /api/categories/:id/units` | member (`requireMember`); an admin's proposal is approved on the spot |
+| `GET /api/categories/requests`, `POST /api/categories/:id/approve\|reject`, `POST /api/categories/units/:unitId/approve\|reject`, `PATCH /api/categories/:id` | group admin (`requireGroupAdmin`) |
 | `/api/admin/*` | admin PIN cookie (not a member session) |
 
 Rules every other route follows:
@@ -196,17 +213,53 @@ PATCH /api/users/:id/touch
 
 ### Categories
 
+Member routes (`requireMember`):
+
 ```
 GET /api/categories
 → [{ id, name, icon, sort_order, goal_type, units: [{ id, name, to_base, is_main, sort_order }], goals_this_month }]
-  (my group's goal types, ordered by sort_order; a group_id param is ignored)
+  (my group's APPROVED goal types, ordered by sort_order, each with its APPROVED units; a group_id param is ignored)
   units: main unit first; to_base is a number (main = 1) or null (no rate yet)
-  goals_this_month: the group's non-archived goals in the type for the current month (UTC YYYY-MM)
+  goals_this_month: the group's non-archived ACTIVE goals in the type for the current month (UTC YYYY-MM)
 
-POST /api/categories
-Body: { name: string, icon?: string }   (group_id is ignored: always my group)
-→ 201 Category row (accumulation, no units; the propose / approve flow replaces this in the next PRs)
+POST /api/categories                                  propose a goal type
+Body: { name (1-100), icon (1-50, an icon key), goal_type: 'accumulation'|'measurement',
+        units: [{ name (1-50), to_base? }] (1-10) }
+  units[0] is the main unit (its to_base is ignored and stored as 1); every other unit needs to_base > 0;
+  unit names must be unique case-insensitively. group_id is ignored: always my group.
+→ 201 { category: <the type as in GET, plus status>, status: 'approved' | 'pending' }
+  (approved at once for an admin, pending for a member; every admin gets a push for a pending one)
+→ 400 validation · 409 a non-rejected type with that name exists (any case)
+
+POST /api/categories/:id/units                        propose a unit on an approved type
+Body: { name (1-50), to_base: number > 0 }   (to_base may be left out only when the type has no unit yet: the unit then becomes its main unit)
+→ 201 { unit: CategoryUnit, status: 'approved' | 'pending' }
+→ 400 rate missing · 404 type not in my group or not approved · 409 unit name exists on the type
 ```
+
+Admin routes (`requireGroupAdmin`: 403 for members; ids of other groups answer 404):
+
+```
+GET /api/categories/requests
+→ { types: TypeRequest[], units: UnitRequest[] }   (pending, oldest first)
+  TypeRequest: { id, name, icon, goal_type, units (the proposed ones, main first), proposed_by: {id, display_name}|null,
+                 created_at, waiting_goals: [{ id, title, unit, target_value, owner: {id, display_name} }],
+                 similar: [{ id, name, units: string[] }] }   (approved types sharing a unit name or a name word)
+  UnitRequest: { id, name, to_base, category: { id, name, icon, units (its approved units) }, proposed_by, created_at, waiting_goals }
+
+POST /api/categories/:id/approve
+Body (optional): { name?, icon?, goal_type?, units?: [{ id, to_base > 0 }], add_units?: [{ name, to_base > 0 }] }
+→ 200 { category }   · 404 · 409 not pending, or the edited name is taken · 400 edit of the main unit's rate or of a unit that is not the type's
+POST /api/categories/:id/reject          Body (optional): { note?: string (≤300) }   → 204 · 404 · 409 not pending
+POST /api/categories/units/:unitId/approve   Body (optional): { to_base? }   → 200 { unit } · 404 · 409 not pending
+POST /api/categories/units/:unitId/reject    Body (optional): { note? }       → 204 · 404 · 409 not pending
+
+PATCH /api/categories/:id                admin edit of an APPROVED type
+Body: { name?, icon?, units?: [{ id, to_base > 0 }], add_units?: [{ name, to_base > 0 }] }   (a goal_type is ignored)
+→ 200 { category } · 400 empty body, or the main unit's rate · 404 (also for a type that is not approved) · 409 name taken
+```
+
+The static routes (`/requests`, `/units/:unitId/...`) are registered before `/:id`. Unit names cannot be renamed or removed, and `PATCH` never touches goals (see below).
 
 #### Goal types and units
 
@@ -216,28 +269,39 @@ A *goal type* is a category plus its units and the exchange rates between them (
 - Each unit has `to_base`: how many main units one of it is. The main unit is `to_base = 1`; rates may be approximate. `NULL` means the unit has no rate yet, so values cannot be converted to or from it.
 - Migration 013 retired the old hardcoded equivalencies (juz, kg, steps, lectures ↔ hours, ...). It backfilled each category's units from the units its goals use (case-insensitive, most common spelling). The main unit is the type's old default unit if a goal uses it (Weight Loss lbs, Fitness minutes, Arabic Learning lectures, Quran pages, Professional Learning hours, Health days, Reading pages, Learning minutes, Mindfulness minutes), otherwise the most-used unit; every other unit has `to_base NULL`. A category with no goals gets just its default main unit when it has one. Icons were mapped from emoji to keys and `goal_type` was set to `measurement` for Weight Loss and for categories with measurement goals.
 - New groups get `DEFAULT_CATEGORIES` (Fitness minutes, Health days, Reading pages, Learning minutes, Professional Learning hours, Mindfulness minutes), each with its main unit and no rates.
+- Migration 014 added approval: see [Goal types & approval](#goal-types--approval).
 - Client helpers (`client/src/constants/unitConversions.ts`) work on a unit list: `convertUnit(value, from, to, units)`, `convertibleUnits(unit, units)` (the unit and every unit with a rate, when the unit itself has one) and `rateLabel(a, b)` ("1 juz = 20 pages").
 
 ### Goals
 
 ```
 GET /api/goals?user_id=<uuid>&period_key=<YYYY-MM>
-→ Goal[]  (with category_name, category_icon joined; user_id defaults to me, must be in my group else 404)
+→ Goal[]  (with category_name, category_icon joined; user_id defaults to me, must be in my group else 404;
+           each Goal has status: 'active' | 'pending' | 'rejected'. Only the owner sees pending and rejected goals:
+           reading someone else's goals returns the active ones only)
 
 POST /api/goals
-Body: { category_id?, period_key, title, target_value, unit, frequency_type, goal_type?, start_value? }   (user_id ignored: the goal is mine; start_value is required when goal_type is 'measurement')
-→ 201 Goal  (400 if category_id is not one of my group's categories)
+Body: { category_id, period_key, title, target_value, unit, frequency_type, start_value? }
+      (user_id and goal_type are ignored: the goal is mine, and goal_type comes from the type;
+       start_value is required when the type is a measurement type)
+→ 201 Goal  (status 'pending' when it uses my own pending type or unit, otherwise 'active'; the unit is stored in the type's spelling)
+→ 400 { error: 'Unknown category' } (not a type of my group, rejected, or someone else's pending one)
+→ 400 { error: 'Unknown unit for this goal type' } · 400 start_value missing
 
 PUT /api/goals/:id
-Body: { title?, target_value?, unit?, frequency_type?, goal_type?, start_value?, category_id? }
+Body: { title?, target_value?, unit?, frequency_type?, start_value?, category_id? }
 → Goal  (404 unless it is my goal)
+  Changing category_id or unit moves the goal: the new pair must be APPROVED (400 otherwise), the goal takes the
+  type's goal_type and becomes 'active'. This is "Move to a type" for a refused goal: send { category_id, unit, target_value }
+  (+ start_value when the new type is a measurement type and the goal has none). Sending the same type and unit changes nothing.
+  A goal cannot lose its type (category_id: null → 400).
 
 DELETE /api/goals/:id
 → 204  (404 unless it is my goal)
 
 POST /api/goals/copy-from-previous
 Body: { from_period_key, to_period_key }   (user_id ignored: copies my goals)
-→ 201 { copied: number }
+→ 201 { copied: number }   (only active, non-archived goals whose type and unit are still approved)
 ```
 
 ### Progress
@@ -249,6 +313,9 @@ GET /api/progress?goal_id=<uuid>
 POST /api/progress
 Body: { goal_id, value, logged_for (YYYY-MM-DD), note?, logged_unit?, logged_value? }
 → 201 ProgressEntry  (404 unless it is my goal)
+→ 409 { error: 'goal_not_active' } when the goal is waiting for approval or was refused (it cannot be logged)
+→ 400 when logged_unit is not the goal's unit and cannot be converted within the type (both units must be approved
+  units of the goal's type with a rate)
 
 PUT /api/progress/:id
 Body: { value?, logged_for?, note?, logged_unit?, logged_value? }
@@ -262,20 +329,21 @@ DELETE /api/progress/:id
 
 ```
 GET /api/dashboard/personal?user_id=<uuid>&period_key=<YYYY-MM>
-→ PersonalDashboardResponse  (user_id defaults to me, must be in my group else 404)
+→ PersonalDashboardResponse  (user_id defaults to me, must be in my group else 404;
+                                                    another member's dashboard holds their active goals only)
 
 GET /api/dashboard/group?period_key=<YYYY-MM>&reference_date=<YYYY-MM-DD>
-→ GroupDashboardResponse  (always my group; a group_id param is ignored)
+→ GroupDashboardResponse  (always my group; a group_id param is ignored; active goals only)
 ```
 
 ### History
 
 ```
 GET /api/history?user_id=<uuid>
-→ string[]  (distinct period_keys where user has goals, desc; user_id defaults to me, must be in my group else 404)
+→ string[]  (distinct period_keys where user has active goals, desc; user_id defaults to me, must be in my group else 404)
 
 GET /api/history/:period_key?user_id=<uuid>
-→ PersonalDashboardResponse  (same shape as personal dashboard, read-only intent; same user_id rules)
+→ PersonalDashboardResponse  (same shape as personal dashboard, active goals only, read-only intent; same user_id rules)
 ```
 
 ### Push Notifications
@@ -401,14 +469,26 @@ Client: `AdminLayout` has a group selector ("All groups" plus each group) whose 
       "on_track": null,
       "recent_entries": [
         { "id": "uuid", "value": 1, "logged_for": "2026-04-02", "note": null, "logged_unit": null, "logged_value": null }
-      ]
+      ],
+      "status": "active",
+      "status_reason": null,
+      "status_note": null,
+      "status_decided_by": null,
+      "status_decided_at": null
     }
   ]
 }
 ```
 
+Approval fields of a goal (see [Goal types & approval](#goal-types--approval)):
+- `status`: `active`, `pending` (waiting for an admin; shows on Today, cannot be logged) or `rejected` ("Not approved").
+- `status_reason`: `null` when active; otherwise `new_type` (the goal's type is the pending or rejected thing) or `new_unit` (the type is approved but the goal's unit is not).
+- `status_note`, `status_decided_by` (admin display name) and `status_decided_at` (ISO): the decision, only when `rejected` (`null` otherwise, and `status_note` is `null` when the admin gave none).
+- `category.units` of a goal on a pending or rejected type lists that type's own units (pending ones included); on an approved type it lists approved units only.
+- A measurement goal with `start_value: null` (its type was switched to a measurement type during review) reports `percentage: 0`, `expected_value: null` and `on_track: null` until the owner sets a start value.
+
 ### GroupDashboardResponse
-Every member of my group with their goals for the period, each goal in the same shape as `PersonalDashboardResponse.goals` (including `expected_value`, `on_track`, `day_entry_count` for the reference day). The Family screen computes averages, "logged today" and pace colours from these.
+Every member of my group with their goals for the period, each active goal in the same shape as `PersonalDashboardResponse.goals` (pending and rejected goals are left out; including `expected_value`, `on_track`, `day_entry_count` for the reference day). The Family screen computes averages, "logged today" and pace colours from these.
 ```json
 {
   "users": [
@@ -469,6 +549,37 @@ Re-claiming a profile deliberately replaces its `auth_user_id`; it doubles as th
 - **Sign out** lives in the desktop sidebar footer (`components/shell/SideNav.tsx`) and the phone profile sheet (`components/shell/ProfileSheet.tsx`, opened from the avatar on Today). Both call `hooks/useSignOut.ts`: Better Auth `signOut`, then drop every cached query and mark `['me']` signed out, then `navigate('/')`.
 - `api/client.ts`: an axios response interceptor reports 401 (and 403 `no_profile`) to the handler UserProvider registers, which flips `['me']` to signed out so the app falls back to sign-in without a reload. `/me`, `/auth-config`, `/claims` and `/admin` are exempt (no loops; the admin host keeps its own PIN flow).
 - `components/auth/AuthScreen.tsx` (sign in / create account / Google / Try as…), `components/auth/ClaimPage.tsx` (route `/claim/:token`, lazy-loaded), `components/admin/ClaimLinkButton.tsx`.
+
+## Goal types & approval
+
+Added by migration 014 and `server/src/services/goalTypeService.ts`; the routes are in `routes/categories.ts`. The mechanics copy join requests (`groupService`): a `status` column with `decided_by` / `decided_at`, transactions with `SELECT … FOR UPDATE` that re-check `pending`, discriminated-union results that the routes map to 404 / 409, and fire-and-forget pushes.
+
+**What needs approval.** Only a new *type* (a category with its units) or a new *unit* on an approved type. A goal on an approved type and unit is created instantly. An **admin's own proposals are approved at once**.
+
+**Statuses.**
+
+| Row | `pending` | `approved` | `rejected` |
+|-----|-----------|------------|------------|
+| `categories` | proposed by a member, under review | usable | refused; keeps its name but no longer blocks the name (partial unique index on `lower(name)` where `status <> 'rejected'`) |
+| `category_units` | proposed, or a unit of a pending type | usable | refused (and no longer the main unit, so it cannot hold the type's one main-unit slot) |
+| `goals` (`active` instead of `approved`) | its type or unit is pending: shows for its owner, cannot be logged, hidden from the Family view and history | `active`: normal | its type or unit was rejected: kept as "Not approved" with the admin's note until the owner moves or deletes it |
+
+**Flow.**
+1. *Propose.* A member sends `POST /api/categories` (new type with its units) or `POST /api/categories/:id/units` (new unit). The row is `pending` with `proposed_by`; every admin gets a push ("Sara suggested Swimming" / "Adam wants to track Quran in hizb"). Unit names are unique per type and type names per group, case-insensitively (409 otherwise). New units need a rate (`to_base > 0`, approximate is fine); the first unit of a type is its main unit (`to_base = 1`).
+2. *Create the goal.* The client then sends `POST /api/goals` with the new type's id and one of its units. The server lets a member use their **own** pending type or unit only (`resolveGoalType(member, categoryId, unit, { allowOwnPending })`); the goal gets `status: 'pending'`. Goal updates (`allowOwnPending: false`) and copy-from-previous only accept approved types and units.
+3. *Review.* `GET /api/categories/requests` lists pending types and units with their proposer, the waiting goals and (for types) `similar` approved types that share a unit name or a name word (words of 3+ letters). The admin approves, optionally editing name, icon, tracking kind, rates (`units`) and adding units (`add_units`; unit names are locked), or rejects with an optional note (≤ 300 characters).
+   - *Approve a type:* in one transaction it becomes `approved`, all its pending units become `approved`, and its waiting goals become `active` and take the type's final `goal_type`. A goal switched to a measurement type keeps `start_value` NULL; `calcProgress` then reports no progress and no pace.
+   - *Approve a unit:* it becomes `approved` (the admin may fix its rate) and the waiting goals of that type that use it become `active`.
+   - *Reject:* the type (and its units) or the unit becomes `rejected` with `decided_by`, `decided_at` and `decision_note`, and the waiting goals become `rejected`.
+   - The proposer gets a push after the decision ("Swimming was approved", "Swimming wasn't approved: <note>"). A second admin acting on an already decided request gets 409.
+4. *After a rejection.* The owner moves the goal with `PUT /api/goals/:id` to an approved type and unit (it becomes `active` again), or deletes it.
+5. *Editing an approved type.* `PATCH /api/categories/:id` changes name, icon and rates and adds units. Units cannot be renamed or removed (goals store the unit's name as text), the main unit's rate stays 1, and `goal_type` is fixed. A changed rate only affects future conversions and displays: stored entry values never change.
+
+**Where only active goals count.** The group dashboard, history (periods and dashboards), another member's goals and personal dashboard, `goals_this_month` and copy-from-previous. Only the owner's own personal dashboard and goal list include waiting and refused goals.
+
+**Logging.** `POST /api/progress` answers 409 `goal_not_active` for a goal that is not active and 400 for a `logged_unit` that cannot be converted within the goal's type (`canLogInUnit`: the goal's own unit, or another approved unit of the type when both have a rate).
+
+**Migration 013 → 014 data.** Every existing type, unit and goal stays usable (`approved` / `active`). Type names are now case-insensitive; the migration fails if one group already has two types whose names differ only by case.
 
 ## Groups, invites & join requests
 

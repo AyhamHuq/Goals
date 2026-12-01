@@ -5,6 +5,7 @@ A lightweight web app for small, trusted groups (families, close friends) to set
 ## What It Does
 
 - **Monthly goals**: Each user creates goals with a title, goal type (a category such as Fitness or Reading; each group has its own, with its own units), target value, unit, and frequency (total, daily, or weekly).
+- **Goal type approval**: a member can propose a new goal type, or a new unit on an existing one. The group admin approves it (optionally fixing the name, icon or rates) or rejects it with a note. A goal on a type or unit that is waiting shows for its owner but cannot be logged until it is approved; a rejected goal is kept as "Not approved" until the owner moves it to an approved type or deletes it. Admins' own proposals are approved at once. See [ARCHITECTURE.md](./ARCHITECTURE.md#goal-types--approval).
 - **Multi-unit logging**: Log progress in any unit that has an exchange rate to the goal's unit (e.g. Quran pages or juz, Fitness minutes or hours). Values are converted to the goal's stored unit automatically. Goal types, their units and the rates between them are stored per group (`categories` + `category_units`), not hardcoded.
 - **Progress logging**: Log incremental progress with support for backdating. Current value is always `SUM` of entries — never cached.
 - **Today**: a week strip to pick the day (a dot marks each closed-out day), a month summary (goals on pace, streak, gift card challenge), and one card per goal. Each bar shows progress plus a tick for where you should be by the selected day, coloured on pace / close / behind, with "12 pages ahead of pace" style copy. **Close out** the day to keep your streak.
@@ -248,7 +249,7 @@ Application endpoints are under `/api`; the server healthcheck is at `/health` o
 |------|--------------|
 | Health | `GET /health` on the server/backend origin; includes `sandbox: bool` and is used by Docker healthchecks |
 | Users | `GET /api/users` (my group), `PATCH /api/users/:id/touch`, `PATCH /api/users/:id/preferences` (myself only) |
-| Categories | `GET/POST /api/categories` |
+| Categories (goal types) | `GET/POST /api/categories`, `POST /api/categories/:id/units`; admins: `GET /api/categories/requests`, `POST /api/categories/:id/approve\|reject`, `POST /api/categories/units/:unitId/approve\|reject`, `PATCH /api/categories/:id` |
 | Goals | `GET/POST /api/goals`, `PUT/DELETE /api/goals/:id`, `POST /api/goals/copy-from-previous` |
 | Progress | `GET/POST /api/progress`, `PUT/DELETE /api/progress/:id` |
 | Dashboard | `GET /api/dashboard/personal`, `GET /api/dashboard/group` |

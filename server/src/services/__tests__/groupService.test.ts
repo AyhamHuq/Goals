@@ -275,20 +275,29 @@ describe('getGroupDetail', () => {
 
   it('includes the invite code for an admin', async () => {
     routeQueries(
-      [/FROM groups WHERE id/, { rows: [{ id: 'g1', name: 'The Smiths', invite_code: 'ABCD2345' }] }],
+      [/FROM groups WHERE id/, { rows: [{ id: 'g1', name: 'The Smiths', invite_code: 'ABCD2345', closeout_reminder_enabled: true }] }],
       [/FROM users WHERE group_id/, { rows }],
     );
     expect(await getGroupDetail(ADMIN)).toEqual({
       id: 'g1',
       name: 'The Smiths',
       members: rows,
+      closeout_reminder_enabled: true,
       invite_code: 'ABCD2345',
     });
   });
 
+  it('tells every member whether the close-out reminder is on', async () => {
+    routeQueries(
+      [/FROM groups WHERE id/, { rows: [{ id: 'g1', name: 'The Smiths', invite_code: 'ABCD2345', closeout_reminder_enabled: true }] }],
+      [/FROM users WHERE group_id/, { rows }],
+    );
+    expect(await getGroupDetail({ ...ADMIN, role: 'member' })).toMatchObject({ closeout_reminder_enabled: true });
+  });
+
   it('leaves the invite code out for a plain member', async () => {
     routeQueries(
-      [/FROM groups WHERE id/, { rows: [{ id: 'g1', name: 'The Smiths', invite_code: 'ABCD2345' }] }],
+      [/FROM groups WHERE id/, { rows: [{ id: 'g1', name: 'The Smiths', invite_code: 'ABCD2345', closeout_reminder_enabled: true }] }],
       [/FROM users WHERE group_id/, { rows }],
     );
     const detail = await getGroupDetail({ ...ADMIN, role: 'member' });
@@ -337,6 +346,9 @@ describe('approveJoinRequest', () => {
     expect(calls(/FROM group_join_requests/)[0][1]).toEqual([REQUEST_ID, ADMIN.group_id]);
     const [insert] = calls(/INSERT INTO users/);
     expect(insert[1]).toEqual([ADMIN.group_id, 'Sam', expect.stringMatching(/^#/), 2, 'auth-9']);
+    // The new profile starts with the group's reminder defaults
+    expect(sqlOf(insert)).toMatch(/reminder_default_enabled/);
+    expect(sqlOf(insert)).toMatch(/reminder_default_hour/);
     const [decision] = calls(/SET status = 'approved'/);
     expect(decision[1]).toEqual([REQUEST_ID, 'm9', ADMIN.id]);
     expect(mockQuery.mock.calls.map(sqlOf)).toContain('COMMIT');

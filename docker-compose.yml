@@ -39,7 +39,6 @@ services:
       VAPID_EMAIL: ${VAPID_EMAIL:-mailto:admin@example.com}
       TZ: ${TZ:-America/New_York}
       SEED_USERS: ${SEED_USERS:-Alice,Bob,Charlie,Diana,Eve,Frank}
-      ADMIN_PIN: ${ADMIN_PIN:-}
       ADMIN_USER_ID: ${ADMIN_USER_ID:-}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-}

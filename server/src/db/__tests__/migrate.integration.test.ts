@@ -716,6 +716,86 @@ describe('runMigrations (integration)', () => {
     });
   });
 
+  describe('migration 015 (manage group)', () => {
+    async function addGroup(name: string) {
+      const { rows } = await pool.query<{ id: string }>('INSERT INTO groups (name) VALUES ($1) RETURNING id', [name]);
+      return rows[0].id;
+    }
+    async function addUser(groupId: string, name: string) {
+      const { rows } = await pool.query<{ id: string }>(
+        'INSERT INTO users (group_id, display_name) VALUES ($1, $2) RETURNING id',
+        [groupId, name],
+      );
+      return rows[0].id;
+    }
+
+    it('gives groups reminder defaults: on, 8 PM, and the close-out nudge off', async () => {
+      const id = await addGroup('Defaults');
+      const { rows } = await pool.query(
+        'SELECT reminder_default_enabled, reminder_default_hour, closeout_reminder_enabled FROM groups WHERE id = $1',
+        [id],
+      );
+      expect(rows[0]).toEqual({ reminder_default_enabled: true, reminder_default_hour: 20, closeout_reminder_enabled: false });
+    });
+
+    it('keeps reminder hours between 0 and 23', async () => {
+      const groupId = await addGroup('Hours');
+      const userId = await addUser(groupId, 'Sam');
+      await expect(pool.query('UPDATE groups SET reminder_default_hour = 24 WHERE id = $1', [groupId])).rejects.toThrow(/groups_reminder_default_hour_check/);
+      await expect(pool.query('UPDATE users SET reminder_hour = -1 WHERE id = $1', [userId])).rejects.toThrow(/users_reminder_hour_check/);
+      await pool.query('UPDATE users SET reminder_hour = 0 WHERE id = $1', [userId]);
+    });
+
+    it('records who set a challenge leader, with a change log that goes with the challenge', async () => {
+      const groupId = await addGroup('Challenges');
+      const adminId = await addUser(groupId, 'Omar');
+      const { rows } = await pool.query<{ id: string }>(
+        `INSERT INTO gift_card_challenges (group_id, start_date, end_date, created_by, leader_set_by, leader_set_at)
+         VALUES ($1, '2026-12-01', '2026-12-14', $2, $2, NOW()) RETURNING id`,
+        [groupId, adminId],
+      );
+      await pool.query('INSERT INTO challenge_leader_changes (challenge_id, leader_id, leader_name, set_by) VALUES ($1, $2, $3, $2)', [rows[0].id, adminId, 'Omar']);
+      await pool.query('DELETE FROM gift_card_challenges WHERE id = $1', [rows[0].id]);
+      const left = await pool.query('SELECT 1 FROM challenge_leader_changes WHERE challenge_id = $1', [rows[0].id]);
+      expect(left.rows).toHaveLength(0);
+    });
+
+    it('lets an admin nudge a member once a day, and records who did', async () => {
+      const groupId = await addGroup('Nudges');
+      const adminId = await addUser(groupId, 'Omar');
+      const memberId = await addUser(groupId, 'Maryam');
+      const nudge = () =>
+        pool.query(
+          `INSERT INTO notification_log (user_id, notification_type, sent_for, sent_by)
+           VALUES ($1, 'nudge', '2026-12-01', $2) ON CONFLICT (user_id, notification_type, sent_for) DO NOTHING RETURNING id`,
+          [memberId, adminId],
+        );
+      expect((await nudge()).rows).toHaveLength(1);
+      expect((await nudge()).rows).toHaveLength(0);
+    });
+
+    it('fits the reminder notification types in the log column', async () => {
+      const groupId = await addGroup('Types');
+      const userId = await addUser(groupId, 'Sam');
+      for (const type of ['reminder_daily', 'reminder_closeout', 'nudge']) {
+        await pool.query("INSERT INTO notification_log (user_id, notification_type, sent_for) VALUES ($1, $2, '2026-12-02')", [userId, type]);
+      }
+    });
+
+    describe('group_exports', () => {
+      it('keeps up to four known files and an ordered date range', async () => {
+        const groupId = await addGroup('Exports');
+        const insert = (files: string[], from: string | null, to: string) =>
+          pool.query('INSERT INTO group_exports (group_id, files, range_label, from_date, to_date) VALUES ($1, $2, $3, $4, $5)', [groupId, files, 'October', from, to]);
+        await insert(['activity', 'goals', 'weekly', 'challenges'], '2026-10-01', '2026-10-31');
+        await insert(['activity'], null, '2026-12-01'); // from the beginning
+        await expect(insert([], null, '2026-12-01')).rejects.toThrow(/group_exports_files_check/);
+        await expect(insert(['passwords'], null, '2026-12-01')).rejects.toThrow(/group_exports_files_check/);
+        await expect(insert(['goals'], '2026-12-02', '2026-12-01')).rejects.toThrow(/group_exports_range_check/);
+      });
+    });
+  });
+
   it('goals table has goal_type column from migration 002', async () => {
     const { rows } = await pool.query<{ column_name: string }>(
       `SELECT column_name FROM information_schema.columns

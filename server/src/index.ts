@@ -5,8 +5,7 @@ import { assertAuthConfig, config } from './config';
 import { runMigrations } from './db/migrate';
 import { pool } from './db/pool';
 import { seedDatabase } from './services/seedService';
-import { sendDailyReminders } from './services/reminderService';
-import { transitionExpiredChallenges } from './services/challengeService';
+import { runHourly } from './services/reminderService';
 import { syncAdminRole } from './services/claimService';
 import { ensureDemoLogins } from './services/demoLoginService';
 
@@ -31,26 +30,19 @@ async function start() {
   // Profiles that predate quick sign-in (an existing demo, sandbox or dev database) get logins too
   await ensureDemoLogins();
 
-  // Run push reminder check every hour at :00
-  cron.schedule('0 * * * *', async () => {
-    const now = new Date();
-    const currentHour = now.getHours();
-    console.log(`[Cron] Running reminder check for hour ${currentHour}`);
-    try {
-      await sendDailyReminders(currentHour, now);
-    } catch (err) {
-      console.error('[Cron] Reminder job failed:', err);
-    }
-
-    // Check for expired challenges once daily at midnight
-    if (currentHour === 0) {
+  // Every hour at :00 on the group's clock: members' daily reminders, the 9 PM close-out nudge
+  // and (at midnight) challenges that just ended
+  cron.schedule(
+    '0 * * * *',
+    async () => {
       try {
-        await transitionExpiredChallenges();
+        await runHourly(new Date());
       } catch (err) {
-        console.error('[Cron] Challenge transition failed:', err);
+        console.error('[Cron] Hourly job failed:', err);
       }
-    }
-  });
+    },
+    { timezone: config.timezone },
+  );
 
   app.listen(config.port, () => {
     console.log(`Server running on port ${config.port} [${config.nodeEnv}]`);

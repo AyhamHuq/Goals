@@ -1,9 +1,8 @@
 import express from 'express';
 import cors, { CorsOptions } from 'cors';
-import cookieParser from 'cookie-parser';
 import { errorHandler } from './middleware/errorHandler';
 import { config, getAllowedOrigins } from './config';
-import { requireMember } from './middleware/requireAuth';
+import { requireGroupAdmin, requireMember } from './middleware/requireAuth';
 import { getAuth } from './auth/auth';
 import usersRouter from './routes/users';
 import categoriesRouter from './routes/categories';
@@ -15,10 +14,10 @@ import sandboxRouter from './routes/sandbox';
 import dailyCompletionsRouter from './routes/dailyCompletions';
 import pushRouter from './routes/push';
 import likesRouter from './routes/likes';
-import adminRouter from './routes/admin';
 import meRouter from './routes/me';
 import claimsRouter from './routes/claims';
 import groupsRouter from './routes/groups';
+import manageRouter from './routes/manage';
 
 export const app = express();
 
@@ -48,7 +47,6 @@ app.all('/api/auth/*', async (req, res, next) => {
 });
 
 app.use(express.json());
-app.use(cookieParser());
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', sandbox: config.sandbox, timestamp: new Date().toISOString() });
@@ -64,13 +62,13 @@ app.use('/api/dashboard', requireMember, dashboardRouter);
 app.use('/api/history', requireMember, historyRouter);
 app.use('/api/daily-completions', requireMember, dailyCompletionsRouter);
 app.use('/api/likes', requireMember, likesRouter);
+app.use('/api/manage', requireGroupAdmin, manageRouter); // the admin panel: group admins only
 
 // Open: /api/auth/* (Better Auth, above), /api/me and /api/auth-config (session-optional),
-// /api/claims (needs a session, not a profile), /api/admin (PIN-gated), /api/sandbox
+// /api/claims (needs a session, not a profile), /api/sandbox
 // (sandbox mode only), /api/groups (per-route auth: some routes are for people without a profile), and /api/push (public vapid-public-key; the rest applies requireMember itself).
 app.use('/api/sandbox', sandboxRouter);
 app.use('/api/push', pushRouter);
-app.use('/api/admin', adminRouter);
 app.use('/api/claims', claimsRouter);
 app.use('/api/groups', groupsRouter); // each route picks requireSession / requireMember / requireGroupAdmin
 app.use('/api', meRouter);

@@ -1,108 +1,104 @@
 import { pool } from '../db/pool';
 import { sendPushNotification } from './pushService';
 import { getUserStreak } from './streakService';
+import { appHour, appToday } from './appClock';
+import { transitionExpiredChallenges } from './challengeService';
 
-type WindowType = 'push_afternoon' | 'push_evening' | 'push_final';
-
-interface NotificationWindow {
-  hour: number;
-  type: WindowType;
-}
-
-const WINDOWS: readonly NotificationWindow[] = [
-  { hour: 15, type: 'push_afternoon' },
-  { hour: 20, type: 'push_evening' },
-  { hour: 22, type: 'push_final' },
-];
+/** The hour (on the group's clock) the optional "day is about to close" reminder goes out. */
+export const CLOSEOUT_HOUR = 21;
 
 interface EligibleUser {
   id: string;
   display_name: string;
 }
 
-export async function sendDailyReminders(currentHour: number, today: Date): Promise<void> {
-  const window = WINDOWS.find((w) => w.hour === currentHour);
-  if (!window) return;
+/** Streaks are read as of midday on the day being reminded, whatever the server's own zone is. */
+const noon = (date: string) => new Date(`${date}T12:00:00`);
 
-  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+/**
+ * Takes today's slot for this reminder. Returns false when it was already taken, so two runs
+ * that overlap (or a restart within the hour) never send the same reminder twice.
+ */
+async function claimSlot(userId: string, type: string, date: string): Promise<boolean> {
+  const { rows } = await pool.query(
+    `INSERT INTO notification_log (user_id, notification_type, sent_for)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (user_id, notification_type, sent_for) DO NOTHING
+     RETURNING id`,
+    [userId, type, date],
+  );
+  return rows.length > 0;
+}
 
-  const usersResult = await pool.query<EligibleUser>(
-    `SELECT id, display_name FROM users WHERE push_reminders_enabled = true`,
+/**
+ * One reminder a day per member, at the hour they chose, if they haven't closed out the day yet
+ * and have a device to send it to.
+ */
+export async function sendDailyReminders(date: string, hour: number): Promise<void> {
+  const { rows } = await pool.query<EligibleUser>(
+    `SELECT u.id, u.display_name FROM users u
+     WHERE u.push_reminders_enabled AND u.reminder_hour = $2
+       AND EXISTS (SELECT 1 FROM push_subscriptions ps WHERE ps.user_id = u.id)
+       AND NOT EXISTS (SELECT 1 FROM daily_completions dc WHERE dc.user_id = u.id AND dc.completed_date = $1)`,
+    [date, hour],
   );
 
-  for (const user of usersResult.rows) {
+  for (const user of rows) {
     try {
-      const completedResult = await pool.query(
-        `SELECT 1 FROM daily_completions WHERE user_id = $1 AND completed_date = $2 LIMIT 1`,
-        [user.id, todayStr],
-      );
-      if (completedResult.rows.length > 0) continue;
-
-      const alreadySentResult = await pool.query(
-        `SELECT 1 FROM notification_log
-         WHERE user_id = $1 AND notification_type = $2 AND sent_for = $3
-         LIMIT 1`,
-        [user.id, window.type, todayStr],
-      );
-      if (alreadySentResult.rows.length > 0) continue;
-
-      const streak = await getUserStreak(user.id, today);
-      const { title, body } = composeMessage(user.display_name, streak, window.type);
-
-      await sendPushNotification(user.id, title, body);
-
-      await pool.query(
-        `INSERT INTO notification_log (user_id, notification_type, sent_for)
-         VALUES ($1, $2, $3)
-         ON CONFLICT (user_id, notification_type, sent_for) DO NOTHING`,
-        [user.id, window.type, todayStr],
-      );
+      if (!(await claimSlot(user.id, 'reminder_daily', date))) continue;
+      const streak = await getUserStreak(user.id, noon(date));
+      const body =
+        streak > 0
+          ? `Hey ${user.display_name}! ${streak}-day streak on the line. Log your progress today.`
+          : `Hey ${user.display_name}! Haven't logged anything today yet. Time to check in on your goals.`;
+      await sendPushNotification(user.id, 'Goals', body);
     } catch (err) {
-      console.error(`[Reminders] Failed for user ${user.id} (${user.display_name}):`, err);
+      console.error(`[Reminders] Daily reminder failed for user ${user.id}:`, err);
     }
   }
 }
 
-function composeMessage(
-  name: string,
-  streak: number,
-  windowType: WindowType,
-): { title: string; body: string } {
-  switch (windowType) {
-    case 'push_afternoon':
-      if (streak > 0) {
-        return {
-          title: 'Goal Tracker',
-          body: `Hey ${name}! ${streak}-day streak on the line. Log your progress now!`,
-        };
-      }
-      return {
-        title: 'Goal Tracker',
-        body: `Hey ${name}! Haven't logged anything today yet — time to check in on your goals!`,
-      };
+/**
+ * For groups that turned it on: one more nudge at CLOSEOUT_HOUR for members who haven't logged
+ * or closed out anything today (and didn't just get their daily reminder).
+ */
+export async function sendCloseoutReminders(date: string): Promise<void> {
+  const { rows } = await pool.query<EligibleUser>(
+    `SELECT u.id, u.display_name
+     FROM users u JOIN groups g ON g.id = u.group_id
+     WHERE g.closeout_reminder_enabled AND u.push_reminders_enabled
+       AND EXISTS (SELECT 1 FROM push_subscriptions ps WHERE ps.user_id = u.id)
+       AND NOT EXISTS (SELECT 1 FROM daily_completions dc WHERE dc.user_id = u.id AND dc.completed_date = $1)
+       AND NOT EXISTS (SELECT 1 FROM progress_entries pe JOIN goals gl ON gl.id = pe.goal_id
+                       WHERE gl.user_id = u.id AND pe.logged_for = $1)
+       AND NOT EXISTS (SELECT 1 FROM notification_log nl
+                       WHERE nl.user_id = u.id AND nl.notification_type = 'reminder_daily'
+                         AND nl.sent_at > NOW() - INTERVAL '90 minutes')`,
+    [date],
+  );
 
-    case 'push_evening':
-      if (streak > 0) {
-        return {
-          title: 'Goal Tracker',
-          body: `Hey ${name}! ${streak}-day streak — don't let it slip tonight.`,
-        };
-      }
-      return {
-        title: 'Goal Tracker',
-        body: `Hey ${name}! Don't forget to log your progress before the day ends.`,
-      };
-
-    case 'push_final':
-      if (streak > 0) {
-        return {
-          title: '🚨 Last chance!',
-          body: `${name}, mark your day done to keep your ${streak}-day streak alive.`,
-        };
-      }
-      return {
-        title: '🚨 Last chance!',
-        body: `${name}, mark your day done before midnight.`,
-      };
+  for (const user of rows) {
+    try {
+      if (!(await claimSlot(user.id, 'reminder_closeout', date))) continue;
+      const streak = await getUserStreak(user.id, noon(date));
+      const body =
+        streak > 0
+          ? `${user.display_name}, your day closes soon. Log something to keep your ${streak}-day streak.`
+          : `${user.display_name}, your day closes soon. Log something before midnight.`;
+      await sendPushNotification(user.id, 'Goals', body);
+    } catch (err) {
+      console.error(`[Reminders] Close-out reminder failed for user ${user.id}:`, err);
+    }
   }
+}
+
+/** The hourly job: whatever is due at this hour on the group's clock. */
+export async function runHourly(now: Date = new Date()): Promise<void> {
+  const date = appToday(now);
+  const hour = appHour(now);
+
+  await sendDailyReminders(date, hour);
+  if (hour === CLOSEOUT_HOUR) await sendCloseoutReminders(date);
+  // Challenges that ended yesterday move to judging just after midnight
+  if (hour === 0) await transitionExpiredChallenges();
 }

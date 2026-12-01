@@ -1,243 +1,240 @@
 import {
+  cancelChallenge,
   createChallenge,
   getActiveChallenge,
-  getChallengeActivityFeed,
+  getChallengeHistory,
+  getChallengeStandings,
+  needsAdmin,
   pickWinner,
-  cancelChallenge,
+  setLeader,
   transitionExpiredChallenges,
+  type Challenge,
 } from '../challengeService';
 
-jest.mock('../../db/pool', () => ({
-  pool: { query: jest.fn() },
-}));
-
+jest.mock('../../db/pool', () => ({ pool: { query: jest.fn() } }));
 jest.mock('../pushService', () => ({
   sendPushNotification: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }),
 }));
-
-jest.mock('../../config', () => ({
-  config: { adminUserId: 'admin-user-1' },
+jest.mock('../../config', () => ({ config: { timezone: 'America/New_York' } }));
+jest.mock('../progressSnapshot', () => ({
+  groupGoalProgress: jest.fn().mockResolvedValue([]),
+  averageByUser: jest.requireActual('../progressSnapshot').averageByUser,
 }));
 
 import { pool } from '../../db/pool';
 import { sendPushNotification } from '../pushService';
+import { groupGoalProgress } from '../progressSnapshot';
+import * as clock from '../appClock';
 
 const mockQuery = pool.query as jest.Mock;
-const mockSendPush = sendPushNotification as jest.Mock;
+const mockPush = sendPushNotification as jest.Mock;
+const mockProgress = groupGoalProgress as jest.Mock;
 
-const GROUP_ID = 'group-1';
-const USER_ID = 'user-1';
-const CHALLENGE_ID = 'challenge-1';
+const GROUP_ID = '22222222-2222-4222-8222-222222222222';
+const ADMIN_ID = '11111111-1111-4111-8111-111111111111';
+const OTHER_ADMIN_ID = '44444444-4444-4444-8444-444444444444';
+const MEMBER_ID = '33333333-3333-4333-8333-333333333333';
+const CHALLENGE_ID = '55555555-5555-4555-8555-555555555555';
+
+const challengeRow = (over: Record<string, unknown> = {}) => ({
+  id: CHALLENGE_ID,
+  group_id: GROUP_ID,
+  start_date: '2026-12-01',
+  end_date: '2026-12-14',
+  status: 'active',
+  winner_id: null,
+  awarded_at: null,
+  gift_card_name: 'Coffee',
+  gift_card_amount: '25',
+  leader_id: null,
+  leader_name: null,
+  leader_set_by_name: null,
+  leader_set_at: null,
+  created_at: '2026-12-01T00:00:00Z',
+  ...over,
+});
 
 beforeEach(() => {
   mockQuery.mockReset();
-  mockSendPush.mockReset();
-  mockSendPush.mockResolvedValue({ sent: 1, failed: 0 });
+  mockPush.mockReset();
+  mockPush.mockResolvedValue({ sent: 1, failed: 0 });
+  mockProgress.mockReset();
+  mockProgress.mockResolvedValue([]);
+  jest.spyOn(clock, 'appToday').mockReturnValue('2026-12-08');
 });
+afterEach(() => jest.restoreAllMocks());
 
 describe('createChallenge', () => {
-  it('creates a challenge when none is active', async () => {
+  it('starts today on the group clock and runs for the given number of days', async () => {
     mockQuery
-      .mockResolvedValueOnce({ rows: [] }) // no active/judging challenge
-      .mockResolvedValueOnce({
-        rows: [{ id: CHALLENGE_ID, group_id: GROUP_ID, start_date: '2026-07-27', end_date: '2026-08-06', status: 'active' }],
-      }) // insert
-      .mockResolvedValueOnce({ rows: [{ id: 'user-1' }, { id: 'user-2' }] }); // users for notification
+      .mockResolvedValueOnce({ rows: [] }) // none active
+      .mockResolvedValueOnce({ rows: [challengeRow({ start_date: '2026-12-08', end_date: '2026-12-21' })] })
+      .mockResolvedValueOnce({ rows: [{ id: 'u1' }, { id: 'u2' }] });
 
-    const result = await createChallenge(GROUP_ID, 10);
-    expect(result).toMatchObject({ id: CHALLENGE_ID, status: 'active' });
-    // Should notify all users
-    expect(mockSendPush).toHaveBeenCalledTimes(2);
+    const result = await createChallenge(GROUP_ID, 14, 'Coffee', '25', ADMIN_ID);
+
+    expect(result.status).toBe('ok');
+    const insert = mockQuery.mock.calls[1];
+    expect(insert[1]).toEqual([GROUP_ID, '2026-12-08', '2026-12-21', 'Coffee', '25', ADMIN_ID]);
+    expect(mockPush).toHaveBeenCalledTimes(2);
   });
 
-  it('throws when a challenge is already active', async () => {
-    mockQuery.mockResolvedValueOnce({
-      rows: [{ id: 'existing', status: 'active' }],
-    });
-
-    await expect(createChallenge(GROUP_ID, 10)).rejects.toThrow('already an active');
-  });
-
-  it('throws when a challenge is in judging status', async () => {
-    mockQuery.mockResolvedValueOnce({
-      rows: [{ id: 'existing', status: 'judging' }],
-    });
-
-    await expect(createChallenge(GROUP_ID, 10)).rejects.toThrow('already an active');
+  it('refuses while another challenge is active or judging', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [{ id: 'x' }] });
+    expect(await createChallenge(GROUP_ID, 14)).toEqual({ status: 'exists' });
+    expect(mockQuery).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('getActiveChallenge', () => {
-  it('returns challenge with days remaining', async () => {
-    const endDate = new Date();
-    endDate.setDate(endDate.getDate() + 5);
-    const endDateStr = endDate.toISOString().split('T')[0];
-
-    mockQuery.mockResolvedValueOnce({
-      rows: [{ id: CHALLENGE_ID, group_id: GROUP_ID, start_date: '2026-07-27', end_date: endDateStr, status: 'active', created_at: '2026-07-27T00:00:00Z' }],
-    });
-
-    const result = await getActiveChallenge(GROUP_ID);
-    expect(result).not.toBeNull();
-    expect(result!.id).toBe(CHALLENGE_ID);
-    expect(result!.days_remaining).toBeGreaterThanOrEqual(4);
-    expect(result!.status).toBe('active');
+  it('returns null when nothing is running', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [] });
+    expect(await getActiveChallenge(GROUP_ID)).toBeNull();
   });
 
-  it('returns null when no active challenge', async () => {
-    mockQuery.mockResolvedValueOnce({ rows: [] });
-
-    const result = await getActiveChallenge(GROUP_ID);
-    expect(result).toBeNull();
+  it('counts days on the group clock and includes who set the leader', async () => {
+    mockQuery.mockResolvedValueOnce({
+      rows: [challengeRow({ leader_id: MEMBER_ID, leader_name: 'Layla', leader_set_by_name: 'Omar', leader_set_at: '2026-12-05T10:00:00Z' })],
+    });
+    const c = await getActiveChallenge(GROUP_ID);
+    expect(c).toMatchObject({ days_remaining: 6, total_days: 14, leader_name: 'Layla', leader_set_by_name: 'Omar' });
   });
 });
 
-describe('getChallengeActivityFeed', () => {
-  it('returns activity for all users during the challenge period', async () => {
-    // Challenge query
-    mockQuery.mockResolvedValueOnce({
-      rows: [{
-        id: CHALLENGE_ID, group_id: GROUP_ID, start_date: '2026-07-20', end_date: '2026-07-30', status: 'judging',
-      }],
-    });
-    // Users in group
-    mockQuery.mockResolvedValueOnce({
-      rows: [
-        { id: 'user-1', display_name: 'Alice', avatar_color: '#FF0000' },
-        { id: 'user-2', display_name: 'Bob', avatar_color: '#0000FF' },
-      ],
-    });
-    // Daily completions for user-1
-    mockQuery.mockResolvedValueOnce({
-      rows: [{ completed_date: '2026-07-20' }, { completed_date: '2026-07-21' }, { completed_date: '2026-07-22' }],
-    });
-    // Progress entries for user-1
-    mockQuery.mockResolvedValueOnce({
-      rows: [{ id: 'e1', goal_title: 'Read', value: 30, logged_for: '2026-07-20', note: null, unit: 'pages' }],
-    });
-    // Daily completions for user-2
-    mockQuery.mockResolvedValueOnce({
-      rows: [{ completed_date: '2026-07-20' }],
-    });
-    // Progress entries for user-2
-    mockQuery.mockResolvedValueOnce({
-      rows: [],
-    });
-
-    const result = await getChallengeActivityFeed(CHALLENGE_ID);
-    expect(result.users).toHaveLength(2);
-    expect(result.users[0].display_name).toBe('Alice');
-    expect(result.users[0].days_logged).toBe(3);
-    expect(result.users[0].total_days).toBe(11); // July 20-30 inclusive
-    expect(result.users[1].display_name).toBe('Bob');
-    expect(result.users[1].days_logged).toBe(1);
+describe('setLeader', () => {
+  it('404s for a challenge in another group', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [] });
+    expect(await setLeader(GROUP_ID, CHALLENGE_ID, MEMBER_ID, ADMIN_ID)).toEqual({ status: 'not_found' });
+    expect(mockQuery.mock.calls[0][1]).toEqual([CHALLENGE_ID, GROUP_ID]);
   });
 
-  it('throws when challenge not found', async () => {
-    mockQuery.mockResolvedValueOnce({ rows: [] });
-    await expect(getChallengeActivityFeed('nonexistent')).rejects.toThrow('Challenge not found');
+  it('only works while the challenge is active', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [challengeRow({ status: 'judging' })] });
+    expect(await setLeader(GROUP_ID, CHALLENGE_ID, MEMBER_ID, ADMIN_ID)).toEqual({ status: 'bad_status' });
+  });
+
+  it('rejects someone outside the group', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [challengeRow()] }).mockResolvedValueOnce({ rows: [] });
+    expect(await setLeader(GROUP_ID, CHALLENGE_ID, MEMBER_ID, ADMIN_ID)).toEqual({ status: 'invalid_user' });
+  });
+
+  it('records the leader, who picked and a change-log row in one statement', async () => {
+    mockQuery
+      .mockResolvedValueOnce({ rows: [challengeRow()] })
+      .mockResolvedValueOnce({ rows: [{ display_name: 'Layla' }] })
+      .mockResolvedValueOnce({ rows: [] });
+    expect(await setLeader(GROUP_ID, CHALLENGE_ID, MEMBER_ID, ADMIN_ID)).toEqual({ status: 'ok' });
+    const [sql, params] = mockQuery.mock.calls[2];
+    expect(sql).toContain('challenge_leader_changes');
+    expect(sql).toContain('leader_set_by');
+    expect(params).toEqual([CHALLENGE_ID, MEMBER_ID, 'Layla', ADMIN_ID]);
   });
 });
 
 describe('pickWinner', () => {
-  it('sets winner and sends push notification', async () => {
-    // Get challenge
-    mockQuery.mockResolvedValueOnce({
-      rows: [{ id: CHALLENGE_ID, group_id: GROUP_ID, status: 'judging' }],
-    });
-    // Verify winner is in group
-    mockQuery.mockResolvedValueOnce({
-      rows: [{ id: USER_ID }],
-    });
-    // Update challenge
-    mockQuery.mockResolvedValueOnce({
-      rows: [{ id: CHALLENGE_ID, winner_id: USER_ID, status: 'completed' }],
-    });
-    // Get winner name
-    mockQuery.mockResolvedValueOnce({
-      rows: [{ display_name: 'Alice' }],
-    });
-
-    await pickWinner(CHALLENGE_ID, USER_ID);
-
-    expect(mockSendPush).toHaveBeenCalledWith(
-      USER_ID,
-      expect.stringContaining('Congratulations'),
-      expect.any(String),
-    );
+  it('only works once the challenge is judging', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [challengeRow({ status: 'active' })] });
+    expect(await pickWinner(GROUP_ID, CHALLENGE_ID, MEMBER_ID, ADMIN_ID)).toEqual({ status: 'bad_status' });
+    expect(mockPush).not.toHaveBeenCalled();
   });
 
-  it('throws when winner is not in the challenge group', async () => {
-    mockQuery.mockResolvedValueOnce({
-      rows: [{ id: CHALLENGE_ID, group_id: GROUP_ID, status: 'judging' }],
-    });
-    // Membership check returns empty — user not in group
-    mockQuery.mockResolvedValueOnce({ rows: [] });
+  it('awards the winner, thanks them, and tells the other admins who picked', async () => {
+    mockQuery
+      .mockResolvedValueOnce({ rows: [challengeRow({ status: 'judging' })] })
+      .mockResolvedValueOnce({ rows: [{ display_name: 'Layla' }] }) // winner in group
+      .mockResolvedValueOnce({ rows: [] }) // update
+      .mockResolvedValueOnce({ rows: [{ display_name: 'Omar' }] }) // actor
+      .mockResolvedValueOnce({ rows: [{ id: OTHER_ADMIN_ID }] }); // other admins
 
-    await expect(pickWinner(CHALLENGE_ID, 'other-user')).rejects.toThrow('member of the challenge group');
-  });
-
-  it('throws when challenge is not in judging status', async () => {
-    mockQuery.mockResolvedValueOnce({
-      rows: [{ id: CHALLENGE_ID, group_id: GROUP_ID, status: 'active' }],
-    });
-
-    await expect(pickWinner(CHALLENGE_ID, USER_ID)).rejects.toThrow('judging');
-  });
-
-  it('throws when challenge not found', async () => {
-    mockQuery.mockResolvedValueOnce({ rows: [] });
-    await expect(pickWinner(CHALLENGE_ID, USER_ID)).rejects.toThrow('Challenge not found');
+    expect(await pickWinner(GROUP_ID, CHALLENGE_ID, MEMBER_ID, ADMIN_ID)).toEqual({ status: 'ok' });
+    expect(mockQuery.mock.calls[2][1]).toEqual([CHALLENGE_ID, MEMBER_ID, ADMIN_ID]);
+    expect(mockPush).toHaveBeenCalledWith(MEMBER_ID, expect.stringContaining('Won'), expect.any(String));
+    expect(mockPush).toHaveBeenCalledWith(OTHER_ADMIN_ID, 'Challenge Winner Selected', expect.stringContaining('Omar picked Layla'));
+    expect(mockPush).toHaveBeenCalledTimes(2);
   });
 });
 
 describe('cancelChallenge', () => {
-  it('cancels an active challenge', async () => {
-    mockQuery.mockResolvedValueOnce({
-      rows: [{ id: CHALLENGE_ID, status: 'active' }],
-    });
-    mockQuery.mockResolvedValueOnce({ rows: [{ id: CHALLENGE_ID, status: 'cancelled' }] });
-
-    await cancelChallenge(CHALLENGE_ID);
-    expect(mockQuery).toHaveBeenCalledWith(
-      expect.stringContaining("status = 'cancelled'"),
-      [CHALLENGE_ID],
-    );
+  it('cancels a running challenge', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [challengeRow()] }).mockResolvedValueOnce({ rows: [] });
+    expect(await cancelChallenge(GROUP_ID, CHALLENGE_ID)).toEqual({ status: 'ok' });
   });
 
-  it('throws when challenge is already completed', async () => {
-    mockQuery.mockResolvedValueOnce({
-      rows: [{ id: CHALLENGE_ID, status: 'completed' }],
-    });
+  it('refuses a completed one', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [challengeRow({ status: 'completed' })] });
+    expect(await cancelChallenge(GROUP_ID, CHALLENGE_ID)).toEqual({ status: 'bad_status' });
+  });
 
-    await expect(cancelChallenge(CHALLENGE_ID)).rejects.toThrow('Cannot cancel');
+  it('refuses a malformed id without querying', async () => {
+    expect(await cancelChallenge(GROUP_ID, 'nope')).toEqual({ status: 'not_found' });
+    expect(mockQuery).not.toHaveBeenCalled();
   });
 });
 
 describe('transitionExpiredChallenges', () => {
-  it('transitions active challenges past end_date to judging', async () => {
-    mockQuery.mockResolvedValueOnce({
-      rows: [{ id: CHALLENGE_ID, group_id: GROUP_ID }],
-    });
-
+  it('moves ended challenges to judging and tells that group’s admins', async () => {
+    mockQuery
+      .mockResolvedValueOnce({ rows: [{ id: CHALLENGE_ID, group_id: GROUP_ID }] })
+      .mockResolvedValueOnce({ rows: [{ id: ADMIN_ID }, { id: OTHER_ADMIN_ID }] });
     await transitionExpiredChallenges();
-
-    expect(mockQuery).toHaveBeenCalledWith(
-      expect.stringContaining("status = 'judging'"),
-      expect.any(Array),
-    );
-    // Should notify admin
-    expect(mockSendPush).toHaveBeenCalledWith(
-      'admin-user-1',
-      expect.any(String),
-      expect.stringContaining('pick a winner'),
-    );
+    expect(mockQuery.mock.calls[0][1]).toEqual(['2026-12-08']);
+    expect(mockPush).toHaveBeenCalledTimes(2);
+    expect(mockPush).toHaveBeenCalledWith(ADMIN_ID, 'Challenge Ended!', expect.any(String));
   });
 
-  it('does nothing when no expired challenges', async () => {
+  it('sends nothing when no challenge ended', async () => {
     mockQuery.mockResolvedValueOnce({ rows: [] });
-
     await transitionExpiredChallenges();
-    expect(mockSendPush).not.toHaveBeenCalled();
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+});
+
+describe('getChallengeStandings', () => {
+  it('ranks by days closed out, then progress, and flags the leader', async () => {
+    mockQuery
+      .mockResolvedValueOnce({
+        rows: [
+          { id: 'a', display_name: 'Adam', avatar_color: '#111' },
+          { id: 'l', display_name: 'Layla', avatar_color: '#222' },
+        ],
+      })
+      .mockResolvedValueOnce({ rows: [{ user_id: 'a', n: 5 }, { user_id: 'l', n: 7 }] });
+    mockProgress.mockResolvedValue([
+      { goal_id: 'g1', user_id: 'l', title: 'Quran', unit: 'pages', target_value: 200, frequency_type: 'total', percentage: 80 },
+    ]);
+    const challenge = { ...(challengeRow({ leader_id: 'l' }) as unknown as Challenge) };
+
+    const standings = await getChallengeStandings(challenge);
+
+    // today is Dec 8, started Dec 1: 8 days so far
+    expect(standings.map((s) => s.display_name)).toEqual(['Layla', 'Adam']);
+    expect(standings[0]).toMatchObject({ days_closed: 7, days_so_far: 8, is_leader: true, progress: 80 });
+    expect(standings[0].goals).toHaveLength(1);
+    expect(standings[1]).toMatchObject({ days_closed: 5, is_leader: false, progress: 0 });
+    expect(mockProgress).toHaveBeenCalledWith(GROUP_ID, '2026-12', '2026-12-08');
+  });
+});
+
+describe('getChallengeHistory', () => {
+  it('lists finished challenges with winner and player count', async () => {
+    mockQuery.mockResolvedValueOnce({
+      rows: [{ id: 'c1', start_date: '2026-11-03', end_date: '2026-11-23', status: 'completed', gift_card_name: 'Coffee', gift_card_amount: '25', winner_id: 'l', winner_name: 'Layla', players: 6, awarded_at: '2026-11-24T10:00:00Z' }],
+    });
+    const [item] = await getChallengeHistory(GROUP_ID);
+    expect(item).toMatchObject({ start_date: '2026-11-03', winner_name: 'Layla', players: 6 });
+    expect(mockQuery.mock.calls[0][1]).toEqual([GROUP_ID]);
+  });
+});
+
+describe('needsAdmin', () => {
+  const c = (over: Record<string, unknown>) => challengeRow(over) as unknown as Challenge;
+  it('is null with no challenge', () => expect(needsAdmin(null, '2026-12-08')).toBeNull());
+  it('judging needs a winner', () => expect(needsAdmin(c({ status: 'judging' }), '2026-12-08')).toBe('judging'));
+  it('an active one with no leader after 3 days needs a leader', () => {
+    expect(needsAdmin(c({ start_date: '2026-12-05' }), '2026-12-08')).toBe('no_leader');
+    expect(needsAdmin(c({ start_date: '2026-12-06' }), '2026-12-08')).toBeNull();
+  });
+  it('an active one with a leader is fine', () => {
+    expect(needsAdmin(c({ start_date: '2026-12-01', leader_id: 'l' }), '2026-12-08')).toBeNull();
   });
 });

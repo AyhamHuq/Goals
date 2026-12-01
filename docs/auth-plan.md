@@ -2,6 +2,8 @@
 
 **Status:** implemented as one release in stacked PRs #42 → #44 → #48 → #46 → #47 (PR 1 → PR 2 → PR 3 → PR 4 → PR 5 below).
 
+> **Update:** the PIN-gated admin site described in PR 4 below has since been folded into the app as **Manage group** (group admins, `/api/manage/*`, scoped by session; see ARCHITECTURE.md "Manage group"). `ADMIN_PIN`, `/api/admin/*` and the `admin-goals.*` hostname are gone, and the cross-subdomain cookie problem noted under PR 4 no longer applies. A site-wide admin across groups is a follow-up.
+
 ## Context
 
 The app has **no user authentication** today. `UserSelectScreen` lists every user from

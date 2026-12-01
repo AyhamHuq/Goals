@@ -19,7 +19,7 @@ export function mergeRequests(data: GoalTypeRequests | undefined): RequestItem[]
 /** Where the phone review page for a request lives. */
 export const reviewPath = (item: RequestItem) => `/members/types/${item.kind}/${item.req.id}`;
 
-export const MEMBERS_TYPES_TAB = '/members?tab=types';
+export const MEMBERS_TYPES_TAB = '/members/types';
 
 /** "New type" / "New unit on Quran". */
 export function requestKindLabel(item: RequestItem): string {

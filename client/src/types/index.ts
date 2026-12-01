@@ -13,6 +13,8 @@ export interface User {
   last_active_at: string | null;
   created_at: string;
   push_reminders_enabled: boolean;
+  /** Hour of the day (0-23) the daily reminder goes out */
+  reminder_hour: number;
   role?: 'admin' | 'member';
 }
 
@@ -155,6 +157,9 @@ export interface ActiveChallengeInfo {
   gift_card_amount: string | null;
   leader_id: string | null;
   leader_name: string | null;
+  /** Who picked the leader and when; null until an admin has picked one */
+  leader_set_by_name: string | null;
+  leader_set_at: string | null;
 }
 
 export interface PersonalDashboardResponse {

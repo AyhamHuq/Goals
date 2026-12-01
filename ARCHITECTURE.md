@@ -78,6 +78,8 @@ CREATE TABLE IF NOT EXISTS goals (
 );
 CREATE INDEX IF NOT EXISTS idx_goals_user_period ON goals(user_id, period_key);
 CREATE INDEX IF NOT EXISTS idx_goals_category ON goals(category_id);
+-- 015 (manage group): groups gain reminder_default_enabled / reminder_default_hour / closeout_reminder_enabled; gift_card_challenges gain
+-- created_by / leader_set_by / leader_set_at / awarded_by; new challenge_leader_changes and group_exports; notification_log gains sent_by
 
 CREATE TABLE IF NOT EXISTS progress_entries (
     id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -182,7 +184,7 @@ Since accounts PR 2, **every `/api/*` route needs a signed-in member** (`require
 | `GET /api/groups/requests`, `POST /api/groups/requests/:id/approve\|reject`, `POST /api/groups/invite-code/regenerate`, `PATCH /api/groups/members/:id/role` | group admin (`requireGroupAdmin`) |
 | `POST /api/categories`, `POST /api/categories/:id/units` | member (`requireMember`); an admin's proposal is approved on the spot |
 | `GET /api/categories/requests`, `POST /api/categories/:id/approve\|reject`, `POST /api/categories/units/:unitId/approve\|reject`, `PATCH /api/categories/:id` | group admin (`requireGroupAdmin`) |
-| `/api/admin/*` | admin PIN cookie (not a member session) |
+| `/api/manage/*` | group admin (`requireGroupAdmin`); always the caller's own group, ids of other groups answer 404 |
 
 Rules every other route follows:
 - **The acting user and group come from the session** (`req.member` = `{ id, group_id, role }`), never from the request. `user_id`, `liker_user_id`, `userId` and `group_id` in a body or query string are optional and **ignored for writes**, so older clients do not get a 400.
@@ -385,15 +387,8 @@ GET /api/auth-config
 POST /api/claims/:token               # requires a session
 → 200 { member: User }                # login now linked to that profile
 → 401 signed out · 404 unknown token · 410 expired or already used · 409 login already linked to another profile
-POST /api/admin/claims                # admin PIN cookie required
-  body { user_id: uuid }
-→ 201 { url: "<BETTER_AUTH_URL>/claim/<token>" }   # 404 if the profile does not exist
-GET /api/admin/groups                 # admin PIN cookie required (the admin host has no member session)
-→ [{ id, name, member_count, claimed_count, pending_requests, created_at, last_active_at }]   # every group, oldest first
+POST /api/manage/members/:id/claim-link   # group admin, see "Manage group"
 ```
-
-`GET /api/admin/users` rows also carry `claimed: boolean` (`auth_user_id IS NOT NULL`).
-
 ### Groups
 
 ```
@@ -425,23 +420,44 @@ PATCH /api/groups/members/:id/role    # group admin
 → 200 { member } · 404 not in my group · 409 would leave the group without an admin
 ```
 
-### Admin dashboard: groups (PR 4)
+### Manage group: the admin panel
 
-The admin dashboard stays PIN-gated on the `admin-*` hostname and is the owner's super-admin view over **every** group. It has no member session, so group scoping is an explicit, optional query parameter rather than a session rule.
+The admin panel lives inside the app. Group admins open **Manage group** (`/members`) for **Insights**, **Members**, **Goal types**, **Challenges**, **Reminders** and **Export**. Everything is scoped to the admin's own group by their session (`app.use('/api/manage', requireGroupAdmin, manageRouter)`): a body or query `group_id` is ignored, an id that is not a uuid or belongs to another group answers 404 (checked in the SQL), and a member id in a body from another group answers 400. The old PIN-gated admin site (`admin-goals.*`, `/api/admin/*`, `ADMIN_PIN`, `cookie-parser`, recharts) is gone; its hostnames redirect to `/members`. `adminAnalyticsService.ts` and its tests are kept, unused, for a later site-wide admin (`ADMIN_USER_ID` would be the identity).
 
 ```
-GET /api/admin/overview | trends | heatmap | users | users/:id/detail | goals/:id/detail | engagement | notifications
-    ?group_id=<uuid>          # optional; omitted = all groups, malformed = 400 { error }
+GET  /api/manage/summary                     → { challenge: { id, status, needs_you, reason: 'judging' | 'no_leader' | null } | null }
+GET  /api/manage/members                     → { members: [{ id, display_name, avatar_color, role, claimed, sign_in: ('email'|'google')[],
+                                                  reminders_on, reminder_hour, devices, last_logged_on, days_since_log, inactive, nudged_today }],
+                                                  inactive_after_days: 3 }
+POST /api/manage/members/:id/claim-link      → 201 { url, expires_at } · 404 · 409 already_claimed
+POST /api/manage/members/:id/nudge           → 200 { devices } · 400 yourself · 404 · 409 already_nudged | no_devices
+GET  /api/manage/insights?range=week|month|quarter|all   → see below · 400 for another range
+GET  /api/manage/challenges/current          → { challenge | null, standings: [{ user_id, display_name, days_closed, days_so_far, goals[], progress, is_leader }] }
+GET  /api/manage/challenges/history          → { challenges: [{ id, start_date, end_date, status, gift_card_*, players, winner_name }] }
+POST /api/manage/challenges                  body { gift_card_name, gift_card_amount?: "25", duration_days: 1-365 } → 201 · 409 one is already active or judging
+POST /api/manage/challenges/:id/leader       body { user_id } → 200 · 404 · 400 not in my group · 409 not active
+POST /api/manage/challenges/:id/winner       body { user_id } → 200 · 404 · 400 · 409 not judging
+POST /api/manage/challenges/:id/cancel       → 200 · 404 · 409 already completed or cancelled
+GET|PATCH /api/manage/settings               { reminder_default_enabled, reminder_default_hour (0-23), closeout_reminder_enabled } (+ closeout_hour: 21 on reads)
+GET  /api/manage/exports                     → { exports: last 10 } ; POST body { files: ('activity'|'goals'|'weekly'|'challenges')[], range: 'month'|'year'|'all'|'custom', from?, to? } → 201 { export }
+GET  /api/manage/exports/:id/download        → text/csv for one file, application/zip for several (rebuilt from the saved settings; 404 outside the group)
 ```
 
-- `groupScope` middleware in `routes/admin.ts` validates `group_id` (single UUID string) and hands it to `services/adminAnalyticsService.ts`. Every analytics function takes an optional `groupId`.
-- Scoping joins through `users.group_id` (goals, progress entries, likes, daily completions and push data go through their user) and is a bound parameter: `($n::uuid IS NULL OR u.group_id = $n::uuid)`, so omitted means global.
-- User and goal detail also filter by group: a user or goal outside the selected group is a 404. `GET /api/admin/users` rows, `users/:id/detail` (`user`) and `goals/:id/detail` (`goal`) carry `group_id` and `group_name`.
-- `GET /api/admin/groups` adds `claimed_count` (`COUNT(users.auth_user_id)`), `pending_requests` (pending `group_join_requests` for the group), `created_at` and `last_active_at` (`MAX(users.last_active_at)`).
-- Export is client-side (it calls the endpoints above), so it respects the selected group too; exported rows include a `group` column.
-- The `/api/admin/challenges/*` endpoints were already per group (`group_id` required) and are unchanged.
+- **Sign-in method** comes from `auth_account."providerId"` (`credential` is shown as `email`) and is only ever returned here, never with auth ids or emails.
+- **Claim links** are for profiles nobody has claimed: redeeming a claim *replaces* the profile's login, which an admin must not be able to do to someone else. Creating a link expires that profile's older unused links.
+- **Nudge** claims today's `notification_log` slot (type `nudge`, `sent_by` = the admin) with `ON CONFLICT DO NOTHING` before pushing, so it is once per member per day even when two admins click at once.
+- **Time.** "Today" and the hour are the group clock `config.timezone` (`APP_TIMEZONE`, else `TZ`, else America/New_York), via `services/appClock.ts`; logged dates are the member's own date, so nothing may fall back to UTC or Postgres' session zone. SQL that needs local time uses `AT TIME ZONE $tz`.
+- **Progress.** `services/progressSnapshot.ts` runs the dashboards' `calcProgress` for every active goal of a group as of a date, so Insights, challenge standings and the exports agree with Today and Family.
 
-Client: `AdminLayout` has a group selector ("All groups" plus each group) whose value lives in the URL as `?group=<id>`, so every page is linkable; the last choice is remembered in `localStorage` (`admin.group`, guarded with try/catch) and restored when the URL has none. `hooks/useAdminGroup.ts` exposes `{ groupId, setGroupId, withGroup(path) }`; every admin query hook takes the group and includes it in its react-query key. Sidebar and in-page links go through `withGroup` so the selection survives navigation; changing the group on a user/goal detail page returns to the user list (the detail may belong to another group). `/groups` (`AdminGroups`) lists each group with member/claimed counts and activity; clicking one selects it and opens Overview. `AdminChallenges` manages the selected group and asks you to pick one when "All groups" is selected. `AdminUsers` shows a Group column when "All groups" is selected. On phones the selector lives in the SwipeableDrawer and a chip in the app bar shows (and opens) it.
+**Insights** (`services/insightsService.ts`). Ranges: week (last 7 days vs the 7 before), month (1st..today vs last month up to the same day), quarter (1st of two months back..today vs as many days before), all (no comparison). KPIs: active members (any entry or close-out in the range), average progress (each member's average, averaged; this month so far vs last month at the same day), entries (`logged_for`), days closed out (close-outs over member-days, each member counting from the day they joined), cheers (likes by `created_at` on the group clock). The series is per day up to 92 days, per week beyond. "When people log" is entries by *when they were typed in* (`progress_entries.created_at`, group clock): Morning 5-9, Midday 9-17, Evening 17-21, Late 21-5, by weekday; "busiest" is the top bucket plus the second when it is within 75%. A member is *inactive* after 3 days without a log or close-out (counted from the day they joined if they never logged).
+
+**Challenges** (`services/challengeService.ts`, every function takes the group). The leader is the admin's call, weighing consistency, goal difficulty and progress; the standings only help. `setLeader` writes `leader_id`/`leader_name`/`leader_set_by`/`leader_set_at` and a `challenge_leader_changes` row in one statement, and members' `active_challenge` carries `leader_set_by_name` and `leader_set_at` ("Layla is leading, picked by Omar for consistency, goal difficulty and progress."). A challenge *needs the admin* when it is judging, or active with no leader 3+ days after it started (`needsAdmin()`); that is the badge's challenge count. Pushes go to the group's admins (`services/groupAdmins.ts`): "Challenge Ended!" when it moves to judging, and who picked the winner (to the *other* admins). `transitionExpiredChallenges` runs at midnight on the group clock.
+
+**Reminders** (`services/reminderService.ts`). Every hour on the group clock `runHourly`: (1) `sendDailyReminders`: members with `push_reminders_enabled`, `reminder_hour` = this hour, a push subscription, and no close-out today get one push (`notification_log` type `reminder_daily`); (2) at 21:00 `sendCloseoutReminders` for groups with `closeout_reminder_enabled`: members with nothing logged or closed out today and no daily reminder in the last 90 minutes (`reminder_closeout`); (3) at 00:00 `transitionExpiredChallenges`. Each push claims its log row first (`ON CONFLICT DO NOTHING RETURNING`) so overlapping runs never send twice. New profiles (`createGroup`, approving a join request) copy `groups.reminder_default_enabled` and `reminder_default_hour`; linking an existing profile leaves its settings alone. Members set their own hour with `PATCH /api/users/:id/preferences { reminder_hour }`. Existing members keep `push_reminders_enabled` and the default hour 20, so they go from three pushes a day (3, 8 and 10 PM) to one at 8 PM.
+
+**Export** (`services/exportService.ts`). Four CSVs: activity log, goals, weekly summary (per member per Monday-week: entries, days logged, days closed out) and challenges (with leader changes). CSVs start with a UTF-8 BOM and prefix text a spreadsheet would run as a formula (`= + - @`, tab, CR) with an apostrophe. `group_exports` stores only the settings (files, label, pinned dates), so a re-download covers the same days; several files come back as one zip (`fflate`). "Month" is the last full month.
+
+**Client** (`components/manage/`). `sections.ts` is the one list of sections that drives the desktop tab row (`ManageTabs`, amber count chips), the phone hub (`ManageHub`: "Needs you", "<Month> at a glance", the section list) and the routes: `/members` (phone admin: the hub; desktop admin: redirects to `/members/insights`; anyone else: `MembersReadOnly`), `/members/:section` (`insights`, `people`, `types`, `challenges`, `reminders`, `export`; non-admins and unknown sections go back to `/members`; the old `?tab=types` redirects) and `/members/types/:kind/:id` (the phone goal type review, unchanged). `hooks/useManage.ts` + `api/manage.ts`: every query key starts with `['manage', …]` and `useInvalidateGroup` refreshes it; `useManageCounts` (join requests + goal types and units + a challenge needing the admin) feeds the side nav badge, the profile sheet's **Manage group** card, the tab chips and the hub. **View** on a member opens `MemberGoalsSheet` (their goals this month, read-only). `NotificationSettings` is now **My reminders**: a switch for the daily reminder and an hour picker (`HourChoice`), kept apart from the "Notifications on this device" switch so turning reminders off no longer unsubscribes the device from nudges, challenges and join requests.
 
 ## API Response Shapes
 
@@ -509,7 +525,7 @@ Accounts are being rolled out in stages (plan: [docs/auth-plan.md](docs/auth-pla
 **Sign-in methods.** Email + password always works (including in the iOS home-screen PWA). "Continue with Google" appears only when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are both set. Sessions last ~60 days. The session cookie is first-party because nginx serves the SPA and proxies `/api` from the same origin.
 
 **Claim flow** (moves an existing profile and its history onto a login):
-1. In the admin dashboard, **Users → Copy claim link** calls `POST /api/admin/claims`. A token (32 random bytes, base64url) is created; only its sha256 hash is stored, with a 14-day expiry.
+1. An admin opens **Manage group → Members** and chooses **Send claim link** on an unclaimed profile (`POST /api/manage/members/:id/claim-link`). A token (32 random bytes, base64url) is created; only its sha256 hash is stored, with a 14-day expiry.
 2. The person opens `/claim/<token>`, signs in or creates an account, and the client calls `POST /api/claims/<token>`.
 3. The server checks the token (unknown 404, expired or used 410), refuses if this login is already linked to a *different* profile (409, token not consumed), then consumes the token and sets `users.auth_user_id` in a single SQL statement.
 4. The client re-reads `/api/me` (which now returns that profile) and goes to `/dashboard`.
@@ -603,8 +619,8 @@ Requests whose login got a profile some other way (e.g. a claim link) are hidden
 - `components/groups/JoinPage.tsx` (route `/join/:code`, lazy): signed out → an invite landing ("Join <group> on Family Goals" and its member count from `GET /api/groups/lookup/:code`) with **Create account** / **I already have an account**, which open `AuthScreen` in that mode (code kept in `sessionStorage` via `utils/pendingInvite.ts`, Google returns to `/join/<code>`); signed in without a profile → onboarding on the join step; request already sent → the waiting screen; already a member → a friendly "you're already in a group" message. `Home` also pre-fills the join step from the remembered code.
 - **New goal flow** (`components/goals/GoalFormDialog.tsx`, also the edit form). Phone: full screen, **pick** (two-column grid of the group's types with their units, "Latest reading · " before measurement types, and a dashed **Propose a type** card) → **details**, or pick → **propose** → details. Details: type row with Change, "Name your goal (optional)", **How often** (Total / Daily / Weekly; "Target for <Month>" / "per day" / "per week"), unit chips and **+ New unit**. Latest-reading types show **Starting at** and **Target by <month end>** with a direction hint, and no How often. A new unit is typed as "1 <new> = n <existing unit>" against any unit that has a rate, with a derived hint ("So 1 juz = 2 hizb"). Desktop: one dialog (max 920px) with "Your group's types" on the left, the form on the right and Cancel / CTA in the footer. Members see an amber notice and the CTA **Create and send for approval** when the type or unit is new; admins just **Create goal** (their proposals are approved at once). Submit: `POST /api/categories` (new type) or `POST /api/categories/:id/units` (new unit) first, then `POST /api/goals` (a retry does not propose twice); edit mode (`PUT /api/goals/:id`) lists approved types and units only, with no propose or new-unit options. Rates are typed as "1 X = n Y" and stored as `to_base` relative to the main unit (`utils/unitRates.ts`; the pure draft model is `components/goals/typeDraft.ts`).
 - **Waiting and not-approved goals.** Dashboard goals carry `status` (`active` | `pending` | `rejected`), `status_reason` (`new_type` | `new_unit`), `status_note`, `status_decided_by`, `status_decided_at`. `GoalCard` shows a *waiting* card (dashed amber border, **Waiting** pill, striped empty track, "An admin is reviewing X. You can log once it's approved.", Log disabled with a lock) or a *not approved* card (rose pill, the admin's note quoted with "Omar, admin · today"; on phones **Move to a type** and **Delete goal**). **Move to a type** (`MoveSuggestionCard`) suggests the same type's main unit (when only the unit was refused) with **Use this**, or **Another type…**; both open the edit form (`moveTo` / `startAtPick`) and send `PUT /api/goals/:id`. On desktop the not-approved goal shows `MoveGoalPanel` in the detail slot (radio, **New target**, **Move and keep goal**, **Delete goal**). Delete reuses `DeleteGoalDialog`. `MonthSummary` and its averages count active goals only; `GoalDetail` hides logging and Edit for non-active goals.
-- **Goal types in Manage group** (admins only; `hooks/useCategories.ts`: `useGoalTypeRequests` with key `['goal-type-requests']`, `useProposeGoalType`, `useProposeUnit`, `useUpdateGoalType`, approve / reject mutations that invalidate `['categories']`, `['goal-type-requests']`, `['dashboard']` and `['goals']`). `MembersPage` gets **Members · N waiting** / **Goal types · N waiting** tabs (`?tab=types`). `components/goalTypes/GoalTypesTab.tsx`: on desktop the waiting list (type and unit requests, oldest first), a review panel (`RequestReviewBody`: icon, name, **How it's tracked**, units with rates and "was n", **+ Add unit**, the "Similar type" box only when the server lists similar types, "Note to <name> (optional)", **Don't approve** / **Approve**, **Approve with changes** once edited) and the **Approved types** table (Type, Tracked as, Units with rates, Goals this month, **Edit** → `GoalTypeEditor` in a `BottomSheet`; names and used units can't change, the tracking kind is fixed). On phones the waiting list links to `GoalTypeReviewPage` (route `/members/types/:kind/:id`: "Goal type requests · i of N", back to the group, proposer line, editor, **Next request** card, sticky actions; it moves on to the next request after a decision). The sidebar **Manage group** badge counts join requests plus goal type and unit requests. Non-admins get no goal type UI apart from the New goal flow.
-- `components/groups/MembersPage.tsx` (route `/members`, inside `Layout`; **Manage group** (admins, with the pending-request count) or **Members** in the desktop sidebar, **Members** in the phone profile sheet): everyone sees the member list (a list on phones, a Name / Role / Sign-in / Actions table on desktop; avatar, name, role, "hasn't signed in yet"); admins also get the invite link (Copy, Share when `navigator.share` exists, **New link** with confirmation; desktop also shows the code), pending requests (Approve as new member, Approve & link to existing profile in a full-screen-on-mobile dialog with a select of unclaimed profiles, Reject) and Make admin / Remove admin.
+- **Goal types in Manage group** (admins only; `hooks/useCategories.ts`: `useGoalTypeRequests` with key `['goal-type-requests']`, `useProposeGoalType`, `useProposeUnit`, `useUpdateGoalType`, approve / reject mutations that invalidate `['categories']`, `['goal-type-requests']`, `['dashboard']` and `['goals']`). The panel's **Members** and **Goal types** tabs carry the waiting counts (`/members/types`). `components/goalTypes/GoalTypesTab.tsx`: on desktop the waiting list (type and unit requests, oldest first), a review panel (`RequestReviewBody`: icon, name, **How it's tracked**, units with rates and "was n", **+ Add unit**, the "Similar type" box only when the server lists similar types, "Note to <name> (optional)", **Don't approve** / **Approve**, **Approve with changes** once edited) and the **Approved types** table (Type, Tracked as, Units with rates, Goals this month, **Edit** → `GoalTypeEditor` in a `BottomSheet`; names and used units can't change, the tracking kind is fixed). On phones the waiting list links to `GoalTypeReviewPage` (route `/members/types/:kind/:id`: "Goal type requests · i of N", back to the group, proposer line, editor, **Next request** card, sticky actions; it moves on to the next request after a decision). The sidebar **Manage group** badge counts join requests plus goal type and unit requests. Non-admins get no goal type UI apart from the New goal flow.
+- `components/manage/` (route `/members`, inside `Layout`): see "Manage group: the admin panel". Admins get **Manage group** (with what is waiting); everyone else sees the plain member list (`MembersReadOnly`: Members in the sidebar and the phone profile sheet). Members, invite link and join requests live in `components/manage/people/` (`PeopleSection`, `InviteSection`, `RequestsSection`).
 - `api/groups.ts` and `hooks/useGroups.ts` (react-query; `['group']`, `['group-requests']`; onboarding mutations invalidate `['me']`). `UserContext` also exposes `pendingRequest`.
 
 **Reverse proxy.** `client/nginx.conf` appends to `X-Forwarded-For` and forwards Caddy's `X-Forwarded-Proto`, so rate limiting sees real client IPs and cookies are marked Secure.
@@ -735,9 +751,9 @@ Host (Hetzner CX23)
 
 The `-p` (project name) flag gives each stack its own namespaced containers, network, and volume (`goals-prod_pgdata` vs `goals-staging_pgdata`), so the two environments are fully isolated at the data layer.
 
-Caddy is owned by the sibling Portfolio deployment and terminates HTTPS on the shared Docker `web` network. Production serves `goals.ayhamhuq.com` and `admin-goals.ayhamhuq.com`, both reverse-proxied to the production Goals client container. Staging can use `staging-goals.ayhamhuq.com` and `admin-staging-goals.ayhamhuq.com`, both reverse-proxied to the staging Goals client container. HTTPS is required for the Web Push API and the PWA service worker.
+Caddy is owned by the sibling Portfolio deployment and terminates HTTPS on the shared Docker `web` network. Production serves `goals.ayhamhuq.com` and staging `staging-goals.ayhamhuq.com`, each reverse-proxied to its Goals client container. The old admin names (`admin-goals.ayhamhuq.com`, `admin-staging-goals.ayhamhuq.com`) are retired: point them at `redir https://goals.ayhamhuq.com/members` in the Portfolio Caddyfile (or remove them); until then the client itself redirects any `admin.*` / `admin-*` hostname to the main host's `/members` (`utils/adminHost.ts`). HTTPS is required for the Web Push API and the PWA service worker.
 
-The admin dashboard is intentionally hostname-based: the React app enters admin mode when the hostname starts with `admin.` or `admin-`. That means `admin-goals.ayhamhuq.com` is the production admin entrypoint; `/admin` on `goals.ayhamhuq.com` is not an admin route. The production admin name is hyphenated so it remains a first-level subdomain covered by Cloudflare Universal SSL.
+There is no separate admin site: the admin panel is part of the app (see "Manage group").
 
 ### Per-Environment Docker Compose
 
@@ -787,8 +803,8 @@ Deploy jobs SSH into the server, reset `/opt/goals` to the deployed ref (`github
 | `VAPID_PRIVATE_KEY` | — | VAPID private key for Web Push |
 | `VAPID_EMAIL` | — | Contact email sent with Web Push requests (e.g. `mailto:you@example.com`) |
 | `TZ` | `America/New_York` | Server timezone for reminder scheduling |
-| `ADMIN_PIN` | — | PIN required by `/api/admin/auth` for the admin dashboard |
-| `ADMIN_USER_ID` | — | Profile id of the family admin. Sets `users.role = 'admin'` on startup and receives challenge notifications |
+| `ADMIN_USER_ID` | — | Profile id of the family admin. Sets `users.role = 'admin'` on startup (challenge notifications go to every admin of the group) |
+| `APP_TIMEZONE` | `TZ`, else America/New_York | The group clock: reminders fire and "today" is counted in this timezone |
 | `BETTER_AUTH_SECRET` | — | Signs sessions/cookies. **Required** unless `NODE_ENV` is `development`/`test`. Generate with `openssl rand -base64 32`; use a different value per environment |
 | `BETTER_AUTH_URL` | `http://localhost:5173` in development, otherwise unset | Public origin of the main app (e.g. `https://goals.ayhamhuq.com`; staging: `https://staging-goals.ayhamhuq.com`). Used for the Google callback URL, trusted origins, and the host of generated claim links. The admin dashboard is on a different hostname, so set this in every deployed environment |
 | `TRUSTED_ORIGINS` | — | Optional extra comma-separated origins allowed to call `/api/auth` (`http://localhost:5173` is added automatically in development) |

@@ -10,11 +10,12 @@ export const config = {
   port: Number(process.env.PORT) || 3001,
   databaseUrl: process.env.DATABASE_URL || 'postgres://goals:goals@localhost:5432/goals',
   nodeEnv,
+  // The group's wall clock: reminders fire in it and "today" means this timezone's date
+  timezone: process.env.APP_TIMEZONE || process.env.TZ || 'America/New_York',
   sandbox: process.env.SANDBOX === 'true',
   vapidPublicKey: process.env.VAPID_PUBLIC_KEY || '',
   vapidPrivateKey: process.env.VAPID_PRIVATE_KEY || '',
   vapidEmail: process.env.VAPID_EMAIL || 'mailto:admin@example.com',
-  adminPin: process.env.ADMIN_PIN || '',
   adminUserId: process.env.ADMIN_USER_ID || '',
   betterAuthSecret: process.env.BETTER_AUTH_SECRET || '',
   // Public origin of the app, e.g. https://goals.ayhamhuq.com. In development the Vite dev

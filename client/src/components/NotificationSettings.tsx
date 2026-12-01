@@ -1,23 +1,14 @@
-import React, { useState, useEffect } from 'react';
-import {
-  Button,
-  Box,
-  Typography,
-  Switch,
-  FormControlLabel,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  Alert,
-} from '@mui/material';
-import NotificationsRoundedIcon from '@mui/icons-material/NotificationsRounded';
-import NotificationsOffRoundedIcon from '@mui/icons-material/NotificationsOffRounded';
-import { alpha } from '@mui/material/styles';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Alert, Box, Button, DialogActions, DialogContent, DialogTitle, Switch, Typography } from '@mui/material';
 import { User } from '../types';
 import { useUpdatePreferences } from '../hooks/useUsers';
+import { useCurrentGroup } from '../hooks/useGroups';
 import { getVapidPublicKey, subscribeUser, unsubscribeUser } from '../api/push';
 import { subscribeToPush, unsubscribeFromPush } from '../utils/pushNotifications';
+import { COLORS } from '../theme/tokens';
 import BottomSheet from './shared/BottomSheet';
+import HourChoice from './manage/HourChoice';
+import { formatHour } from './manage/format';
 
 interface Props {
   open: boolean;
@@ -25,127 +16,147 @@ interface Props {
   user: User;
 }
 
+const pushSupported = () => 'Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window;
+
+/**
+ * My reminders: whether to get a daily reminder and at what time, kept apart from whether this
+ * device can receive notifications at all (nudges, challenges and join requests need that too).
+ */
 export default function NotificationSettings({ open, onClose, user }: Props) {
-  const [enabled, setEnabled] = useState(user.push_reminders_enabled);
-  const [permissionDenied, setPermissionDenied] = useState(false);
-  const [toggling, setToggling] = useState(false);
+  const update = useUpdatePreferences();
+  const group = useCurrentGroup();
+  const [deviceOn, setDeviceOn] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const reminderOn = user.push_reminders_enabled;
+  const hour = user.reminder_hour ?? 20;
+
+  // Does this browser already have a push subscription?
+  const checkDevice = useCallback(async () => {
+    if (!pushSupported()) {
+      setDeviceOn(false);
+      return;
+    }
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      setDeviceOn(Boolean(await reg.pushManager.getSubscription()));
+    } catch {
+      setDeviceOn(false);
+    }
+  }, []);
 
   useEffect(() => {
-    setEnabled(user.push_reminders_enabled);
-  }, [user]);
+    if (open) void checkDevice();
+  }, [open, checkDevice]);
 
-  const { mutate } = useUpdatePreferences();
+  /** Asks permission and registers this device with the server. Returns whether it worked. */
+  async function enableDevice(): Promise<boolean> {
+    const reg = await navigator.serviceWorker?.ready;
+    if (!reg) return false;
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') {
+      setError('Notification permission denied. Enable it in your browser or iOS Settings.');
+      return false;
+    }
+    const subscription = await subscribeToPush(reg, await getVapidPublicKey());
+    if (!subscription) return false;
+    await subscribeUser(subscription);
+    setDeviceOn(true);
+    return true;
+  }
 
-  async function handleToggle(checked: boolean) {
-    if (toggling) return;
-    setToggling(true);
-    setPermissionDenied(false);
+  async function disableDevice(): Promise<void> {
+    const reg = await navigator.serviceWorker?.ready;
+    const subscription = await reg?.pushManager.getSubscription();
+    if (reg && subscription) {
+      await unsubscribeFromPush(reg);
+      await unsubscribeUser(subscription.endpoint);
+    }
+    setDeviceOn(false);
+  }
 
+  async function guarded(action: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
     try {
-      const swReg = await navigator.serviceWorker?.ready;
-      if (!swReg) return;
-
-      if (checked) {
-        const permission = await Notification.requestPermission();
-        if (permission !== 'granted') {
-          setPermissionDenied(true);
-          setToggling(false);
-          return;
-        }
-        const vapidKey = await getVapidPublicKey();
-        const subscription = await subscribeToPush(swReg, vapidKey);
-        if (!subscription) { setToggling(false); return; }
-        await subscribeUser(subscription);
-        setEnabled(true);
-        mutate({ id: user.id, prefs: { push_reminders_enabled: true } });
-      } else {
-        const subscription = await swReg.pushManager.getSubscription();
-        if (subscription) {
-          await unsubscribeFromPush(swReg);
-          await unsubscribeUser(subscription.endpoint);
-        }
-        setEnabled(false);
-        mutate({ id: user.id, prefs: { push_reminders_enabled: false } });
-      }
+      await action();
     } catch (err) {
-      console.error('[NotificationSettings] Toggle failed:', err);
+      console.error('[NotificationSettings] failed:', err);
+      setError('Something went wrong. Please try again.');
     } finally {
-      setToggling(false);
+      setBusy(false);
     }
   }
 
-  const pushSupported =
-    'Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window;
+  const toggleReminder = (checked: boolean) =>
+    guarded(async () => {
+      // A reminder needs a device to arrive on
+      if (checked && pushSupported() && !deviceOn && !(await enableDevice())) return;
+      await update.mutateAsync({ id: user.id, prefs: { push_reminders_enabled: checked } });
+    });
+
+  const changeHour = (next: number) =>
+    guarded(async () => {
+      await update.mutateAsync({ id: user.id, prefs: { reminder_hour: next } });
+    });
 
   return (
-    <BottomSheet open={open} onClose={onClose} maxWidth="xs">
-      <DialogTitle sx={{ fontWeight: 800, letterSpacing: '-0.02em' }}>
-        Notifications
-      </DialogTitle>
+    <BottomSheet open={open} onClose={onClose} maxWidth="xs" ariaLabel="My reminders">
+      <DialogTitle sx={{ fontWeight: 600, fontSize: 20 }}>My reminders</DialogTitle>
       <DialogContent>
-        <Box display="flex" flexDirection="column" gap={2.5} pt={0.5}>
-          {/* Status card */}
-          <Box
-            sx={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 1.5,
-              p: 2,
-              borderRadius: '16px',
-              bgcolor: enabled
-                ? alpha('#00C9A7', 0.08)
-                : alpha('#6B7280', 0.07),
-              border: `1px solid ${enabled ? alpha('#00C9A7', 0.2) : alpha('#6B7280', 0.12)}`,
-            }}
-          >
-            <Box sx={{ color: enabled ? '#00C9A7' : 'text.secondary', fontSize: 28 }}>
-              {enabled ? <NotificationsRoundedIcon /> : <NotificationsOffRoundedIcon />}
-            </Box>
-            <Box flex={1}>
-              <Typography variant="body2" fontWeight={700} color={enabled ? '#00C9A7' : 'text.secondary'}>
-                {enabled ? 'Reminders on' : 'Reminders off'}
-              </Typography>
-              <Typography variant="caption" color="text.secondary">
-                {enabled
-                  ? 'Reminders at 3 PM, 8 PM, and 10 PM if not logged'
-                  : "You won't get daily reminders"}
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, pt: 0.5 }}>
+          {!pushSupported() && (
+            <Alert severity="warning">Push notifications need this app added to your home screen on iOS.</Alert>
+          )}
+
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+            <Box sx={{ flex: 1 }}>
+              <Typography id="daily-reminder-label" sx={{ fontSize: 15, fontWeight: 600 }}>Daily reminder</Typography>
+              <Typography sx={{ fontSize: 13, color: COLORS.muted }}>
+                {reminderOn ? `One reminder at ${formatHour(hour)} if you haven't closed out the day` : "You won't get a daily reminder"}
               </Typography>
             </Box>
+            <Switch
+              checked={reminderOn}
+              onChange={(e) => void toggleReminder(e.target.checked)}
+              disabled={busy || !pushSupported()}
+              inputProps={{ role: 'switch', 'aria-labelledby': 'daily-reminder-label' }}
+            />
           </Box>
 
-          {!pushSupported && (
-            <Alert severity="warning" sx={{ borderRadius: 2 }}>
-              Push notifications require adding this app to your home screen on iOS.
-            </Alert>
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+            <Typography sx={{ fontSize: 13, fontWeight: 600 }}>Remind me at</Typography>
+            <HourChoice value={hour} disabled={busy || !reminderOn} onChange={(h) => void changeHour(h)} />
+          </Box>
+
+          {group.data?.closeout_reminder_enabled && (
+            <Typography sx={{ fontSize: 13, color: COLORS.muted }}>
+              Your group also sends one more nudge at 9 PM if nothing is logged yet.
+            </Typography>
           )}
 
-          <FormControlLabel
-            control={
-              <Switch
-                checked={enabled}
-                onChange={(e) => handleToggle(e.target.checked)}
-                disabled={toggling || !pushSupported}
-              />
-            }
-            label={
-              <Box>
-                <Typography variant="body2" fontWeight={600}>Daily push reminders</Typography>
-                <Typography variant="caption" color="text.secondary">
-                  You'll get reminders at 3 PM, 8 PM, and 10 PM if your day isn't logged
-                </Typography>
-              </Box>
-            }
-          />
+          <Box sx={{ borderTop: `1px solid ${COLORS.divider}`, pt: 2, display: 'flex', alignItems: 'center', gap: 1.5 }}>
+            <Box sx={{ flex: 1 }}>
+              <Typography id="device-label" sx={{ fontSize: 15, fontWeight: 600 }}>Notifications on this device</Typography>
+              <Typography sx={{ fontSize: 13, color: COLORS.muted }}>
+                Also used for nudges, challenges and join requests
+              </Typography>
+            </Box>
+            <Switch
+              checked={deviceOn === true}
+              onChange={(e) => void guarded(async () => { if (e.target.checked) await enableDevice(); else await disableDevice(); })}
+              disabled={busy || !pushSupported() || deviceOn === null}
+              inputProps={{ role: 'switch', 'aria-labelledby': 'device-label' }}
+            />
+          </Box>
 
-          {permissionDenied && (
-            <Alert severity="error" sx={{ borderRadius: 2 }}>
-              Notification permission denied. Enable in your browser or iOS Settings.
-            </Alert>
-          )}
+          {error && <Alert severity="error" role="alert">{error}</Alert>}
         </Box>
       </DialogContent>
       <DialogActions sx={{ px: 2.5, pb: 2.5, pt: 1 }}>
-        <Button onClick={onClose} disabled={toggling} sx={{ borderRadius: 2.5 }}>
+        <Button onClick={onClose} disabled={busy}>
           Close
         </Button>
       </DialogActions>

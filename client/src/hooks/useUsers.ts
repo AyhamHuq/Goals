@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getUsers, updatePreferences, UserPreferences } from '../api/users';
+import { ME_QUERY_KEY } from './useMe';
 
 export function useUsers() {
   return useQuery({
@@ -13,8 +14,12 @@ export function useUpdatePreferences() {
   return useMutation({
     mutationFn: ({ id, prefs }: { id: string; prefs: UserPreferences }) =>
       updatePreferences(id, prefs),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['users'] });
-    },
+    // The signed-in profile comes from /api/me, so refresh it too
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['users'] }),
+        queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: ['manage'] }),
+      ]),
   });
 }

@@ -1,5 +1,9 @@
 export type FrequencyType = 'total' | 'daily' | 'weekly';
 export type GoalType = 'accumulation' | 'measurement';
+/** Approval state of a goal type or unit (`category_units`, `categories`) */
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
+/** A goal waits for (pending) or was refused (rejected) its type or unit's approval */
+export type GoalStatus = 'active' | 'pending' | 'rejected';
 
 export interface Group {
   id: string;
@@ -31,6 +35,7 @@ export interface Category {
   icon: string | null;
   sort_order: number;
   goal_type: GoalType;
+  status: ApprovalStatus;
   created_at: Date;
 }
 
@@ -55,6 +60,7 @@ export interface Goal {
   frequency_type: FrequencyType;
   goal_type: GoalType;
   start_value: number | null;
+  status: GoalStatus;
   is_archived: boolean;
   created_at: Date;
   updated_at: Date;

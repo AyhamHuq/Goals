@@ -1,5 +1,7 @@
 import { pool } from '../db/pool';
 import { ensureDemoLogins } from './demoLoginService';
+import { FAMILY_CATEGORIES } from '../constants/defaultCategories';
+import { insertCategoryWithUnits } from './categoryUnits';
 
 export async function seedDatabase(): Promise<void> {
   const client = await pool.connect();
@@ -26,20 +28,8 @@ export async function seedDatabase(): Promise<void> {
       );
     }
 
-    const categories = [
-      { name: 'Weight Loss',          icon: '⚖️',  order: 0 },
-      { name: 'Arabic Learning',     icon: '📖',  order: 1 },
-      { name: 'Fitness',             icon: '🏋️',  order: 2 },
-      { name: 'Quran',               icon: '🕌',  order: 3 },
-      { name: 'Professional Learning', icon: '💼', order: 4 },
-    ];
-
-    for (const cat of categories) {
-      await client.query(
-        `INSERT INTO categories (group_id, name, icon, sort_order)
-         VALUES ($1, $2, $3, $4)`,
-        [groupId, cat.name, cat.icon, cat.order]
-      );
+    for (let i = 0; i < FAMILY_CATEGORIES.length; i++) {
+      await insertCategoryWithUnits(client, groupId, FAMILY_CATEGORIES[i], i);
     }
 
     await client.query('COMMIT');

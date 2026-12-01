@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { pool } from '../db/pool';
 import { validate } from '../middleware/validate';
 import { memberOf } from '../middleware/requireAuth';
+import { categoryUnitsJson, parseUnits } from '../services/categoryUnits';
 
 const router = Router();
 
@@ -13,14 +14,28 @@ const createCategorySchema = z.object({
   icon: z.string().max(50).optional(),
 });
 
-// GET /api/categories — list categories for my group
+// GET /api/categories — my group's goal types: each category with its units (main first) and how
+// many non-archived goals the group has in it for the current month
 router.get('/', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
+    const periodKey = new Date().toISOString().slice(0, 7);
     const result = await pool.query(
-      'SELECT * FROM categories WHERE group_id = $1 ORDER BY sort_order ASC',
-      [memberOf(req).group_id],
+      `SELECT c.id, c.name, c.icon, c.sort_order, c.goal_type,
+              ${categoryUnitsJson('c.id')} AS units,
+              (SELECT COUNT(*)::int FROM goals g
+               WHERE g.category_id = c.id AND g.period_key = $2 AND NOT g.is_archived) AS goals_this_month
+       FROM categories c
+       WHERE c.group_id = $1
+       ORDER BY c.sort_order ASC, c.created_at ASC`,
+      [memberOf(req).group_id, periodKey],
     );
-    res.json(result.rows);
+    res.json(
+      result.rows.map((row) => ({
+        ...row,
+        units: parseUnits(row.units),
+        goals_this_month: Number(row.goals_this_month),
+      })),
+    );
   } catch (err) {
     next(err);
   }

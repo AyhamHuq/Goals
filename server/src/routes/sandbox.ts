@@ -15,6 +15,7 @@ export const SANDBOX_DATA_TABLES = [
   'push_subscriptions',
   'gift_card_challenges',
   'goals',
+  'category_units',
   'categories',
   'profile_claims',
   'group_join_requests',

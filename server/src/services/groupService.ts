@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg';
 import { pool } from '../db/pool';
 import { AVATAR_PALETTE, DEFAULT_CATEGORIES } from '../constants/defaultCategories';
 import { isUuid } from './accessService';
+import { insertCategoryWithUnits } from './categoryUnits';
 import type { MemberContext, User } from '../types';
 
 /** No 0/O (zero), 1/I/L (one): codes get read aloud and typed from a chat message. */
@@ -96,10 +97,7 @@ export async function createGroup(
         );
 
         for (let i = 0; i < DEFAULT_CATEGORIES.length; i++) {
-          await client.query(
-            'INSERT INTO categories (group_id, name, icon, sort_order) VALUES ($1, $2, $3, $4)',
-            [group.id, DEFAULT_CATEGORIES[i].name, DEFAULT_CATEGORIES[i].icon, i],
-          );
+          await insertCategoryWithUnits(client, group.id, DEFAULT_CATEGORIES[i], i);
         }
         return { status: 'ok', group, member };
       });

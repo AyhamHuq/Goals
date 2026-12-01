@@ -27,9 +27,21 @@ export interface Category {
   id: string;
   group_id: string;
   name: string;
+  /** Icon key (scale, pulse, speech, book, case, bookmark, cap, heart, leaf, star ...) */
   icon: string | null;
   sort_order: number;
+  goal_type: GoalType;
   created_at: Date;
+}
+
+/** One unit a category can be tracked in. `to_base` is how many main units one of this unit is. */
+export interface CategoryUnit {
+  id: string;
+  name: string;
+  /** null = no rate yet (legacy unit); the main unit is always 1 */
+  to_base: number | null;
+  is_main: boolean;
+  sort_order: number;
 }
 
 export interface Goal {

@@ -3,7 +3,17 @@ import { pool } from '../db/pool';
 import { calcProgress } from './frequencyCalc';
 import { getUserStreak } from './streakService';
 import { getActiveChallenge } from './challengeService';
-import { FrequencyType, GoalType } from '../types';
+import { categoryUnitsJson, parseUnits } from './categoryUnits';
+import { CategoryUnit, FrequencyType, GoalType } from '../types';
+
+/** The `category` of a goal row selected with cat_id / cat_name / cat_units. */
+function categoryOf(row: {
+  cat_id: string | null;
+  cat_name: string | null;
+  cat_units?: unknown;
+}): GoalWithProgress['category'] {
+  return row.cat_id ? { id: row.cat_id, name: row.cat_name as string, units: parseUnits(row.cat_units) } : null;
+}
 
 interface ProgressEntrySlim {
   id: string;
@@ -20,7 +30,7 @@ interface GoalWithProgress {
   category_id: string | null;
   period_key: string;
   title: string;
-  category: { id: string; name: string } | null;
+  category: { id: string; name: string; units: CategoryUnit[] } | null;
   target_value: number;
   unit: string;
   frequency_type: FrequencyType;
@@ -90,7 +100,7 @@ export async function getPersonalDashboard(
 
   // Get all goals for this user+period
   const goalsResult = await pool.query(
-    `SELECT g.*, c.id AS cat_id, c.name AS cat_name
+    `SELECT g.*, c.id AS cat_id, c.name AS cat_name, ${categoryUnitsJson('c.id')} AS cat_units
      FROM goals g
      LEFT JOIN categories c ON g.category_id = c.id
      WHERE g.user_id = $1 AND g.period_key = $2
@@ -158,7 +168,7 @@ export async function getPersonalDashboard(
       category_id: row.category_id ?? null,
       period_key: periodKey,
       title: row.title,
-      category: row.cat_id ? { id: row.cat_id, name: row.cat_name } : null,
+      category: categoryOf(row),
       target_value: parseFloat(row.target_value),
       unit: row.unit,
       frequency_type: row.frequency_type,
@@ -260,7 +270,7 @@ export async function getGroupDashboard(
 
   for (const userRow of usersResult.rows) {
     const goalsResult = await pool.query(
-      `SELECT g.*, c.id AS cat_id, c.name AS cat_name,
+      `SELECT g.*, c.id AS cat_id, c.name AS cat_name, ${categoryUnitsJson('c.id')} AS cat_units,
               CASE
                 WHEN g.goal_type = 'measurement' THEN (
                   SELECT pe2.value
@@ -304,7 +314,7 @@ export async function getGroupDashboard(
         category_id: row.category_id ?? null,
         period_key: periodKey,
         title: row.title,
-        category: row.cat_id ? { id: row.cat_id, name: row.cat_name } : null,
+        category: categoryOf(row),
         target_value: targetValue,
         unit: row.unit,
         frequency_type: row.frequency_type,

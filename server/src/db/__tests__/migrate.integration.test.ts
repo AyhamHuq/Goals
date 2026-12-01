@@ -1,7 +1,9 @@
 import { runMigrations } from '../migrate';
 import { createClaimToken, redeemClaimToken } from '../../services/claimService';
 import { createTestPool, teardownTestDb } from '../../test/db';
-import { Pool } from 'pg';
+import fs from 'fs';
+import path from 'path';
+import { Pool, PoolClient } from 'pg';
 
 let pool: Pool;
 
@@ -239,6 +241,267 @@ describe('runMigrations (integration)', () => {
         await pool.query('DELETE FROM groups WHERE id = $1', [groupId]);
         await pool.query("DELETE FROM auth_user WHERE id = 'join-test-2'");
       }
+    });
+  });
+
+  describe('migration 013 (goal types and category units)', () => {
+    const MIGRATION_013 = fs.readFileSync(
+      path.join(__dirname, '..', 'migrations', '013_goal_types.sql'),
+      'utf-8',
+    );
+
+    interface UnitRow {
+      name: string;
+      to_base: string | null;
+      is_main: boolean;
+      sort_order: number;
+    }
+
+    async function unitsOf(client: PoolClient, groupId: string, categoryName: string): Promise<UnitRow[]> {
+      const { rows } = await client.query<UnitRow>(
+        `SELECT cu.name, cu.to_base::text AS to_base, cu.is_main, cu.sort_order
+         FROM category_units cu JOIN categories c ON c.id = cu.category_id
+         WHERE c.group_id = $1 AND c.name = $2 ORDER BY cu.sort_order`,
+        [groupId, categoryName],
+      );
+      return rows;
+    }
+
+    it('creates category_units and categories.goal_type', async () => {
+      const { rows } = await pool.query<{ table_name: string; column_name: string }>(
+        `SELECT table_name, column_name FROM information_schema.columns
+         WHERE (table_name = 'category_units'
+                AND column_name IN ('id', 'category_id', 'name', 'to_base', 'is_main', 'sort_order', 'created_at'))
+            OR (table_name = 'categories' AND column_name = 'goal_type')`,
+      );
+      expect(rows.filter((r) => r.table_name === 'category_units')).toHaveLength(7);
+      expect(rows.filter((r) => r.table_name === 'categories')).toHaveLength(1);
+    });
+
+    it('backfills units, main units, icon keys and goal types from existing data', async () => {
+      // Put the schema back to its pre-013 shape inside a transaction, load old-style data, run
+      // the real migration file against it and look at the result. Everything is rolled back.
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('DROP TABLE category_units');
+        await client.query('ALTER TABLE categories DROP COLUMN goal_type');
+
+        const { rows: groups } = await client.query<{ id: string }>(
+          "INSERT INTO groups (name) VALUES ('Migration 013 backfill') RETURNING id",
+        );
+        const groupId = groups[0].id;
+        const { rows: users } = await client.query<{ id: string }>(
+          "INSERT INTO users (group_id, display_name) VALUES ($1, 'Backfill') RETURNING id",
+          [groupId],
+        );
+        const userId = users[0].id;
+
+        const categoryIds: Record<string, string> = {};
+        const addCategory = async (name: string, icon: string | null) => {
+          const { rows } = await client.query<{ id: string }>(
+            'INSERT INTO categories (group_id, name, icon) VALUES ($1, $2, $3) RETURNING id',
+            [groupId, name, icon],
+          );
+          categoryIds[name] = rows[0].id;
+        };
+        let goalNo = 0;
+        const addGoals = async (
+          name: string,
+          unit: string,
+          count: number,
+          goalType = 'accumulation',
+          archived = false,
+        ) => {
+          for (let i = 0; i < count; i++) {
+            await client.query(
+              `INSERT INTO goals (user_id, category_id, period_key, title, target_value, unit,
+                                  frequency_type, goal_type, is_archived)
+               VALUES ($1, $2, '2026-11', $3, 10, $4, 'total', $5, $6)`,
+              [userId, categoryIds[name], `Goal ${goalNo++}`, unit, goalType, archived],
+            );
+          }
+        };
+
+        await addCategory('Weight Loss', '⚖️'); // with the emoji variation selector
+        await addGoals('Weight Loss', 'kg', 3, 'measurement'); // more used than lbs...
+        await addGoals('Weight Loss', 'lbs', 1, 'measurement'); // ...but lbs is the default
+
+        await addCategory('Quran', '🕌');
+        await addGoals('Quran', 'juz', 4);
+        await addGoals('Quran', 'pages', 2);
+        await addGoals('Quran', 'Pages', 1); // same unit, other spelling
+
+        await addCategory('Swimming', '🏊'); // not in the icon map
+        await addGoals('Swimming', 'laps', 3);
+        await addGoals('Swimming', 'meters', 1);
+
+        await addCategory('Waist', null); // no icon at all
+        await addGoals('Waist', 'cm', 1, 'measurement');
+
+        await addCategory('Reading', '📚');
+        await addGoals('Reading', 'chapters', 1, 'accumulation', true); // archived goals count
+
+        await addCategory('Fitness', '🏋'); // icon without the variation selector; no goals
+        await addCategory('Health', '❤️'); // no goals
+        await addCategory('Gardening', '🌱'); // no goals, no default unit
+
+        const otherIcons: Array<[string, string, string]> = [
+          ['Icon Arabic', '📖', 'speech'],
+          ['Icon Learning', '🎓', 'cap'],
+          ['Icon Mindfulness', '🧘', 'leaf'],
+          ['Icon Professional', '💼', 'case'],
+        ];
+        for (const [name, icon] of otherIcons) await addCategory(name, icon);
+
+        await client.query(MIGRATION_013);
+
+        const { rows: cats } = await client.query<{ name: string; icon: string; goal_type: string }>(
+          'SELECT name, icon, goal_type FROM categories WHERE group_id = $1',
+          [groupId],
+        );
+        const cat = Object.fromEntries(cats.map((c) => [c.name, c]));
+
+        // goal_type: measurement if its goals are, or it is Weight Loss
+        expect(cat['Weight Loss'].goal_type).toBe('measurement');
+        expect(cat['Waist'].goal_type).toBe('measurement');
+        expect(cat['Quran'].goal_type).toBe('accumulation');
+        expect(cat['Gardening'].goal_type).toBe('accumulation');
+
+        // emoji -> icon key (anything unknown, including NULL, is a star)
+        expect(cat['Weight Loss'].icon).toBe('scale');
+        expect(cat['Fitness'].icon).toBe('pulse');
+        expect(cat['Quran'].icon).toBe('book');
+        expect(cat['Reading'].icon).toBe('bookmark');
+        expect(cat['Health'].icon).toBe('heart');
+        for (const [name, , key] of otherIcons) expect(cat[name].icon).toBe(key);
+        expect(cat['Swimming'].icon).toBe('star');
+        expect(cat['Waist'].icon).toBe('star');
+        expect(cat['Gardening'].icon).toBe('star');
+
+        // The default unit is the main unit even though it is not the most used; the old
+        // conversion rates are gone, so every other unit has no rate
+        expect(await unitsOf(client, groupId, 'Weight Loss')).toEqual([
+          { name: 'lbs', to_base: '1', is_main: true, sort_order: 0 },
+          { name: 'kg', to_base: null, is_main: false, sort_order: 1 },
+        ]);
+        // Units are merged case-insensitively, keeping the most common spelling
+        expect(await unitsOf(client, groupId, 'Quran')).toEqual([
+          { name: 'pages', to_base: '1', is_main: true, sort_order: 0 },
+          { name: 'juz', to_base: null, is_main: false, sort_order: 1 },
+        ]);
+        // No default unit among them: the most-used one is the main unit
+        expect(await unitsOf(client, groupId, 'Swimming')).toEqual([
+          { name: 'laps', to_base: '1', is_main: true, sort_order: 0 },
+          { name: 'meters', to_base: null, is_main: false, sort_order: 1 },
+        ]);
+        expect(await unitsOf(client, groupId, 'Waist')).toEqual([
+          { name: 'cm', to_base: '1', is_main: true, sort_order: 0 },
+        ]);
+        // The default unit is not used by any goal: it is not invented next to the real one
+        expect(await unitsOf(client, groupId, 'Reading')).toEqual([
+          { name: 'chapters', to_base: '1', is_main: true, sort_order: 0 },
+        ]);
+        // Categories without goals get just their default main unit, if they have one
+        expect(await unitsOf(client, groupId, 'Fitness')).toEqual([
+          { name: 'minutes', to_base: '1', is_main: true, sort_order: 0 },
+        ]);
+        expect(await unitsOf(client, groupId, 'Health')).toEqual([
+          { name: 'days', to_base: '1', is_main: true, sort_order: 0 },
+        ]);
+        expect(await unitsOf(client, groupId, 'Gardening')).toEqual([]);
+        expect(await unitsOf(client, groupId, 'Icon Learning')).toEqual([]);
+
+        // Every existing goal's unit is a unit of its category (nothing orphaned)
+        const { rows: orphans } = await client.query(
+          `SELECT g.id FROM goals g
+           WHERE g.user_id = $1
+             AND NOT EXISTS (SELECT 1 FROM category_units cu
+                             WHERE cu.category_id = g.category_id AND lower(cu.name) = lower(g.unit))`,
+          [userId],
+        );
+        expect(orphans).toHaveLength(0);
+      } finally {
+        await client.query('ROLLBACK');
+        client.release();
+      }
+    });
+
+    describe('category_units constraints', () => {
+      let groupId: string;
+      let categoryId: string;
+
+      beforeEach(async () => {
+        const { rows: groups } = await pool.query<{ id: string }>(
+          "INSERT INTO groups (name) VALUES ('Units test') RETURNING id",
+        );
+        groupId = groups[0].id;
+        const { rows: cats } = await pool.query<{ id: string }>(
+          "INSERT INTO categories (group_id, name, icon) VALUES ($1, 'Swimming', 'star') RETURNING id",
+          [groupId],
+        );
+        categoryId = cats[0].id;
+      });
+
+      afterEach(async () => {
+        await pool.query('DELETE FROM category_units WHERE category_id = $1', [categoryId]);
+        await pool.query('DELETE FROM categories WHERE group_id = $1', [groupId]);
+        await pool.query('DELETE FROM groups WHERE id = $1', [groupId]);
+      });
+
+      const addUnit = (name: string, toBase: number | null, isMain = false) =>
+        pool.query(
+          'INSERT INTO category_units (category_id, name, to_base, is_main) VALUES ($1, $2, $3, $4)',
+          [categoryId, name, toBase, isMain],
+        );
+
+      it('defaults a category to accumulation and restricts goal_type', async () => {
+        const { rows } = await pool.query<{ goal_type: string }>(
+          'SELECT goal_type FROM categories WHERE id = $1',
+          [categoryId],
+        );
+        expect(rows[0].goal_type).toBe('accumulation');
+        await expect(
+          pool.query("UPDATE categories SET goal_type = 'sideways' WHERE id = $1", [categoryId]),
+        ).rejects.toThrow(/check constraint/);
+      });
+
+      it('rejects a unit name that differs only by case', async () => {
+        await addUnit('laps', 1, true);
+        await expect(addUnit('Laps', null)).rejects.toThrow(/category_units_name_idx/);
+      });
+
+      it('allows only one main unit per category', async () => {
+        await addUnit('laps', 1, true);
+        await expect(addUnit('meters', 1, true)).rejects.toThrow(/category_units_one_main_idx/);
+      });
+
+      it('requires the main unit to be 1 and every rate to be positive', async () => {
+        await expect(addUnit('laps', 2, true)).rejects.toThrow(/check constraint/);
+        await expect(addUnit('meters', 0)).rejects.toThrow(/check constraint/);
+        await expect(addUnit('feet', -1)).rejects.toThrow(/check constraint/);
+      });
+
+      it('stores approximate rates and null rates, and removes units with their category', async () => {
+        await addUnit('laps', 1, true);
+        await addUnit('meters', 0.04);
+        await addUnit('lengths', null);
+        const { rows } = await pool.query<{ name: string; to_base: string | null }>(
+          'SELECT name, to_base::text AS to_base FROM category_units WHERE category_id = $1 ORDER BY name',
+          [categoryId],
+        );
+        expect(rows).toEqual([
+          { name: 'laps', to_base: '1' },
+          { name: 'lengths', to_base: null },
+          { name: 'meters', to_base: '0.04' },
+        ]);
+
+        await pool.query('DELETE FROM categories WHERE id = $1', [categoryId]);
+        const { rows: left } = await pool.query('SELECT 1 FROM category_units WHERE category_id = $1', [
+          categoryId,
+        ]);
+        expect(left).toHaveLength(0);
+      });
     });
   });
 

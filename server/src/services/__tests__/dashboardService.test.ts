@@ -238,3 +238,63 @@ describe('getGroupDashboard', () => {
     expect(result.users[0].goals).toHaveLength(0);
   });
 });
+
+describe('category units on goals', () => {
+  const UNITS = [
+    { id: 'u-1', name: 'pages', to_base: 1, is_main: true, sort_order: 0 },
+    { id: 'u-2', name: 'juz', to_base: '20', is_main: false, sort_order: 1 },
+    { id: 'u-3', name: 'hizb', to_base: null, is_main: false, sort_order: 2 },
+  ];
+  const PARSED_UNITS = [
+    { id: 'u-1', name: 'pages', to_base: 1, is_main: true, sort_order: 0 },
+    { id: 'u-2', name: 'juz', to_base: 20, is_main: false, sort_order: 1 },
+    { id: 'u-3', name: 'hizb', to_base: null, is_main: false, sort_order: 2 },
+  ];
+
+  it('personal dashboard puts the units on goal.category', async () => {
+    mockQuery
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            id: 'goal-1', title: 'Read Quran', frequency_type: 'total', goal_type: 'accumulation',
+            target_value: '20.00', unit: 'pages', cat_id: 'cat-1', cat_name: 'Quran', cat_units: UNITS,
+          },
+          {
+            id: 'goal-2', title: 'No type', frequency_type: 'total', goal_type: 'accumulation',
+            target_value: '5.00', unit: 'x', cat_id: null, cat_name: null, cat_units: null,
+          },
+        ],
+      })
+      .mockImplementation(async (sql: string) => ({
+        rows: /SUM\(value\)/.test(sql) ? [{ current_value: '0' }] : [],
+      }));
+
+    const result = await getPersonalDashboard(USER_ID, PERIOD, REF_DATE);
+
+    expect(result.goals[0].category).toEqual({ id: 'cat-1', name: 'Quran', units: PARSED_UNITS });
+    expect(result.goals[1].category).toBeNull();
+    const goalsSql = String(mockQuery.mock.calls[0][0]);
+    expect(goalsSql).toMatch(/category_units/);
+    expect(goalsSql).toMatch(/cat_units/);
+  });
+
+  it('group dashboard puts the units on goal.category', async () => {
+    mockQuery
+      .mockResolvedValueOnce({ rows: [{ id: 'user-1', display_name: 'Alice', avatar_color: '#1976d2' }] })
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            id: 'goal-1', title: 'Read Quran', frequency_type: 'total', goal_type: 'accumulation',
+            target_value: '20.00', current_value: '4.00', unit: 'pages',
+            cat_id: 'cat-1', cat_name: 'Quran', cat_units: UNITS,
+          },
+        ],
+      })
+      .mockResolvedValue({ rows: [] });
+
+    const result = await getGroupDashboard(GROUP_ID, PERIOD, REF_DATE);
+
+    expect(result.users[0].goals[0].category).toEqual({ id: 'cat-1', name: 'Quran', units: PARSED_UNITS });
+    expect(String(mockQuery.mock.calls[1][0])).toMatch(/category_units/);
+  });
+});

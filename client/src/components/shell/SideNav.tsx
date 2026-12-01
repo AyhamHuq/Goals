@@ -2,6 +2,7 @@ import React from 'react';
 import { NavLink } from 'react-router-dom';
 import { Box, ButtonBase, Typography } from '@mui/material';
 import { useUserContext } from '../../context/UserContext';
+import { useGoalTypeRequests } from '../../hooks/useCategories';
 import { useCurrentGroup, useJoinRequests } from '../../hooks/useGroups';
 import { useSignOut } from '../../hooks/useSignOut';
 import { COLORS, FONTS } from '../../theme/tokens';
@@ -63,7 +64,9 @@ export default function SideNav({ onOpenNotifications }: { onOpenNotifications: 
   const group = useCurrentGroup();
   const requests = useJoinRequests(isAdmin);
   const signOut = useSignOut();
-  const pending = requests.data?.requests.length ?? 0;
+  const typeRequests = useGoalTypeRequests(isAdmin);
+  // Join requests and goal type / unit proposals both wait on the admin
+  const pending = (requests.data?.requests.length ?? 0) + (typeRequests.data?.types.length ?? 0) + (typeRequests.data?.units.length ?? 0);
 
   return (
     <Box

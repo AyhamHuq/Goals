@@ -1,10 +1,12 @@
 import React from 'react';
 import { Box, ButtonBase, Card, Typography } from '@mui/material';
 import { GoalWithProgress } from '../../types';
-import { COLORS, EYEBROW_SX, FONTS } from '../../theme/tokens';
+import { COLORS, EYEBROW_SX, FONTS, REJECTED, WAITING } from '../../theme/tokens';
 import { fmtValue, getMonthlyLabel } from '../../utils/frequency';
+import { decisionAttribution, reviewSubject, statusEyebrow } from '../../utils/goalStatus';
 import { goalFigures, paceColor, paceDeltaText, paceTickPct, todayLoggedText } from '../../utils/pace';
-import { Figure, PaceBar } from '../shared/ui';
+import { Figure, PaceBar, Pill } from '../shared/ui';
+import { ClockIcon, LockIcon } from '../shell/icons';
 import QuickLogButton from '../progress/QuickLogButton';
 
 interface GoalCardProps {
@@ -17,6 +19,48 @@ interface GoalCardProps {
   /** Highlighted as the goal shown in the desktop detail panel. */
   selected?: boolean;
   variant?: 'mobile' | 'desktop';
+  /** Phone, not-approved goals: "Move to a type" */
+  onMove?: (goalId: string) => void;
+  /** Phone, not-approved goals: "Delete goal" */
+  onDelete?: (goalId: string) => void;
+}
+
+/** The disabled "Log" pill of a goal that cannot be logged until an admin approves it. */
+function LockedLogButton({ compact }: { compact: boolean }) {
+  return (
+    <ButtonBase
+      disabled
+      aria-label="Logging opens after approval"
+      onClick={(e) => e.stopPropagation()}
+      sx={{
+        height: compact ? 40 : 44,
+        px: compact ? 1.75 : 1.75,
+        gap: 0.75,
+        flexShrink: 0,
+        borderRadius: '999px',
+        border: `1px solid ${COLORS.border}`,
+        bgcolor: COLORS.bg,
+        color: COLORS.faint,
+        fontFamily: FONTS.body,
+        fontSize: compact ? 13 : 14,
+        fontWeight: 600,
+        cursor: 'not-allowed',
+      }}
+    >
+      <LockIcon size={14} />
+      Log
+    </ButtonBase>
+  );
+}
+
+/** Empty progress track with diagonal stripes: nothing to measure until the goal is approved. */
+function StripedTrack() {
+  return (
+    <Box
+      aria-hidden="true"
+      sx={{ height: 8, borderRadius: '4px', background: `repeating-linear-gradient(135deg, ${COLORS.track} 0px, ${COLORS.track} 6px, ${WAITING.stripe} 6px, ${WAITING.stripe} 12px)` }}
+    />
+  );
 }
 
 /** "182" and "/ 300 pages" (or "/ ~900 min" for daily and weekly goals). */
@@ -31,7 +75,7 @@ function valueParts(goal: GoalWithProgress): { value: string; target: string } {
   };
 }
 
-export default function GoalCard({
+function ActiveGoalCard({
   goal,
   onOpen,
   readOnly = false,
@@ -142,4 +186,149 @@ export default function GoalCard({
       )}
     </Card>
   );
+}
+
+/** Eyebrow and title of a goal that is waiting or not approved; tapping opens the goal. */
+function StatusHeading({ goal, onOpen, desktop, selected }: Pick<GoalCardProps, 'goal' | 'onOpen'> & { desktop: boolean; selected: boolean }) {
+  return (
+    <ButtonBase
+      aria-pressed={desktop ? selected : undefined}
+      onClick={(e) => {
+        e.stopPropagation();
+        onOpen(goal.id);
+      }}
+      sx={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'flex-start',
+        gap: '2px',
+        textAlign: 'left',
+        minWidth: 0,
+        borderRadius: '8px',
+        fontFamily: FONTS.body,
+        '&.Mui-focusVisible': { outline: `2px solid ${COLORS.ink}`, outlineOffset: 2 },
+      }}
+    >
+      <Box component="span" sx={EYEBROW_SX}>
+        {statusEyebrow(goal)}
+      </Box>
+      <Box component="span" sx={{ fontSize: desktop ? 15 : 16, fontWeight: 600, lineHeight: 1.3, color: COLORS.ink }}>
+        {goal.title || getMonthlyLabel(goal)}
+      </Box>
+    </ButtonBase>
+  );
+}
+
+/** A goal whose type or unit an admin has not reviewed yet: dashed amber, striped track, Log locked. */
+function WaitingGoalCard({ goal, onOpen, selected = false, variant = 'mobile' }: GoalCardProps) {
+  const desktop = variant === 'desktop';
+  const title = goal.title || getMonthlyLabel(goal);
+  return (
+    <Card
+      component="article"
+      aria-label={`${title}, waiting for approval`}
+      onClick={() => onOpen(goal.id)}
+      sx={{
+        cursor: 'pointer',
+        p: desktop ? '14px 16px' : 2,
+        border: selected ? `2px solid ${COLORS.ink}` : `1.5px dashed ${WAITING.border}`,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: desktop ? 1.25 : 1.5,
+      }}
+    >
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: desktop ? 'center' : 'flex-start', gap: 1.5 }}>
+        <StatusHeading goal={goal} onOpen={onOpen} desktop={desktop} selected={selected} />
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, flexShrink: 0 }}>
+          <Pill bg={WAITING.bg} fg={WAITING.fg} icon={desktop ? undefined : <ClockIcon size={13} />} sx={{ height: 26, px: 1.25, fontSize: 12 }}>
+            {desktop ? 'Waiting for approval' : 'Waiting'}
+          </Pill>
+          {desktop && <LockedLogButton compact />}
+        </Box>
+      </Box>
+      <StripedTrack />
+      {!desktop && (
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5 }}>
+          <Typography component="span" sx={{ fontSize: 13, color: COLORS.muted, lineHeight: 1.4 }}>
+            An admin is reviewing {reviewSubject(goal)}. You can log once it&apos;s approved.
+          </Typography>
+          <LockedLogButton compact={false} />
+        </Box>
+      )}
+    </Card>
+  );
+}
+
+/** A goal an admin did not approve: rose, with their note, and (on phones) Move / Delete. */
+function RejectedGoalCard({ goal, onOpen, readOnly = false, selected = false, variant = 'mobile', onMove, onDelete }: GoalCardProps) {
+  const desktop = variant === 'desktop';
+  const attribution = decisionAttribution(goal);
+  return (
+    <Card
+      component="article"
+      aria-label={`${goal.title || getMonthlyLabel(goal)}, not approved`}
+      onClick={() => onOpen(goal.id)}
+      sx={{
+        cursor: 'pointer',
+        p: desktop ? '14px 16px' : 2,
+        border: selected ? `2px solid ${COLORS.ink}` : `1px solid ${REJECTED.border}`,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: desktop ? 1.25 : 1.5,
+      }}
+    >
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: desktop ? 'center' : 'flex-start', gap: 1.5 }}>
+        <StatusHeading goal={goal} onOpen={onOpen} desktop={desktop} selected={selected} />
+        <Pill bg={REJECTED.bg} fg={REJECTED.fg} sx={{ height: 26, px: 1.25, fontSize: 12, flexShrink: 0 }}>
+          Not approved
+        </Pill>
+      </Box>
+
+      {desktop ? (
+        <Typography component="span" sx={{ fontSize: 13, color: COLORS.muted }}>
+          Choose an approved type to keep this goal, or delete it.
+        </Typography>
+      ) : goal.status_note ? (
+        <Box component="blockquote" sx={{ m: 0, p: '10px 12px', borderRadius: '12px', bgcolor: REJECTED.quote, fontSize: 14, lineHeight: 1.45 }}>
+          &ldquo;{goal.status_note}&rdquo;
+          <Box component="span" sx={{ display: 'block', mt: 0.5, fontSize: 12, color: COLORS.muted }}>
+            {attribution}
+          </Box>
+        </Box>
+      ) : (
+        <Typography component="span" sx={{ fontSize: 13, color: COLORS.muted, lineHeight: 1.4 }}>
+          {goal.status_decided_by ? `${goal.status_decided_by}, admin didn't approve this.` : "An admin didn't approve this."}
+        </Typography>
+      )}
+
+      {!desktop && !readOnly && (onMove || onDelete) && (
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1 }}>
+          <ButtonBase
+            onClick={(e) => {
+              e.stopPropagation();
+              onMove?.(goal.id);
+            }}
+            sx={{ height: 44, borderRadius: '22px', bgcolor: COLORS.ink, color: '#FFFFFF', fontSize: 14, fontWeight: 600, fontFamily: FONTS.body, '&:hover': { bgcolor: COLORS.inkHover } }}
+          >
+            Move to a type
+          </ButtonBase>
+          <ButtonBase
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete?.(goal.id);
+            }}
+            sx={{ height: 44, borderRadius: '22px', border: `1px solid ${COLORS.control}`, bgcolor: COLORS.surface, color: REJECTED.fg, fontSize: 14, fontWeight: 600, fontFamily: FONTS.body }}
+          >
+            Delete goal
+          </ButtonBase>
+        </Box>
+      )}
+    </Card>
+  );
+}
+
+export default function GoalCard(props: GoalCardProps) {
+  if (props.goal.status === 'pending') return <WaitingGoalCard {...props} />;
+  if (props.goal.status === 'rejected') return <RejectedGoalCard {...props} />;
+  return <ActiveGoalCard {...props} />;
 }

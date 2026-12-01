@@ -505,6 +505,217 @@ describe('runMigrations (integration)', () => {
     });
   });
 
+  describe('migration 014 (goal type approval)', () => {
+    const MIGRATION_014 = fs.readFileSync(
+      path.join(__dirname, '..', 'migrations', '014_goal_type_approval.sql'),
+      'utf-8',
+    );
+
+    it('keeps every existing type, unit and goal usable (approved / active)', async () => {
+      // Put the schema back to its pre-014 shape inside a transaction, load old-style data, run
+      // the real migration file against it and look at the result. Everything is rolled back.
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('DROP INDEX goals_not_active_idx');
+        await client.query('ALTER TABLE goals DROP COLUMN status');
+        await client.query('DROP INDEX category_units_pending_idx');
+        await client.query('DROP INDEX category_units_name_idx');
+        await client.query(
+          `ALTER TABLE category_units DROP COLUMN status, DROP COLUMN proposed_by,
+             DROP COLUMN decided_by, DROP COLUMN decided_at, DROP COLUMN decision_note`,
+        );
+        await client.query('CREATE UNIQUE INDEX category_units_name_idx ON category_units (category_id, lower(name))');
+        await client.query('DROP INDEX categories_pending_idx');
+        await client.query('DROP INDEX categories_group_name_idx');
+        await client.query(
+          `ALTER TABLE categories DROP COLUMN status, DROP COLUMN proposed_by,
+             DROP COLUMN decided_by, DROP COLUMN decided_at, DROP COLUMN decision_note`,
+        );
+        await client.query('ALTER TABLE categories ADD CONSTRAINT categories_group_id_name_key UNIQUE (group_id, name)');
+
+        const { rows: groups } = await client.query<{ id: string }>(
+          "INSERT INTO groups (name) VALUES ('Migration 014 backfill') RETURNING id",
+        );
+        const groupId = groups[0].id;
+        const { rows: users } = await client.query<{ id: string }>(
+          "INSERT INTO users (group_id, display_name) VALUES ($1, 'Old timer') RETURNING id",
+          [groupId],
+        );
+        const { rows: cats } = await client.query<{ id: string }>(
+          "INSERT INTO categories (group_id, name, icon) VALUES ($1, 'Quran', 'book') RETURNING id",
+          [groupId],
+        );
+        await client.query(
+          "INSERT INTO category_units (category_id, name, to_base, is_main) VALUES ($1, 'pages', 1, TRUE)",
+          [cats[0].id],
+        );
+        await client.query(
+          `INSERT INTO goals (user_id, category_id, period_key, title, target_value, unit, frequency_type)
+           VALUES ($1, $2, '2026-11', 'Read', 10, 'pages', 'total')`,
+          [users[0].id, cats[0].id],
+        );
+
+        await client.query(MIGRATION_014);
+
+        const { rows: catRows } = await client.query(
+          'SELECT status, proposed_by, decided_by, decided_at, decision_note FROM categories WHERE group_id = $1',
+          [groupId],
+        );
+        expect(catRows).toEqual([
+          { status: 'approved', proposed_by: null, decided_by: null, decided_at: null, decision_note: null },
+        ]);
+        const { rows: unitRows } = await client.query(
+          'SELECT status, proposed_by FROM category_units WHERE category_id = $1',
+          [cats[0].id],
+        );
+        expect(unitRows).toEqual([{ status: 'approved', proposed_by: null }]);
+        const { rows: goalRows } = await client.query('SELECT status FROM goals WHERE user_id = $1', [
+          users[0].id,
+        ]);
+        expect(goalRows).toEqual([{ status: 'active' }]);
+
+        // The old, case-sensitive unique constraint is gone: type names are case-insensitive now
+        await expect(
+          client.query("INSERT INTO categories (group_id, name) VALUES ($1, 'quran')", [groupId]),
+        ).rejects.toThrow(/categories_group_name_idx/);
+      } finally {
+        await client.query('ROLLBACK');
+        client.release();
+      }
+    });
+
+    describe('constraints', () => {
+      let groupId: string;
+      let userId: string;
+
+      beforeEach(async () => {
+        const { rows: groups } = await pool.query<{ id: string }>(
+          "INSERT INTO groups (name) VALUES ('Approval test') RETURNING id",
+        );
+        groupId = groups[0].id;
+        const { rows: users } = await pool.query<{ id: string }>(
+          "INSERT INTO users (group_id, display_name) VALUES ($1, 'Proposer') RETURNING id",
+          [groupId],
+        );
+        userId = users[0].id;
+      });
+
+      afterEach(async () => {
+        await pool.query('DELETE FROM goals WHERE user_id IN (SELECT id FROM users WHERE group_id = $1)', [groupId]);
+        await pool.query('DELETE FROM categories WHERE group_id = $1', [groupId]); // units cascade
+        await pool.query('DELETE FROM users WHERE group_id = $1', [groupId]);
+        await pool.query('DELETE FROM groups WHERE id = $1', [groupId]);
+      });
+
+      const addType = async (name: string, status = 'approved') => {
+        const { rows } = await pool.query<{ id: string }>(
+          'INSERT INTO categories (group_id, name, status, proposed_by) VALUES ($1, $2, $3, $4) RETURNING id',
+          [groupId, name, status, userId],
+        );
+        return rows[0].id;
+      };
+      const addUnit = (categoryId: string, name: string, status = 'approved') =>
+        pool.query(
+          'INSERT INTO category_units (category_id, name, to_base, status, proposed_by) VALUES ($1, $2, 2, $3, $4)',
+          [categoryId, name, status, userId],
+        );
+
+      it('defaults new rows to approved / active and restricts the status values', async () => {
+        const { rows } = await pool.query<{ status: string }>(
+          "INSERT INTO categories (group_id, name) VALUES ($1, 'Default') RETURNING status",
+          [groupId],
+        );
+        expect(rows[0].status).toBe('approved');
+        await expect(addType('Odd', 'maybe')).rejects.toThrow(/categories_status_check/);
+
+        const typeId = await addType('Units');
+        const { rows: units } = await pool.query<{ status: string }>(
+          "INSERT INTO category_units (category_id, name) VALUES ($1, 'x') RETURNING status",
+          [typeId],
+        );
+        expect(units[0].status).toBe('approved');
+        await expect(addUnit(typeId, 'y', 'maybe')).rejects.toThrow(/category_units_status_check/);
+
+        await pool.query(
+          `INSERT INTO goals (user_id, category_id, period_key, title, target_value, unit, frequency_type)
+           VALUES ($1, $2, '2026-11', 'G', 1, 'x', 'total')`,
+          [userId, typeId],
+        );
+        const { rows: goals } = await pool.query<{ status: string }>('SELECT status FROM goals WHERE user_id = $1', [
+          userId,
+        ]);
+        expect(goals[0].status).toBe('active');
+        await expect(
+          pool.query("UPDATE goals SET status = 'maybe' WHERE user_id = $1", [userId]),
+        ).rejects.toThrow(/goals_status_check/);
+        for (const status of ['pending', 'rejected', 'active']) {
+          await pool.query('UPDATE goals SET status = $2 WHERE user_id = $1', [userId, status]);
+        }
+      });
+
+      it('blocks a duplicate type name (any case) unless the earlier one was rejected', async () => {
+        await addType('Swimming', 'pending');
+        await expect(addType('swimming', 'pending')).rejects.toThrow(/categories_group_name_idx/);
+        await expect(addType('SWIMMING')).rejects.toThrow(/categories_group_name_idx/);
+
+        await pool.query("UPDATE categories SET status = 'rejected' WHERE group_id = $1", [groupId]);
+        await addType('Swimming', 'pending'); // proposing it again is fine
+        await addType('Swimming', 'rejected'); // rejected rows never collide
+        await expect(addType('Swimming', 'pending')).rejects.toThrow(/categories_group_name_idx/);
+      });
+
+      it('allows the same type name in different groups', async () => {
+        const { rows: other } = await pool.query<{ id: string }>(
+          "INSERT INTO groups (name) VALUES ('Approval test 2') RETURNING id",
+        );
+        try {
+          await addType('Swimming');
+          await pool.query("INSERT INTO categories (group_id, name) VALUES ($1, 'Swimming')", [other[0].id]);
+        } finally {
+          await pool.query('DELETE FROM categories WHERE group_id = $1', [other[0].id]);
+          await pool.query('DELETE FROM groups WHERE id = $1', [other[0].id]);
+        }
+      });
+
+      it('blocks a duplicate unit name in a type unless the earlier one was rejected', async () => {
+        const typeId = await addType('Reading');
+        await addUnit(typeId, 'books', 'pending');
+        await expect(addUnit(typeId, 'Books', 'pending')).rejects.toThrow(/category_units_name_idx/);
+
+        await pool.query("UPDATE category_units SET status = 'rejected' WHERE category_id = $1", [typeId]);
+        await addUnit(typeId, 'books', 'pending');
+        await addUnit(typeId, 'books', 'rejected');
+        await expect(addUnit(typeId, 'BOOKS', 'approved')).rejects.toThrow(/category_units_name_idx/);
+      });
+
+      it('keeps the type and unit when the proposer leaves (SET NULL)', async () => {
+        const typeId = await addType('Swimming', 'pending');
+        await addUnit(typeId, 'laps', 'pending');
+        await pool.query('UPDATE categories SET decided_by = $2 WHERE id = $1', [typeId, userId]);
+        await pool.query('DELETE FROM users WHERE id = $1', [userId]);
+        const { rows } = await pool.query<{ proposed_by: string | null; decided_by: string | null }>(
+          'SELECT proposed_by, decided_by FROM categories WHERE id = $1',
+          [typeId],
+        );
+        expect(rows).toEqual([{ proposed_by: null, decided_by: null }]);
+        const { rows: units } = await pool.query<{ proposed_by: string | null }>(
+          'SELECT proposed_by FROM category_units WHERE category_id = $1',
+          [typeId],
+        );
+        expect(units).toEqual([{ proposed_by: null }]);
+      });
+
+      it('limits decision notes to 300 characters', async () => {
+        const typeId = await addType('Swimming', 'pending');
+        await expect(
+          pool.query('UPDATE categories SET decision_note = $2 WHERE id = $1', [typeId, 'x'.repeat(301)]),
+        ).rejects.toThrow(/too long/);
+        await pool.query('UPDATE categories SET decision_note = $2 WHERE id = $1', [typeId, 'x'.repeat(300)]);
+      });
+    });
+  });
+
   it('goals table has goal_type column from migration 002', async () => {
     const { rows } = await pool.query<{ column_name: string }>(
       `SELECT column_name FROM information_schema.columns

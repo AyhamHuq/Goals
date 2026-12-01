@@ -23,9 +23,9 @@ groups (id UUID PK, name, invite_code VARCHAR(12) UNIQUE, created_by FK users, c
 group_join_requests (id UUID PK, group_id FK, auth_user_id FK auth_user, display_name, status CHECK(pending|approved|rejected|cancelled), linked_user_id FK users, created_at, decided_at, decided_by FK users; one pending per login)
 users (id UUID PK, group_id FK, display_name, avatar_color, sort_order, push_reminders_enabled, last_active_at, created_at)
 push_subscriptions (id UUID PK, user_id FK, endpoint TEXT UNIQUE, p256dh TEXT, auth TEXT, created_at)
-categories (id UUID PK, group_id FK, name, icon (icon key), sort_order, goal_type CHECK(accumulation|measurement), UNIQUE(group_id, name))
-category_units (id UUID PK, category_id FK CASCADE, name, to_base NUMERIC NULL, is_main BOOL, sort_order, created_at; unique (category_id, lower(name)), one main unit per category)
-goals (id UUID PK, user_id FK, category_id FK, period_key CHAR(7), title, target_value NUMERIC, unit, frequency_type CHECK(total|daily|weekly), goal_type CHECK(accumulation|measurement), start_value NUMERIC, is_archived BOOL, created_at, updated_at)
+categories (id UUID PK, group_id FK, name, icon (icon key), sort_order, goal_type CHECK(accumulation|measurement), status CHECK(pending|approved|rejected), proposed_by FK users, decided_by FK users, decided_at, decision_note VARCHAR(300); unique (group_id, lower(name)) where status <> 'rejected')
+category_units (id UUID PK, category_id FK CASCADE, name, to_base NUMERIC NULL, is_main BOOL, sort_order, created_at, status / proposed_by / decided_by / decided_at / decision_note as on categories; unique (category_id, lower(name)) where status <> 'rejected', one main unit per category)
+goals (id UUID PK, user_id FK, category_id FK, period_key CHAR(7), title, target_value NUMERIC, unit, frequency_type CHECK(total|daily|weekly), goal_type CHECK(accumulation|measurement), start_value NUMERIC, status CHECK(active|pending|rejected), is_archived BOOL, created_at, updated_at)
 progress_entries (id UUID PK, goal_id FK CASCADE, value NUMERIC, logged_for DATE, note, logged_unit VARCHAR(50), logged_value NUMERIC, created_at, updated_at)
 ```
 
@@ -51,9 +51,9 @@ Both `percentage` and `on_track` (current >= expected) computed in `dashboardSer
 |------|-----------|
 | Health | `GET /health` |
 | Users | `GET /api/users` (my group), `PATCH /api/users/:id/touch` (myself) |
-| Categories (goal types) | `GET /api/categories` (types with `goal_type`, `units`, `goals_this_month`), `POST /api/categories` |
-| Goals | `GET/POST /api/goals`, `PUT/DELETE /api/goals/:id`, `POST /api/goals/copy-from-previous` |
-| Progress | `GET/POST /api/progress`, `PUT/DELETE /api/progress/:id` |
+| Categories (goal types) | `GET /api/categories` (approved types with `goal_type`, approved `units`, `goals_this_month`), `POST /api/categories` (propose a type), `POST /api/categories/:id/units` (propose a unit); admin: `GET /api/categories/requests`, `POST /api/categories/:id/approve\|reject`, `POST /api/categories/units/:unitId/approve\|reject`, `PATCH /api/categories/:id` |
+| Goals | `GET/POST /api/goals` (`category_id` required, the unit must belong to the type; goals carry `status`), `PUT/DELETE /api/goals/:id` (changing type or unit moves the goal to an approved pair), `POST /api/goals/copy-from-previous` (active goals with approved type and unit) |
+| Progress | `GET/POST /api/progress` (409 `goal_not_active`, 400 for an unconvertible `logged_unit`), `PUT/DELETE /api/progress/:id` |
 | Dashboard | `GET /api/dashboard/personal`, `GET /api/dashboard/group` |
 | History | `GET /api/history`, `GET /api/history/:period_key` |
 | Accounts | `ALL /api/auth/*` (Better Auth), `GET /api/me`, `GET /api/auth-config`, `POST /api/claims/:token` |
@@ -70,18 +70,21 @@ App (ErrorBoundary, ToastProvider)
 ├── OnboardingScreen (signed in, no group yet: create a group or join with an invite code) — at "/"; PendingApprovalScreen once a join request is sent
 ├── JoinPage (/join/:code invite link, any auth state)
 ├── Layout (global GoalFormDialog, NotificationSettings, ProfileSheet)
-│   ├── SideNav (desktop ≥ 900px: Today / Family / History, Manage group with pending count, Reminders, user + Sign out)
-│   ├── BottomTabs (phones: Today / Family / History; hidden on full-screen goal detail and Members)
+│   ├── SideNav (desktop ≥ 900px: Today / Family / History, Manage group with the pending join-request + goal-type-request count, Reminders, user + Sign out)
+│   ├── BottomTabs (phones: Today / Family / History; hidden on full-screen goal detail, Members and the goal type review)
 │   └── MainContent
 │       ├── PersonalDashboard = Today (/dashboard)
 │       │   ├── WeekStrip (pick a day, previous/next week, closed-out dots)
 │       │   ├── MonthSummaryCard (phone) / MonthSummaryTiles (desktop)
-│       │   ├── GoalCard (pace bar with today's tick, delta copy, + Log → ProgressLogDialog)
+│       │   ├── GoalCard (pace bar with today's tick, delta copy, + Log → ProgressLogDialog; waiting variant: dashed amber, striped track, Log locked; not-approved variant: the admin's note, Move to a type / Delete goal)
+│       │   ├── MoveSuggestionCard (phone) / MoveGoalPanel (desktop detail slot): move a not-approved goal to an approved type
 │       │   ├── GoalDetail (?goal=<id>: full screen on phones, side panel on desktop; PaceChart, unit toggle, entries, cheers, edit/delete)
 │       │   └── Close out <weekday> (daily completion, tap to undo)
 │       ├── GroupDashboard = Family (/group: ChallengeCard, People / By goal type, read-only GoalDetail sheet)
 │       ├── HistoryView (/history: month list + ArchivedMonthDetail with closed-out calendar and final results)
-│       └── MembersPage (/members: join requests, invite link, members list / table)
+│       ├── MembersPage (/members: admins get Members | Goal types tabs; join requests, invite link, members list / table)
+│       │   └── GoalTypesTab (waiting list + review panel + Approved types table with Edit; phone: lists linking to the review page)
+│       └── GoalTypeReviewPage (/members/types/:kind/:id, phones: "Goal type requests · i of N", editor, Next request, Don't approve / Approve)
 ```
 
 Phone-first with a real desktop layout: below MUI `md` (900px) a centred column (max 560px) with bottom tabs; from `md` up a sidebar. `BottomSheet` is a bottom drawer on phones and a dialog on desktop. Light-only (dark mode was dropped with the redesign).
@@ -105,7 +108,8 @@ Goals/
 │   │   ├── components/
 │   │   │   ├── shell/          (SideNav, BottomTabs, ProfileSheet, icons, useShell / useIsDesktop)
 │   │   │   ├── dashboard/      (PersonalDashboard, GroupDashboard, GoalCard, WeekStrip, MonthSummary, ChallengeCard)
-│   │   │   ├── goals/          (GoalFormDialog)
+│   │   │   ├── goals/          (GoalFormDialog, GoalDetailsFields, ProposeTypeForm, GoalTypeEditor, UnitRateRow, MoveGoal, DeleteGoalDialog, typeDraft / goalFormState helpers)
+│   │   │   ├── goalTypes/      (GoalTypesTab, GoalTypeReviewPage, RequestReviewBody, useRequestReview, requests helpers)
 │   │   │   ├── progress/       (GoalDetail, ProgressLogDialog, QuickLogButton)
 │   │   │   ├── history/        (HistoryView, ArchivedMonthDetail)
 │   │   │   ├── shared/         (BottomSheet, PaceChart, Celebration, ui: PaceBar, SegmentedControl, InitialAvatar, Pill, Figure)
@@ -125,7 +129,7 @@ Goals/
 │   │   ├── db/
 │   │   │   ├── pool.ts         (pg.Pool from DATABASE_URL)
 │   │   │   ├── migrate.ts      (runs on startup; idempotent via schema_migrations table)
-│   │   │   └── migrations/     (001_initial.sql — full schema; 010/011 add auth tables, profile claims; 012 groups invite codes + join requests; 013 goal types: `category_units`, `categories.goal_type`)
+│   │   │   └── migrations/     (001_initial.sql — full schema; 010/011 add auth tables, profile claims; 012 groups invite codes + join requests; 013 goal types: `category_units`, `categories.goal_type`; 014 goal type approval: `status` / `proposed_by` / `decided_*` on categories and category_units, `goals.status`)
 │   │   ├── routes/             (users, categories, goals, progress, dashboard, history, me, claims, groups)
 │   │   ├── services/
 │   │   │   ├── dashboardService.ts   (aggregation + frequency math)
@@ -158,7 +162,7 @@ Goals/
 | 13 | Accounts — PR 1: Better Auth + profile claiming (identity tables, `/api/me`, claim links, `/claim/:token`). PR 2: sessions enforced on every route (`requireMember`, group-scoped reads, ownership in SQL, CORS allowlist, `GET /api/admin/groups`), avatar picker replaced by sign-in with one-tap demo accounts, Sign out. PR 3: groups, invite codes and join requests (`/api/groups`, onboarding to create or join a group, `/join/:code` links, waiting-for-approval screen, Members page with approve / approve-and-link / reject, promote and demote). PRs 4-5 in [docs/auth-plan.md](docs/auth-plan.md) | ✅ Done |
 | 13 (PR 4) | Accounts — PR 4: multi-group admin dashboard. Optional `group_id` on every `/api/admin/*` analytics endpoint, richer `GET /api/admin/groups` (claimed and pending-request counts), group selector in `?group=` + localStorage, Groups page, per-group Challenges, Group column on Users | ✅ Done |
 | 13 (PR 5) | Optional email via Resend — forgot-password (`ForgotPasswordScreen`, `/reset-password`) and verification email on sign-up; `emailService`, `RESEND_API_KEY` / `EMAIL_FROM`, `passwordReset` flag in `GET /api/auth-config`. Off by default: without it "Forgot password?" points to a new claim link | ✅ Done |
-| 14 | Goal types in the database (PR A of 3: migration 013 `category_units` + `categories.goal_type`, units and rates served by `GET /api/categories` and the dashboard, client unit helpers read `category.units`; legacy hardcoded equivalencies retired). PR B: propose / approve goal types and units (server). PR C: the client screens | 🚧 In progress |
+| 14 | Goal types in the database (PR A of 3: migration 013 `category_units` + `categories.goal_type`, units and rates served by `GET /api/categories` and the dashboard, client unit helpers read `category.units`; legacy hardcoded equivalencies retired). PR B: propose / approve goal types and units (server: migration 014 approval columns and `goals.status`, `goalTypeService`, the categories propose / admin-inbox / approve / reject / edit routes, pending and rejected goals, `goal_not_active` and `logged_unit` checks, active-only group dashboard and history, push to admins and proposers; see ARCHITECTURE.md "Goal types & approval"). PR C: the client screens | 🚧 In progress |
 
 ## Verification
 

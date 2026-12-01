@@ -33,9 +33,9 @@ export default function Layout() {
     [],
   );
 
-  // Full-screen goal detail and the members page have their own back button instead of tabs
+  // Full-screen goal detail, the members page and the goal type review have their own back button instead of tabs
   const goalDetailOpen = location.pathname === '/dashboard' && searchParams.has('goal');
-  const showTabs = !isDesktop && !goalDetailOpen && location.pathname !== '/members';
+  const showTabs = !isDesktop && !goalDetailOpen && !location.pathname.startsWith('/members');
 
   return (
     <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: COLORS.bg }}>

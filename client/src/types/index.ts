@@ -1,5 +1,7 @@
 export type FrequencyType = 'total' | 'daily' | 'weekly';
 export type GoalType = 'accumulation' | 'measurement';
+/** Whether a goal can be logged: waiting on, or refused by, a group admin's review of its type or unit. */
+export type GoalStatus = 'active' | 'pending' | 'rejected';
 
 export interface User {
   id: string;
@@ -33,8 +35,54 @@ export interface Category {
   sort_order: number;
   goal_type: GoalType;
   units: CategoryUnit[];
-  /** Non-archived goals the group has in this type for the current month */
+  /** Non-archived active goals the group has in this type for the current month */
   goals_this_month: number;
+}
+
+export interface PersonRef {
+  id: string;
+  display_name: string;
+}
+
+/** A goal waiting on an admin's decision about its type or unit. */
+export interface WaitingGoal {
+  id: string;
+  title: string;
+  unit: string;
+  target_value: number;
+  owner: PersonRef;
+}
+
+/** A member's proposed new goal type, as listed for admins. */
+export interface TypeRequest {
+  id: string;
+  name: string;
+  icon: string | null;
+  goal_type: GoalType;
+  /** The proposed units, main first */
+  units: CategoryUnit[];
+  proposed_by: PersonRef | null;
+  created_at: string;
+  waiting_goals: WaitingGoal[];
+  /** Approved types sharing a unit name or a name word with the proposal */
+  similar: { id: string; name: string; units: string[] }[];
+}
+
+/** A member's proposed new unit on an approved type, as listed for admins. */
+export interface UnitRequest {
+  id: string;
+  name: string;
+  to_base: number | null;
+  /** The approved type and its approved units */
+  category: { id: string; name: string; icon: string | null; units: CategoryUnit[] };
+  proposed_by: PersonRef | null;
+  created_at: string;
+  waiting_goals: WaitingGoal[];
+}
+
+export interface GoalTypeRequests {
+  types: TypeRequest[];
+  units: UnitRequest[];
 }
 
 export interface Goal {
@@ -48,6 +96,7 @@ export interface Goal {
   frequency_type: FrequencyType;
   goal_type: GoalType;
   start_value: number | null;
+  status: GoalStatus;
   is_archived: boolean;
   created_at: string;
   updated_at: string;
@@ -77,6 +126,14 @@ export interface GoalWithProgress {
   frequency_type: FrequencyType;
   goal_type: GoalType;
   start_value: number | null;
+  status: GoalStatus;
+  /** What is waiting or refused: the type itself, or only this goal's unit */
+  status_reason: 'new_type' | 'new_unit' | null;
+  /** The admin's note when the goal was not approved */
+  status_note: string | null;
+  /** The deciding admin's display name */
+  status_decided_by: string | null;
+  status_decided_at: string | null;
   current_value: number;
   expected_value: number | null;
   percentage: number;

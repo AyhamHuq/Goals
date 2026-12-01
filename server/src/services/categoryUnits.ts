@@ -27,10 +27,31 @@ export async function insertCategoryWithUnits(
 }
 
 /**
+ * Which units `categoryUnitsJson` returns:
+ * - `approved`: the usable units (the default)
+ * - `all`: every unit, whatever its state (a type under review, listed for its admin)
+ * - `display`: approved units, plus every unit of a type that is itself not approved. A goal on a
+ *   pending type shows its own (pending) units; a goal on an approved type only sees approved ones.
+ */
+export type UnitsScope = 'approved' | 'all' | 'display';
+
+function unitScopeSql(scope: UnitsScope): string {
+  switch (scope) {
+    case 'all':
+      return 'TRUE';
+    case 'display':
+      return `(cu.status = 'approved'
+               OR EXISTS (SELECT 1 FROM categories cx WHERE cx.id = cu.category_id AND cx.status <> 'approved'))`;
+    default:
+      return `cu.status = 'approved'`;
+  }
+}
+
+/**
  * SQL expression: the units of the category whose id is `categoryIdExpr`, as a JSON array (main
  * unit first, never NULL), for use in a SELECT list.
  */
-export function categoryUnitsJson(categoryIdExpr: string): string {
+export function categoryUnitsJson(categoryIdExpr: string, scope: UnitsScope = 'approved'): string {
   return `COALESCE((
     SELECT json_agg(
              json_build_object(
@@ -40,7 +61,7 @@ export function categoryUnitsJson(categoryIdExpr: string): string {
              ORDER BY cu.sort_order, cu.created_at
            )
     FROM category_units cu
-    WHERE cu.category_id = ${categoryIdExpr}
+    WHERE cu.category_id = ${categoryIdExpr} AND ${unitScopeSql(scope)}
   ), '[]'::json)`;
 }
 

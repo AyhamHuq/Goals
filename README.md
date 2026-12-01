@@ -5,6 +5,7 @@ A lightweight web app for small, trusted groups (families, close friends) to set
 ## What It Does
 
 - **Monthly goals**: Each user creates goals with a title, goal type (a category such as Fitness or Reading; each group has its own, with its own units), target value, unit, and frequency (total, daily, or weekly).
+- **Goal type approval**: a member can propose a new goal type, or a new unit on an existing one. The group admin approves it (optionally fixing the name, icon or rates) or rejects it with a note. A goal on a type or unit that is waiting shows for its owner but cannot be logged until it is approved; a rejected goal is kept as "Not approved" until the owner moves it to an approved type or deletes it. Admins' own proposals are approved at once. See [ARCHITECTURE.md](./ARCHITECTURE.md#goal-types--approval).
 - **Multi-unit logging**: Log progress in any unit that has an exchange rate to the goal's unit (e.g. Quran pages or juz, Fitness minutes or hours). Values are converted to the goal's stored unit automatically. Goal types, their units and the rates between them are stored per group (`categories` + `category_units`), not hardcoded.
 - **Progress logging**: Log incremental progress with support for backdating. Current value is always `SUM` of entries — never cached.
 - **Today**: a week strip to pick the day (a dot marks each closed-out day), a month summary (goals on pace, streak, gift card challenge), and one card per goal. Each bar shows progress plus a tick for where you should be by the selected day, coloured on pace / close / behind, with "12 pages ahead of pace" style copy. **Close out** the day to keep your streak.
@@ -37,7 +38,8 @@ Goals/
 │   │   ├── components/
 │   │   │   ├── shell/       # SideNav (desktop), BottomTabs (phone), ProfileSheet, icons
 │   │   │   ├── dashboard/   # PersonalDashboard (Today), GroupDashboard (Family), GoalCard, WeekStrip, MonthSummary, ChallengeCard
-│   │   │   ├── goals/       # GoalFormDialog
+│   │   │   ├── goals/       # GoalFormDialog (pick / details / propose), GoalTypeEditor, UnitRateRow, MoveGoal
+│   │   │   ├── goalTypes/   # GoalTypesTab, GoalTypeReviewPage (admin review of proposed types and units)
 │   │   │   ├── progress/    # GoalDetail, ProgressLogDialog, QuickLogButton
 │   │   │   ├── history/     # HistoryView, ArchivedMonthDetail
 │   │   │   ├── shared/      # BottomSheet, PaceChart, ui (PaceBar, SegmentedControl, InitialAvatar…)
@@ -118,6 +120,7 @@ Sign-in is built on [Better Auth](https://www.better-auth.com) (free, self-hoste
 #### Groups and invites
 
 - **Create a group**: sign up, choose *Create a group*, give it a name and your display name. You become its admin and the group starts with a few default categories.
+- **Goal types**: when you create a goal you pick one of your group's types (each with its units), or propose a new type or a new unit. Members' proposals wait for an admin: the goal shows on Today as "Waiting" and can't be logged until it's approved. Admins review them under **Manage group → Goal types** (fix the name, icon or rates, then approve, or don't approve with a note). A goal that isn't approved stays on Today as "Not approved" until you move it to an approved type or delete it.
 - **Invite people**: on desktop, **Manage group** in the sidebar; on a phone, tap your avatar on Today → **Members**. Admins see an invite link (`<your-site>/join/<code>`) with **Copy** and **Share** buttons. **New link** replaces the code; the old link stops working.
 - **Join**: the invitee opens the link (it shows which group invited them), signs in or creates an account (or chooses *Join with an invite code* and types the code), enters their name and sends a request. Admins get a push notification, and the invitee sees "Waiting for <group> to approve you" until someone decides.
 - **Approve**: on the Members page an admin chooses **Approve as new member**, **Approve & link to existing profile** (for someone who already has a profile with history but signed up without their claim link: pick their old, not-yet-signed-in profile) or **Reject**.
@@ -248,7 +251,7 @@ Application endpoints are under `/api`; the server healthcheck is at `/health` o
 |------|--------------|
 | Health | `GET /health` on the server/backend origin; includes `sandbox: bool` and is used by Docker healthchecks |
 | Users | `GET /api/users` (my group), `PATCH /api/users/:id/touch`, `PATCH /api/users/:id/preferences` (myself only) |
-| Categories | `GET/POST /api/categories` |
+| Categories (goal types) | `GET/POST /api/categories`, `POST /api/categories/:id/units`; admins: `GET /api/categories/requests`, `POST /api/categories/:id/approve\|reject`, `POST /api/categories/units/:unitId/approve\|reject`, `PATCH /api/categories/:id` |
 | Goals | `GET/POST /api/goals`, `PUT/DELETE /api/goals/:id`, `POST /api/goals/copy-from-previous` |
 | Progress | `GET/POST /api/progress`, `PUT/DELETE /api/progress/:id` |
 | Dashboard | `GET /api/dashboard/personal`, `GET /api/dashboard/group` |

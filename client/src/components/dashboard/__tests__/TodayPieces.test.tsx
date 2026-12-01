@@ -27,6 +27,11 @@ function goal(overrides: Partial<GoalWithProgress>): GoalWithProgress {
     frequency_type: 'total',
     goal_type: 'accumulation',
     start_value: null,
+    status: 'active',
+    status_reason: null,
+    status_note: null,
+    status_decided_by: null,
+    status_decided_at: null,
     current_value: 100,
     expected_value: 170,
     percentage: 33,
@@ -119,6 +124,22 @@ describe('MonthSummaryCard', () => {
     expect(screen.getByRole('progressbar', { name: 'Month elapsed' })).toHaveAttribute('aria-valuenow', '57');
   });
 
+  it('counts active goals only, not waiting or not-approved ones', () => {
+    const data = dashboard({
+      goals: [
+        goal({ id: 'a', on_track: true, current_value: 182, percentage: 61 }),
+        goal({ id: 'b', status: 'pending', percentage: 0, on_track: true }),
+        goal({ id: 'c', status: 'rejected', percentage: 0, on_track: true }),
+      ],
+    });
+    render(
+      <MemoryRouter>
+        <MonthSummaryCard data={data} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('1 of 1')).toBeInTheDocument();
+  });
+
   it('shows the streak and links the challenge to the family screen', () => {
     render(
       <MemoryRouter>
@@ -141,6 +162,18 @@ describe('MonthSummaryCard', () => {
 });
 
 describe('MonthSummaryTiles', () => {
+  it('averages active goals only', () => {
+    const data = dashboard({
+      goals: [goal({ id: 'a', percentage: 80 }), goal({ id: 'b', status: 'pending', percentage: 0 }), goal({ id: 'c', status: 'rejected', percentage: 0 })],
+    });
+    render(
+      <MemoryRouter>
+        <MonthSummaryTiles data={data} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('80%')).toBeInTheDocument();
+  });
+
   it('shows on pace, streak, month average and the challenge', () => {
     render(
       <MemoryRouter>

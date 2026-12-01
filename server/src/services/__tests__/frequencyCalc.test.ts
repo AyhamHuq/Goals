@@ -156,6 +156,14 @@ describe('calcProgress — measurement', () => {
     expect(result.percentage).toBe(0);
   });
 
+  it('without a start value there is no progress yet: 0%, no pacing, neither on nor off track', () => {
+    // A goal switched to a measurement type in review keeps start_value NULL
+    for (const current of [90, 80, 70]) {
+      const result = calcProgress('total', current, 80, PERIOD, new Date(2026, 3, 10), 'measurement', undefined);
+      expect(result).toEqual({ percentage: 0, expectedValue: null, onTrack: null });
+    }
+  });
+
   it('zero span (start equals target) returns 0% safely with no pacing', () => {
     const result = calcProgress('total', 75, 75, PERIOD, undefined, 'measurement', 75);
     expect(result.percentage).toBe(0);

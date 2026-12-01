@@ -4,7 +4,7 @@ import { calcProgress } from './frequencyCalc';
 import { getUserStreak } from './streakService';
 import { getActiveChallenge } from './challengeService';
 import { categoryUnitsJson, parseUnits } from './categoryUnits';
-import { CategoryUnit, FrequencyType, GoalType } from '../types';
+import { CategoryUnit, FrequencyType, GoalStatus, GoalType } from '../types';
 
 /** The `category` of a goal row selected with cat_id / cat_name / cat_units. */
 function categoryOf(row: {
@@ -13,6 +13,46 @@ function categoryOf(row: {
   cat_units?: unknown;
 }): GoalWithProgress['category'] {
   return row.cat_id ? { id: row.cat_id, name: row.cat_name as string, units: parseUnits(row.cat_units) } : null;
+}
+
+const NOT_DECIDED = {
+  status_reason: null,
+  status_note: null,
+  status_decided_by: null,
+  status_decided_at: null,
+} as const;
+
+const toIso = (value: unknown): string | null =>
+  value == null ? null : new Date(value as string | Date).toISOString();
+
+/**
+ * The approval fields of a goal row: for a goal that is not active, whether its type or only its
+ * unit is the problem, and (when rejected) the admin's note and decision.
+ */
+function approvalOf(row: {
+  status?: string | null;
+  cat_status?: string | null;
+  cat_note?: string | null;
+  cat_decided_at?: unknown;
+  cat_decided_by?: string | null;
+  unit_note?: string | null;
+  unit_decided_at?: unknown;
+  unit_decided_by?: string | null;
+}): Pick<GoalWithProgress, 'status' | 'status_reason' | 'status_note' | 'status_decided_by' | 'status_decided_at'> {
+  const status = (row.status ?? 'active') as GoalStatus;
+  if (status === 'active') return { status, ...NOT_DECIDED };
+
+  const typeIsTheProblem = row.cat_status != null && row.cat_status !== 'approved';
+  const status_reason = typeIsTheProblem ? 'new_type' : 'new_unit';
+  if (status === 'pending') return { status, ...NOT_DECIDED, status_reason };
+
+  return {
+    status,
+    status_reason,
+    status_note: (typeIsTheProblem ? row.cat_note : row.unit_note) ?? null,
+    status_decided_by: (typeIsTheProblem ? row.cat_decided_by : row.unit_decided_by) ?? null,
+    status_decided_at: toIso(typeIsTheProblem ? row.cat_decided_at : row.unit_decided_at),
+  };
 }
 
 interface ProgressEntrySlim {
@@ -45,6 +85,14 @@ interface GoalWithProgress {
   day_entry_count: number;
   like_count: number;
   liked_by: string[];
+  /** 'pending': waiting for an admin; 'rejected': not approved. Only the owner ever sees these. */
+  status: GoalStatus;
+  /** What is pending or rejected: the goal's type, or just its unit */
+  status_reason: 'new_type' | 'new_unit' | null;
+  /** The admin's note, when rejected */
+  status_note: string | null;
+  status_decided_by: string | null;
+  status_decided_at: string | null;
 }
 
 export interface ActiveChallengeInfo {
@@ -88,6 +136,7 @@ export async function getPersonalDashboard(
   userId: string,
   periodKey: string,
   referenceDate?: Date,
+  options: { activeOnly?: boolean } = {},
 ): Promise<PersonalDashboardResponse> {
   const monthStart = parseISO(`${periodKey}-01`);
   const daysInMonth = getDaysInMonth(monthStart);
@@ -98,12 +147,25 @@ export async function getPersonalDashboard(
   const weeksElapsed = Math.round((daysElapsed / 7) * 100) / 100;
   const selectedDay = ref.toISOString().split('T')[0];
 
-  // Get all goals for this user+period
+  // Get all goals for this user+period. The owner also sees goals waiting for (or refused)
+  // approval, with the decision that applies to them; `activeOnly` leaves those out (what others see).
   const goalsResult = await pool.query(
-    `SELECT g.*, c.id AS cat_id, c.name AS cat_name, ${categoryUnitsJson('c.id')} AS cat_units
+    `SELECT g.*, c.id AS cat_id, c.name AS cat_name, c.status AS cat_status,
+            c.decision_note AS cat_note, c.decided_at AS cat_decided_at,
+            (SELECT display_name FROM users WHERE id = c.decided_by) AS cat_decided_by,
+            cu.decision_note AS unit_note, cu.decided_at AS unit_decided_at,
+            (SELECT display_name FROM users WHERE id = cu.decided_by) AS unit_decided_by,
+            ${categoryUnitsJson('c.id', 'display')} AS cat_units
      FROM goals g
      LEFT JOIN categories c ON g.category_id = c.id
-     WHERE g.user_id = $1 AND g.period_key = $2
+     LEFT JOIN LATERAL (
+       SELECT cu2.decision_note, cu2.decided_at, cu2.decided_by
+       FROM category_units cu2
+       WHERE cu2.category_id = g.category_id AND lower(cu2.name) = lower(g.unit)
+       ORDER BY (cu2.status = 'rejected') = (g.status = 'rejected') DESC, cu2.created_at DESC
+       LIMIT 1
+     ) cu ON TRUE
+     WHERE g.user_id = $1 AND g.period_key = $2${options.activeOnly ? " AND g.status = 'active'" : ''}
      ORDER BY g.created_at ASC`,
     [userId, periodKey],
   );
@@ -183,6 +245,7 @@ export async function getPersonalDashboard(
       day_entry_count: dayResult.rows.length,
       like_count: 0,
       liked_by: [],
+      ...approvalOf(row),
     });
   }
 
@@ -286,7 +349,7 @@ export async function getGroupDashboard(
        LEFT JOIN progress_entries pe ON pe.goal_id = g.id
          AND g.goal_type = 'accumulation'
          AND pe.logged_for <= $3
-       WHERE g.user_id = $1 AND g.period_key = $2
+       WHERE g.user_id = $1 AND g.period_key = $2 AND g.status = 'active'
        GROUP BY g.id, c.id, c.name
        ORDER BY g.created_at ASC`,
       [userRow.id, periodKey, selectedDay],
@@ -329,6 +392,8 @@ export async function getGroupDashboard(
         day_entry_count: 0,
         like_count: 0,
         liked_by: [],
+        ...NOT_DECIDED,
+        status: 'active' as const,
       };
     });
 

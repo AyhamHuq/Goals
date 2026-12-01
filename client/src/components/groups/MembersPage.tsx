@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import axios from 'axios';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Alert,
   Box,
@@ -30,7 +30,9 @@ import {
 } from '../../hooks/useGroups';
 import type { GroupMember, JoinRequestRow, UnclaimedProfile } from '../../api/groups';
 import { CARD_SX, COLORS, EYEBROW_SX, FONTS, SECTION_LABEL_SX } from '../../theme/tokens';
-import { InitialAvatar } from '../shared/ui';
+import { InitialAvatar, SegmentedControl } from '../shared/ui';
+import { useGoalTypeRequests } from '../../hooks/useCategories';
+import GoalTypesTab from '../goalTypes/GoalTypesTab';
 import { BackIcon } from '../shell/icons';
 import { useIsDesktop } from '../shell/shell';
 
@@ -386,6 +388,12 @@ export default function MembersPage() {
   const [error, setError] = useState<string | null>(null);
 
   const isAdmin = selectedUser?.role === 'admin';
+  const [searchParams, setSearchParams] = useSearchParams();
+  const joinRequests = useJoinRequests(isAdmin);
+  const typeRequests = useGoalTypeRequests(isAdmin);
+  const waitingMembers = joinRequests.data?.requests.length ?? 0;
+  const waitingTypes = (typeRequests.data?.types.length ?? 0) + (typeRequests.data?.units.length ?? 0);
+  const tab: 'members' | 'types' = isAdmin && searchParams.get('tab') === 'types' ? 'types' : 'members';
 
   if (group.isLoading) {
     return (
@@ -443,22 +451,53 @@ export default function MembersPage() {
     </Box>
   );
 
+  // Admins switch between the people and the goal types waiting on them
+  const tabs = isAdmin && (
+    <SegmentedControl
+      ariaLabel="Manage"
+      fullWidth={!isDesktop}
+      value={tab}
+      onChange={(next) => setSearchParams(next === 'types' ? { tab: 'types' } : {}, { replace: true })}
+      options={[
+        { value: 'members', label: waitingMembers > 0 ? `Members · ${waitingMembers} waiting` : 'Members' },
+        { value: 'types', label: waitingTypes > 0 ? `Goal types · ${waitingTypes} waiting` : 'Goal types' },
+      ]}
+    />
+  );
+
   if (isDesktop) {
     return (
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-        {header}
-        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 3, alignItems: 'flex-start' }}>
-          <Box sx={{ flex: '3 1 520px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
-            {isAdmin && <RequestsSection desktop />}
-            <MembersTable members={members} rowProps={rowProps} />
-            {roleError}
-          </Box>
-          {isAdmin && invite_code && (
-            <Box sx={{ flex: '2 1 320px', minWidth: 0 }}>
-              <InviteSection code={invite_code} desktop />
-            </Box>
-          )}
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 2 }}>
+          {header}
+          {tabs}
         </Box>
+        {tab === 'types' ? (
+          <GoalTypesTab />
+        ) : (
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 3, alignItems: 'flex-start' }}>
+            <Box sx={{ flex: '3 1 520px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
+              {isAdmin && <RequestsSection desktop />}
+              <MembersTable members={members} rowProps={rowProps} />
+              {roleError}
+            </Box>
+            {isAdmin && invite_code && (
+              <Box sx={{ flex: '2 1 320px', minWidth: 0 }}>
+                <InviteSection code={invite_code} desktop />
+              </Box>
+            )}
+          </Box>
+        )}
+      </Box>
+    );
+  }
+
+  if (tab === 'types') {
+    return (
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, pt: 1 }}>
+        {header}
+        {tabs}
+        <GoalTypesTab />
       </Box>
     );
   }
@@ -466,6 +505,7 @@ export default function MembersPage() {
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, pt: 1 }}>
       {header}
+      {tabs}
       {isAdmin && <RequestsSection desktop={false} />}
       {isAdmin && invite_code && <InviteSection code={invite_code} desktop={false} />}
       <Box component="section" aria-label="Members" sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>

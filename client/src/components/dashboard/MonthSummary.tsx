@@ -3,6 +3,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import { Box, Typography } from '@mui/material';
 import { PersonalDashboardResponse } from '../../types';
 import { CARD_SX, COLORS } from '../../theme/tokens';
+import { isActive } from '../../utils/goalStatus';
 import { paceStatus } from '../../utils/pace';
 import { Figure, Pill } from '../shared/ui';
 import { FlameIcon, GiftIcon } from '../shell/icons';
@@ -15,7 +16,7 @@ function challengeText(challenge: NonNullable<PersonalDashboardResponse['active_
 }
 
 function monthStats(data: PersonalDashboardResponse) {
-  const goals = data.goals;
+  const goals = data.goals.filter(isActive);
   const onCount = goals.filter((g) => paceStatus(g) === 'on').length;
   const avg = goals.length ? Math.round(goals.reduce((s, g) => s + Math.min(g.percentage, 100), 0) / goals.length) : 0;
   return { onCount, total: goals.length, avg, monthPct: (data.days_elapsed / data.days_in_month) * 100 };

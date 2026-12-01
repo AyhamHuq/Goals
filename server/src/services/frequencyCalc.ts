@@ -17,7 +17,10 @@ export function calcProgress(
   startValue?: number,
 ): CalcProgressResult {
   if (goalType === 'measurement') {
-    const start = startValue ?? currentValue;
+    // No start value (a goal switched to a measurement type during review): nothing to measure
+    // progress against yet
+    if (startValue === undefined) return { percentage: 0, expectedValue: null, onTrack: null };
+    const start = startValue;
     const span = Math.abs(start - targetValue);
     if (span === 0) return { percentage: 0, expectedValue: null, onTrack: null };
     const moved = Math.abs(start - currentValue);

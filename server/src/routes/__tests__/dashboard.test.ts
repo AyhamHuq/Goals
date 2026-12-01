@@ -44,7 +44,7 @@ describe('GET /api/dashboard/personal', () => {
     const res = await request(app).get('/api/dashboard/personal?period_key=2026-04');
     expect(res.status).toBe(200);
     expect(res.body.period_key).toBe('2026-04');
-    expect(mockPersonal).toHaveBeenCalledWith(ME_ID, '2026-04', undefined);
+    expect(mockPersonal).toHaveBeenCalledWith(ME_ID, '2026-04', undefined, { activeOnly: false });
     expect(mockQuery).not.toHaveBeenCalled();
   });
 
@@ -56,7 +56,7 @@ describe('GET /api/dashboard/personal', () => {
     );
     expect(res.status).toBe(200);
     expect(mockQuery.mock.calls[0][1]).toEqual([TEAMMATE_ID, MY_GROUP_ID]);
-    expect(mockPersonal).toHaveBeenCalledWith(TEAMMATE_ID, '2026-04', undefined);
+    expect(mockPersonal).toHaveBeenCalledWith(TEAMMATE_ID, '2026-04', undefined, { activeOnly: true });
   });
 
   it("returns 404 for another group's user and never builds the dashboard", async () => {

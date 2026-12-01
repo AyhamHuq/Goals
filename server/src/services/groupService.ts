@@ -1,6 +1,6 @@
 import crypto from 'crypto';
-import type { PoolClient } from 'pg';
 import { pool } from '../db/pool';
+import { inTransaction } from '../db/transaction';
 import { AVATAR_PALETTE, DEFAULT_CATEGORIES } from '../constants/defaultCategories';
 import { isUuid } from './accessService';
 import { insertCategoryWithUnits } from './categoryUnits';
@@ -35,23 +35,6 @@ function isInviteCodeCollision(err: unknown): boolean {
     errorCode(err) === UNIQUE_VIOLATION &&
     (err as { constraint?: string }).constraint === 'groups_invite_code_key'
   );
-}
-
-async function inTransaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    try {
-      const result = await work(client);
-      await client.query('COMMIT');
-      return result;
-    } catch (err) {
-      await client.query('ROLLBACK');
-      throw err;
-    }
-  } finally {
-    client.release();
-  }
 }
 
 /** Next free avatar colour and sort position for a group that already has `count` members. */

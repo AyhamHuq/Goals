@@ -62,6 +62,44 @@ export const EYEBROW_SX = {
   letterSpacing: '0.06em',
 } as const;
 
+/** Tint (background) and ink (icon colour) for each goal type icon key. */
+export const TYPE_TINTS: Record<string, { tint: string; ink: string }> = {
+  book: { tint: '#E6F3EC', ink: '#1F5E3D' },
+  pulse: { tint: '#FDF1EB', ink: '#9A3412' },
+  speech: { tint: '#EEF2FD', ink: '#1E44B8' },
+  scale: { tint: '#F0EEE8', ink: '#3B3833' },
+  case: { tint: '#F3EEF9', ink: '#5B3E8A' },
+  bookmark: { tint: '#FBF3E6', ink: '#7A4F12' },
+  leaf: { tint: '#E9F4F1', ink: '#1F5E52' },
+  wave: { tint: '#EEF2FD', ink: '#1E44B8' },
+  star: { tint: '#EEF2FD', ink: '#1E44B8' },
+  // Not in the canvas (it has no Health or Learning sample): picked to sit with the rest
+  heart: { tint: '#FBEAF0', ink: '#9D2A57' },
+  cap: { tint: '#EAF0F8', ink: '#2A4F7A' },
+};
+
+/** A goal (or its type or unit) waiting for an admin: amber, dashed on the card. */
+export const WAITING = {
+  bg: '#FBF3E6',
+  fg: '#7A4F12',
+  /** Dashed card border */
+  border: '#D9C7A6',
+  /** Border of the approval notice */
+  noticeBorder: '#EEDDC2',
+  noticeFg: '#5E4318',
+  /** Light stripe of the striped, empty progress track */
+  stripe: '#F4F2ED',
+} as const;
+
+/** A goal an admin did not approve: rose. */
+export const REJECTED = {
+  bg: '#FDF1EB',
+  fg: '#A3330B',
+  border: '#F0CDBB',
+  /** Background of the admin's quoted note */
+  quote: '#F7F5F0',
+} as const;
+
 /** White card with a hairline border, the basic surface of every screen. */
 export const CARD_SX = {
   bgcolor: COLORS.surface,

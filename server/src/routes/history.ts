@@ -16,7 +16,7 @@ router.get('/', async (req: Request, res: Response, next: NextFunction): Promise
       return;
     }
     const result = await pool.query(
-      `SELECT DISTINCT period_key FROM goals WHERE user_id = $1 ORDER BY period_key DESC`,
+      `SELECT DISTINCT period_key FROM goals WHERE user_id = $1 AND status = 'active' ORDER BY period_key DESC`,
       [userId],
     );
     res.json(result.rows.map((r: { period_key: string }) => r.period_key));
@@ -34,7 +34,8 @@ router.get('/:period_key', async (req: Request, res: Response, next: NextFunctio
       res.status(404).json({ error: 'User not found' });
       return;
     }
-    const data = await getPersonalDashboard(userId, period_key);
+    // History only holds goals that were really tracked, not ones waiting for or refused approval
+    const data = await getPersonalDashboard(userId, period_key, undefined, { activeOnly: true });
     res.json(data);
   } catch (err) {
     next(err);

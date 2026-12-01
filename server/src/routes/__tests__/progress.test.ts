@@ -55,13 +55,21 @@ describe('GET /api/progress', () => {
 describe('POST /api/progress', () => {
   const body = { goal_id: VALID_UUID, value: 5, logged_for: '2026-04-03' };
 
+  // The goal as the first lookup sees it (status, unit and type)
+  const goalRow = (over: Record<string, unknown> = {}) => ({
+    rows: [{ status: 'active', unit: 'minutes', category_id: 'cat-1', ...over }],
+  });
+
   it('creates an entry on my goal and returns 201', async () => {
-    mockQuery.mockResolvedValueOnce({ rows: [sampleEntry] });
+    mockQuery.mockResolvedValueOnce(goalRow()).mockResolvedValueOnce({ rows: [sampleEntry] });
     const res = await request(app).post('/api/progress').send(body);
     expect(res.status).toBe(201);
     expect(res.body.goal_id).toBe(VALID_UUID);
-    const [sql, params] = mockQuery.mock.calls[0];
+    expect(mockQuery.mock.calls[0][1]).toEqual([VALID_UUID, ME_ID]);
+    expect(mockQuery.mock.calls[0][0]).toMatch(/g\.user_id = \$2/);
+    const [sql, params] = mockQuery.mock.calls[1];
     expect(sql).toMatch(/g\.user_id = \$7/);
+    expect(sql).toMatch(/g\.status = 'active'/);
     expect(params[0]).toBe(VALID_UUID);
     expect(params[6]).toBe(ME_ID);
   });
@@ -70,10 +78,26 @@ describe('POST /api/progress', () => {
     mockQuery.mockResolvedValueOnce({ rows: [] });
     const res = await request(app).post('/api/progress').send(body);
     expect(res.status).toBe(404);
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['pending', 'rejected'])('answers 409 goal_not_active for a %s goal and inserts nothing', async (status) => {
+    mockQuery.mockResolvedValueOnce(goalRow({ status }));
+    const res = await request(app).post('/api/progress').send(body);
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: 'goal_not_active' });
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers 409 when the goal stopped being active between the check and the insert', async () => {
+    mockQuery.mockResolvedValueOnce(goalRow()).mockResolvedValueOnce({ rows: [] });
+    const res = await request(app).post('/api/progress').send(body);
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: 'goal_not_active' });
   });
 
   it('creates entry with note', async () => {
-    mockQuery.mockResolvedValueOnce({ rows: [{ ...sampleEntry, note: 'Great run!' }] });
+    mockQuery.mockResolvedValueOnce(goalRow()).mockResolvedValueOnce({ rows: [{ ...sampleEntry, note: 'Great run!' }] });
     const res = await request(app)
       .post('/api/progress')
       .send({ ...body, note: 'Great run!' });
@@ -93,16 +117,70 @@ describe('POST /api/progress', () => {
     expect(res.status).toBe(400);
   });
 
-  it('creates entry with logged_unit and logged_value for multi-unit logging', async () => {
-    mockQuery.mockResolvedValueOnce({
-      rows: [{ ...sampleEntry, value: '120.00', logged_unit: 'minutes', logged_value: '2.00' }],
+  describe('logged_unit', () => {
+    const logged = { ...body, value: 120, logged_unit: 'hours', logged_value: 2 };
+    const entry = { ...sampleEntry, value: '120.00', logged_unit: 'hours', logged_value: '2.00' };
+
+    it('accepts a unit that converts to the goal unit within the type', async () => {
+      mockQuery
+        .mockResolvedValueOnce(goalRow())
+        .mockResolvedValueOnce({ rows: [{ name: 'minutes', to_base: '1' }, { name: 'hours', to_base: '60' }] })
+        .mockResolvedValueOnce({ rows: [entry] });
+      const res = await request(app).post('/api/progress').send(logged);
+
+      expect(res.status).toBe(201);
+      expect(res.body.logged_unit).toBe('hours');
+      expect(res.body.logged_value).toBe('2.00');
+      const [sql, params] = mockQuery.mock.calls[1];
+      expect(sql).toMatch(/status = 'approved'/);
+      expect(params).toEqual(['cat-1', ['minutes', 'hours']]);
     });
-    const res = await request(app)
-      .post('/api/progress')
-      .send({ ...body, value: 120, logged_unit: 'minutes', logged_value: 2 });
-    expect(res.status).toBe(201);
-    expect(res.body.logged_unit).toBe('minutes');
-    expect(res.body.logged_value).toBe('2.00');
+
+    it('accepts the goal unit itself (any case) without a lookup, even when it has no rate', async () => {
+      mockQuery.mockResolvedValueOnce(goalRow({ unit: 'Minutes' })).mockResolvedValueOnce({ rows: [entry] });
+      const res = await request(app)
+        .post('/api/progress')
+        .send({ ...logged, logged_unit: 'minutes' });
+      expect(res.status).toBe(201);
+      expect(mockQuery).toHaveBeenCalledTimes(2);
+    });
+
+    it('answers 400 for a unit the type does not have, inserting nothing', async () => {
+      mockQuery.mockResolvedValueOnce(goalRow()).mockResolvedValueOnce({ rows: [{ name: 'minutes', to_base: '1' }] });
+      const res = await request(app).post('/api/progress').send(logged);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toMatch(/unit/i);
+      expect(mockQuery).toHaveBeenCalledTimes(2);
+    });
+
+    it('answers 400 when either unit has no rate to convert with', async () => {
+      mockQuery
+        .mockResolvedValueOnce(goalRow())
+        .mockResolvedValueOnce({ rows: [{ name: 'minutes', to_base: '1' }, { name: 'hours', to_base: null }] });
+      const res = await request(app).post('/api/progress').send(logged);
+      expect(res.status).toBe(400);
+      expect(mockQuery).toHaveBeenCalledTimes(2);
+
+      mockQuery.mockReset();
+      mockQuery
+        .mockResolvedValueOnce(goalRow({ unit: 'laps' }))
+        .mockResolvedValueOnce({ rows: [{ name: 'laps', to_base: null }, { name: 'hours', to_base: '60' }] });
+      const other = await request(app).post('/api/progress').send(logged);
+      expect(other.status).toBe(400);
+    });
+
+    it('answers 400 for another unit on a goal that has no type', async () => {
+      mockQuery.mockResolvedValueOnce(goalRow({ category_id: null }));
+      const res = await request(app).post('/api/progress').send(logged);
+      expect(res.status).toBe(400);
+      expect(mockQuery).toHaveBeenCalledTimes(1);
+    });
+
+    it('skips the unit checks when no logged_unit is sent', async () => {
+      mockQuery.mockResolvedValueOnce(goalRow()).mockResolvedValueOnce({ rows: [sampleEntry] });
+      await request(app).post('/api/progress').send(body);
+      expect(mockQuery).toHaveBeenCalledTimes(2);
+    });
   });
 });
 

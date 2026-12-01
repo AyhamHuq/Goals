@@ -14,11 +14,17 @@ const rejectJoinRequest = vi.fn();
 const regenerateInviteCode = vi.fn();
 const setMemberRole = vi.fn();
 const showToast = vi.fn();
+const getGoalTypeRequests = vi.fn();
+const getCategories = vi.fn();
 
 vi.mock('../../../context/UserContext', () => ({
   useUserContext: () => ({ selectedUser: selectedUser() }),
 }));
 vi.mock('../../Toast', () => ({ useToast: () => ({ showToast }) }));
+vi.mock('../../../api/categories', () => ({
+  getGoalTypeRequests: () => getGoalTypeRequests(),
+  getCategories: () => getCategories(),
+}));
 vi.mock('../../../api/groups', () => ({
   getCurrentGroup: () => getCurrentGroup(),
   getJoinRequests: () => getJoinRequests(),
@@ -46,13 +52,13 @@ const requests: JoinRequests = {
   unclaimed_profiles: [{ id: 'u3', display_name: 'Old Riley', avatar_color: '#d32f2f' }],
 };
 
-function renderPage() {
+function renderPage(path = '/members') {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[path]}>
         <MembersPage />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -63,6 +69,8 @@ function asAdmin() {
   selectedUser.mockReturnValue(ME);
   getCurrentGroup.mockResolvedValue(adminGroup);
   getJoinRequests.mockResolvedValue(requests);
+  getGoalTypeRequests.mockResolvedValue({ types: [], units: [] });
+  getCategories.mockResolvedValue([]);
 }
 
 beforeEach(() => {
@@ -75,6 +83,8 @@ beforeEach(() => {
     regenerateInviteCode,
     setMemberRole,
     showToast,
+    getGoalTypeRequests,
+    getCategories,
   ].forEach((m) => m.mockReset());
   approveJoinRequest.mockResolvedValue(undefined);
   rejectJoinRequest.mockResolvedValue(undefined);
@@ -109,6 +119,8 @@ describe('MembersPage as a plain member', () => {
     expect(screen.queryByText('Join requests')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /make admin|remove admin/i })).not.toBeInTheDocument();
     expect(getJoinRequests).not.toHaveBeenCalled();
+    expect(getGoalTypeRequests).not.toHaveBeenCalled();
+    expect(screen.queryByRole('tab', { name: /Goal types/ })).not.toBeInTheDocument();
   });
 });
 
@@ -243,6 +255,52 @@ describe('MembersPage as an admin', () => {
     renderPage();
     await userEvent.click(await screen.findByRole('button', { name: 'Make admin Alex' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/needs at least one admin/i);
+  });
+});
+
+describe('MembersPage goal types tab', () => {
+  const swimming = {
+    id: 't1',
+    name: 'Swimming',
+    icon: 'wave',
+    goal_type: 'accumulation',
+    units: [{ id: 'u1', name: 'laps', to_base: 1, is_main: true, sort_order: 0 }],
+    proposed_by: { id: 'u2', display_name: 'Alex' },
+    created_at: '2026-11-30T10:00:00Z',
+    waiting_goals: [{ id: 'g1', title: 'Swim 40 laps', unit: 'laps', target_value: 40, owner: { id: 'u2', display_name: 'Alex' } }],
+    similar: [],
+  };
+
+  beforeEach(() => {
+    asAdmin();
+    getGoalTypeRequests.mockResolvedValue({ types: [swimming], units: [] });
+  });
+
+  it('shows Members and Goal types tabs with how many are waiting', async () => {
+    renderPage();
+    expect(await screen.findByRole('tab', { name: 'Members · 1 waiting' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('tab', { name: 'Goal types · 1 waiting' })).toHaveAttribute('aria-selected', 'false');
+  });
+
+  it('drops the count when nothing is waiting', async () => {
+    getJoinRequests.mockResolvedValue({ ...requests, requests: [] });
+    getGoalTypeRequests.mockResolvedValue({ types: [], units: [] });
+    renderPage();
+    expect(await screen.findByRole('tab', { name: 'Members' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Goal types' })).toBeInTheDocument();
+  });
+
+  it('switches to the goal types and lists what is waiting', async () => {
+    renderPage();
+    await userEvent.click(await screen.findByRole('tab', { name: /^Goal types/ }));
+    expect(await screen.findByRole('link', { name: /Swimming/ })).toHaveAttribute('href', '/members/types/type/t1');
+    expect(screen.queryByText('Invite link')).not.toBeInTheDocument();
+  });
+
+  it('opens on the goal types tab from the link back from a review', async () => {
+    renderPage('/members?tab=types');
+    expect(await screen.findByRole('tab', { name: /^Goal types/ })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('link', { name: /Swimming/ })).toBeInTheDocument();
   });
 });
 

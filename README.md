@@ -4,8 +4,8 @@ A lightweight web app for small, trusted groups (families, close friends) to set
 
 ## What It Does
 
-- **Monthly goals**: Each user creates goals with a title, category (Weight Loss, Fitness, Arabic Learning, Quran, Professional Learning), target value, unit, and frequency (total, daily, or weekly).
-- **Multi-unit logging**: Log progress in any compatible unit (e.g. log Quran pages or juz, Fitness minutes or hours or steps). Values are converted to the goal's stored unit automatically.
+- **Monthly goals**: Each user creates goals with a title, goal type (a category such as Fitness or Reading; each group has its own, with its own units), target value, unit, and frequency (total, daily, or weekly).
+- **Multi-unit logging**: Log progress in any unit that has an exchange rate to the goal's unit (e.g. Quran pages or juz, Fitness minutes or hours). Values are converted to the goal's stored unit automatically. Goal types, their units and the rates between them are stored per group (`categories` + `category_units`), not hardcoded.
 - **Progress logging**: Log incremental progress with support for backdating. Current value is always `SUM` of entries — never cached.
 - **Today**: a week strip to pick the day (a dot marks each closed-out day), a month summary (goals on pace, streak, gift card challenge), and one card per goal. Each bar shows progress plus a tick for where you should be by the selected day, coloured on pace / close / behind, with "12 pages ahead of pace" style copy. **Close out** the day to keep your streak.
 - **Goal detail**: the goal's running total against a dashed steady-pace line, a "finishes around" projection, a unit toggle (e.g. pages / juz), and its entries with cheers. Full screen on phones, a side panel beside the list on desktop.

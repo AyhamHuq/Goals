@@ -16,14 +16,15 @@ import { format, getDaysInMonth, isToday as isTodayDate, isYesterday, parseISO }
 import { GoalWithProgress, ProgressEntry } from '../../types';
 import { fetchGoalLikes, likeGoal, unlikeGoal } from '../../api/likes';
 import { useProgress, useUpdateProgress, useDeleteProgress } from '../../hooks/useProgress';
-import { useDeleteGoal } from '../../hooks/useGoals';
 import { useUserContext } from '../../context/UserContext';
 import { useToast } from '../Toast';
 import { convertUnit, convertibleUnits } from '../../constants/unitConversions';
 import { fmtValue, getMonthlyLabel } from '../../utils/frequency';
 import { goalFigures, monthlyTarget, paceColor, paceStatus, PaceStatus, progressSeries, projectFinish } from '../../utils/pace';
 import { COLORS, EYEBROW_SX, SECTION_LABEL_SX } from '../../theme/tokens';
+import DeleteGoalDialog from '../goals/DeleteGoalDialog';
 import GoalFormDialog from '../goals/GoalFormDialog';
+import { decisionAttribution, isActive, reviewSubject, statusEyebrow, toEditableGoal } from '../../utils/goalStatus';
 import PaceChart from '../shared/PaceChart';
 import { Figure, InitialAvatar, Pill, SegmentedControl } from '../shared/ui';
 import { BackIcon, CloseIcon, EditIcon, HeartIcon, PlusIcon, TrashIcon } from '../shell/icons';
@@ -110,13 +111,13 @@ export default function GoalDetail({
   const { data: entries = [], isLoading } = useProgress(goal.id);
   const updateProgress = useUpdateProgress();
   const deleteProgress = useDeleteProgress();
-  const deleteGoal = useDeleteGoal();
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteEntryId, setDeleteEntryId] = useState<string | null>(null);
   const [editGoalOpen, setEditGoalOpen] = useState(false);
   const [deleteGoalOpen, setDeleteGoalOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
+  const active = isActive(goal);
 
   // Cheers ("likes") are stored per goal per day
   const [likesByDate, setLikesByDate] = useState<Record<string, string[]>>({});
@@ -228,9 +229,11 @@ export default function GoalDetail({
 
   const ownerActions = !readOnly ? (
     <Box sx={{ display: 'flex', gap: 0.5 }}>
-      <IconButton aria-label="Edit goal" onClick={() => setEditGoalOpen(true)} sx={{ width: 44, height: 44 }}>
-        <EditIcon size={20} />
-      </IconButton>
+      {active && (
+        <IconButton aria-label="Edit goal" onClick={() => setEditGoalOpen(true)} sx={{ width: 44, height: 44 }}>
+          <EditIcon size={20} />
+        </IconButton>
+      )}
       <IconButton aria-label="Delete goal" onClick={() => setDeleteGoalOpen(true)} sx={{ width: 44, height: 44 }}>
         <TrashIcon size={20} />
       </IconButton>
@@ -240,11 +243,18 @@ export default function GoalDetail({
   const heading = (level: 'h1' | 'h2') => (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0 }}>
       <Box component="span" sx={EYEBROW_SX}>
-        {[ownerName, goal.category?.name, monthName].filter(Boolean).join(' · ')}
+        {[ownerName, active ? goal.category?.name : statusEyebrow(goal), monthName].filter(Boolean).join(' · ')}
       </Box>
       <Typography component={level} sx={{ m: 0, fontSize: variant === 'page' ? 22 : 20, fontWeight: 600, lineHeight: 1.25 }}>
         {title}
       </Typography>
+      {!active && (
+        <Typography component="span" sx={{ fontSize: 13, color: COLORS.muted, lineHeight: 1.4 }}>
+          {goal.status === 'pending'
+            ? `An admin is reviewing ${reviewSubject(goal)}. You can log once it's approved.`
+            : `Not approved. ${goal.status_note ? `“${goal.status_note}” · ` : ''}${decisionAttribution(goal)}`}
+        </Typography>
+      )}
     </Box>
   );
 
@@ -439,7 +449,7 @@ export default function GoalDetail({
         {figures}
         {chart}
         {entriesSection}
-        {!readOnly && (
+        {!readOnly && active && (
           <Box
             sx={{
               position: 'fixed',
@@ -511,52 +521,11 @@ export default function GoalDetail({
           <GoalFormDialog
             open={editGoalOpen}
             onClose={() => setEditGoalOpen(false)}
-            goal={{
-              id: goal.id,
-              user_id: goal.user_id,
-              category_id: goal.category_id,
-              period_key: goal.period_key,
-              title: goal.title,
-              target_value: goal.target_value,
-              unit: goal.unit,
-              frequency_type: goal.frequency_type,
-              goal_type: goal.goal_type,
-              start_value: goal.start_value,
-              is_archived: false,
-              created_at: new Date().toISOString(),
-              updated_at: new Date().toISOString(),
-            }}
+            goal={toEditableGoal(goal)}
             userId={goal.user_id}
             periodKey={goal.period_key}
           />
-          <Dialog open={deleteGoalOpen} onClose={() => setDeleteGoalOpen(false)} maxWidth="xs">
-            <DialogTitle>Delete this goal?</DialogTitle>
-            <DialogContent>
-              <Typography variant="body2">The goal and all of its entries will be deleted. This can't be undone.</Typography>
-            </DialogContent>
-            <DialogActions sx={{ px: 3, pb: 2.5 }}>
-              <Button variant="outlined" onClick={() => setDeleteGoalOpen(false)}>
-                Cancel
-              </Button>
-              <Button
-                variant="contained"
-                color="error"
-                disabled={deleteGoal.isPending}
-                onClick={async () => {
-                  try {
-                    await deleteGoal.mutateAsync(goal.id);
-                    showToast({ message: 'Goal deleted', severity: 'info' });
-                    setDeleteGoalOpen(false);
-                    (onBack ?? onClose)?.();
-                  } catch {
-                    showToast({ message: 'Could not delete the goal.', severity: 'error' });
-                  }
-                }}
-              >
-                Delete
-              </Button>
-            </DialogActions>
-          </Dialog>
+          <DeleteGoalDialog open={deleteGoalOpen} goalId={goal.id} onClose={() => setDeleteGoalOpen(false)} onDeleted={() => (onBack ?? onClose)?.()} />
           <Dialog open={!!deleteEntryId} onClose={() => setDeleteEntryId(null)} maxWidth="xs">
             <DialogTitle>Delete this entry?</DialogTitle>
             <DialogContent>

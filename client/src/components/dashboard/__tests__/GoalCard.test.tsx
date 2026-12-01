@@ -25,6 +25,11 @@ function makeGoal(overrides: Partial<GoalWithProgress & { id: string }> = {}): G
     frequency_type: 'total',
     goal_type: 'accumulation',
     start_value: null,
+    status: 'active',
+    status_reason: null,
+    status_note: null,
+    status_decided_by: null,
+    status_decided_at: null,
     current_value: 2,
     expected_value: null,
     percentage: 50,
@@ -141,6 +146,121 @@ describe('GoalCard', () => {
     it('marks the selected card', () => {
       renderCard(makeGoal(), { selected: true, variant: 'desktop' });
       expect(screen.getByRole('button', { name: 'Read more books' })).toHaveAttribute('aria-pressed', 'true');
+    });
+  });
+
+  describe('waiting for approval', () => {
+    const waiting = (overrides: Partial<GoalWithProgress & { id: string }> = {}) =>
+      makeGoal({
+        title: 'Swim 40 laps',
+        unit: 'laps',
+        target_value: 40,
+        current_value: 0,
+        percentage: 0,
+        category: { id: 'c-swim', name: 'Swimming', units: [] },
+        status: 'pending',
+        status_reason: 'new_type',
+        ...overrides,
+      });
+
+    it('says which type is new and that an admin is reviewing it', () => {
+      renderCard(waiting());
+      expect(screen.getByText('Swimming · new type')).toBeInTheDocument();
+      expect(screen.getByText('Swim 40 laps')).toBeInTheDocument();
+      expect(screen.getByText('Waiting')).toBeInTheDocument();
+      expect(screen.getByText("An admin is reviewing Swimming. You can log once it's approved.")).toBeInTheDocument();
+    });
+
+    it('names the unit when only the unit is new', () => {
+      renderCard(waiting({ category: { id: 'c-read', name: 'Reading', units: [] }, unit: 'hizb', status_reason: 'new_unit' }));
+      expect(screen.getByText('Reading · hizb (new unit)')).toBeInTheDocument();
+      expect(screen.getByText("An admin is reviewing hizb. You can log once it's approved.")).toBeInTheDocument();
+    });
+
+    it('locks logging: the Log button is disabled and there is no other Log', async () => {
+      renderCard(waiting());
+      const log = screen.getByRole('button', { name: 'Logging opens after approval' });
+      expect(log).toBeDisabled();
+
+      expect(screen.queryByTestId('progress-log-dialog')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /log progress/i })).not.toBeInTheDocument();
+    });
+
+    it('shows no pace figures or tick', () => {
+      renderCard(waiting({ expected_value: 5, on_track: false }));
+      expect(screen.queryByTitle('Where you should be today')).not.toBeInTheDocument();
+      expect(screen.queryByText(/behind pace/)).not.toBeInTheDocument();
+      expect(screen.queryByText('Nothing logged today')).not.toBeInTheDocument();
+    });
+
+    it('still opens the goal', async () => {
+      const { onOpen } = renderCard(waiting());
+      await userEvent.click(screen.getByRole('button', { name: /Swim 40 laps/ }));
+      expect(onOpen).toHaveBeenCalledWith('goal-1');
+    });
+
+    it('uses the longer pill on desktop', () => {
+      renderCard(waiting(), { variant: 'desktop' });
+      expect(screen.getByText('Waiting for approval')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Logging opens after approval' })).toBeDisabled();
+    });
+  });
+
+  describe('not approved', () => {
+    const rejected = (overrides: Partial<GoalWithProgress & { id: string }> = {}) =>
+      makeGoal({
+        title: 'Read 4 books',
+        unit: 'books',
+        category: { id: 'c-read', name: 'Reading', units: [] },
+        status: 'rejected',
+        status_reason: 'new_unit',
+        status_note: 'Books vary too much in length to convert to pages. Could you track pages instead?',
+        status_decided_by: 'Omar',
+        status_decided_at: new Date().toISOString(),
+        ...overrides,
+      });
+
+    it('shows the pill, what was refused and the admin\'s note with who said it', () => {
+      renderCard(rejected());
+      expect(screen.getByText('Reading · books (new unit)')).toBeInTheDocument();
+      expect(screen.getByText('Not approved')).toBeInTheDocument();
+      expect(screen.getByText(/Books vary too much in length/)).toBeInTheDocument();
+      expect(screen.getByText('Omar, admin · today')).toBeInTheDocument();
+    });
+
+    it('says so when there is no note', () => {
+      renderCard(rejected({ status_note: null }));
+      expect(screen.getByText("Omar, admin didn't approve this.")).toBeInTheDocument();
+      expect(document.querySelector('blockquote')).toBeNull();
+    });
+
+    it('offers Move to a type and Delete goal on a phone', async () => {
+      const onMove = vi.fn();
+      const onDelete = vi.fn();
+      const { onOpen } = renderCard(rejected(), { onMove, onDelete });
+      await userEvent.click(screen.getByRole('button', { name: 'Move to a type' }));
+      expect(onMove).toHaveBeenCalledWith('goal-1');
+      await userEvent.click(screen.getByRole('button', { name: 'Delete goal' }));
+      expect(onDelete).toHaveBeenCalledWith('goal-1');
+      expect(onOpen).not.toHaveBeenCalled();
+    });
+
+    it('has no Log button, pace or figures', () => {
+      renderCard(rejected());
+      expect(screen.queryByRole('button', { name: /log/i })).not.toBeInTheDocument();
+      expect(screen.queryByTitle('Where you should be today')).not.toBeInTheDocument();
+    });
+
+    it('on desktop leaves Move and Delete to the side panel', () => {
+      renderCard(rejected(), { variant: 'desktop', selected: true });
+      expect(screen.getByText('Choose an approved type to keep this goal, or delete it.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Move to a type' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Delete goal' })).not.toBeInTheDocument();
+    });
+
+    it('hides Move and Delete from someone else looking at the goal', () => {
+      renderCard(rejected(), { readOnly: true, onMove: vi.fn(), onDelete: vi.fn() });
+      expect(screen.queryByRole('button', { name: 'Move to a type' })).not.toBeInTheDocument();
     });
   });
 });

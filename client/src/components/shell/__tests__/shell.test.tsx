@@ -8,11 +8,15 @@ import type { User } from '../../../types';
 const signOut = vi.fn();
 let currentUser: Partial<User> = { id: 'u1', display_name: 'Alice', avatar_color: '#2F6B5A', role: 'member' };
 let pendingRequests: { id: string }[] = [];
+let typeRequests: { types: unknown[]; units: unknown[] } = { types: [], units: [] };
 const useJoinRequests = vi.fn((enabled: boolean) => ({ data: enabled ? { requests: pendingRequests, unclaimed_profiles: [] } : undefined }));
 
 vi.mock('../../../hooks/useSignOut', () => ({ useSignOut: () => signOut }));
 vi.mock('../../../context/UserContext', () => ({
   useUserContext: () => ({ selectedUser: currentUser as User }),
+}));
+vi.mock('../../../hooks/useCategories', () => ({
+  useGoalTypeRequests: (enabled: boolean) => ({ data: enabled ? typeRequests : undefined }),
 }));
 vi.mock('../../../hooks/useGroups', () => ({
   useCurrentGroup: () => ({ data: { id: 'g1', name: 'The Huqs', members: [] } }),
@@ -27,6 +31,7 @@ beforeEach(() => {
   useJoinRequests.mockClear();
   currentUser = { id: 'u1', display_name: 'Alice', avatar_color: '#2F6B5A', role: 'member' };
   pendingRequests = [];
+  typeRequests = { types: [], units: [] };
 });
 
 describe('ProfileSheet', () => {
@@ -105,6 +110,20 @@ describe('SideNav', () => {
     renderNav();
     expect(screen.getByRole('link', { name: /Manage group/ })).toBeInTheDocument();
     expect(screen.getByLabelText('2 pending')).toBeInTheDocument();
+  });
+
+  it('counts goal type and unit requests with the join requests in the badge', () => {
+    currentUser = { ...currentUser, role: 'admin' };
+    pendingRequests = [{ id: 'r1' }];
+    typeRequests = { types: [{ id: 't1' }], units: [{ id: 'u1' }, { id: 'u2' }] };
+    renderNav();
+    expect(screen.getByLabelText('4 pending')).toBeInTheDocument();
+  });
+
+  it('shows members no badge', () => {
+    typeRequests = { types: [{ id: 't1' }], units: [] };
+    renderNav();
+    expect(screen.queryByLabelText(/pending/)).not.toBeInTheDocument();
   });
 
   it('signs out from the footer', async () => {

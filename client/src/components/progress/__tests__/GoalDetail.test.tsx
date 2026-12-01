@@ -65,6 +65,11 @@ function makeGoal(overrides: Partial<GoalWithProgress> = {}): GoalWithProgress &
     frequency_type: 'total',
     goal_type: 'accumulation',
     start_value: null,
+    status: 'active',
+    status_reason: null,
+    status_note: null,
+    status_decided_by: null,
+    status_decided_at: null,
     current_value: 182,
     expected_value: 170,
     percentage: 60.67,
@@ -147,6 +152,22 @@ describe('GoalDetail', () => {
     expect(screen.getByTestId('goal-form')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Delete goal' }));
     expect(screen.getByText('Delete this goal?')).toBeInTheDocument();
+  });
+
+  it('hides logging and editing for a goal waiting on approval, but still allows deleting it', () => {
+    renderDetail({ goal: makeGoal({ status: 'pending', status_reason: 'new_type' }) });
+    expect(screen.getByText(/An admin is reviewing Quran/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Log pages' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit goal' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete goal' })).toBeInTheDocument();
+  });
+
+  it('hides logging for a goal that was not approved, and shows the admin’s note', () => {
+    renderDetail({
+      goal: makeGoal({ status: 'rejected', status_reason: 'new_unit', status_note: 'Track pages instead', status_decided_by: 'Omar', status_decided_at: new Date().toISOString() }),
+    });
+    expect(screen.queryByRole('button', { name: 'Log pages' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Not approved\. “Track pages instead” · Omar, admin · today/)).toBeInTheDocument();
   });
 
   it('goes back and opens the log sheet on the full-screen page', async () => {

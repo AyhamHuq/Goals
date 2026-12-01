@@ -8,6 +8,7 @@ import PersonalDashboard from './components/dashboard/PersonalDashboard';
 import GroupDashboard from './components/dashboard/GroupDashboard';
 import HistoryView from './components/history/HistoryView';
 import MembersPage from './components/groups/MembersPage';
+import GoalTypeReviewPage from './components/goalTypes/GoalTypeReviewPage';
 import { useUserContext } from './context/UserContext';
 import { CircularProgress, Box } from '@mui/material';
 import { isAdminHostname } from './utils/adminHost';
@@ -124,6 +125,7 @@ function MainApp() {
         <Route path="/group" element={<GroupDashboard />} />
         <Route path="/history" element={<HistoryView />} />
         <Route path="/members" element={<MembersPage />} />
+        <Route path="/members/types/:kind/:id" element={<GoalTypeReviewPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

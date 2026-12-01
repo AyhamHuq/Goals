@@ -11,6 +11,9 @@ import GoalCard from './GoalCard';
 import WeekStrip from './WeekStrip';
 import { MonthSummaryCard, MonthSummaryTiles } from './MonthSummary';
 import GoalDetail from '../progress/GoalDetail';
+import DeleteGoalDialog from '../goals/DeleteGoalDialog';
+import { MoveGoalPanel, MoveSuggestionCard } from '../goals/MoveGoal';
+import { isActive } from '../../utils/goalStatus';
 import Celebration from '../shared/Celebration';
 import { InitialAvatar } from '../shared/ui';
 import { CheckIcon, PlusIcon } from '../shell/icons';
@@ -74,6 +77,8 @@ export default function PersonalDashboard() {
   const shell = useShell();
   const [searchParams, setSearchParams] = useSearchParams();
   const [celebrating, setCelebrating] = useState(false);
+  const [movingId, setMovingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const markComplete = useMarkDayComplete();
   const unmarkComplete = useUnmarkDayComplete();
 
@@ -171,14 +176,18 @@ export default function PersonalDashboard() {
       ) : (
         <>
           {goals.map((goal) => (
-            <GoalCard
-              key={goal.id}
-              goal={goal}
-              onOpen={openGoal}
-              isToday={isToday}
-              variant={isDesktop ? 'desktop' : 'mobile'}
-              selected={isDesktop && detailGoal?.id === goal.id}
-            />
+            <React.Fragment key={goal.id}>
+              <GoalCard
+                goal={goal}
+                onOpen={openGoal}
+                isToday={isToday}
+                variant={isDesktop ? 'desktop' : 'mobile'}
+                selected={isDesktop && detailGoal?.id === goal.id}
+                onMove={(id) => setMovingId((current) => (current === id ? null : id))}
+                onDelete={setDeletingId}
+              />
+              {!isDesktop && goal.status === 'rejected' && movingId === goal.id && <MoveSuggestionCard goal={goal} />}
+            </React.Fragment>
           ))}
           <Typography sx={{ mx: 0.5, mt: 0.5, fontSize: 12, color: COLORS.muted, display: 'flex', alignItems: 'center', gap: 1 }}>
             <Box component="span" sx={{ display: 'inline-block', width: 2, height: 14, bgcolor: COLORS.ink, borderRadius: 1 }} />
@@ -189,7 +198,9 @@ export default function PersonalDashboard() {
     </Box>
   );
 
-  const showCloseOut = !isLoading && goals.length > 0 && !!selectedUser;
+  const deleteDialog = deletingId && <DeleteGoalDialog open goalId={deletingId} onClose={() => setDeletingId(null)} onDeleted={() => setMovingId(null)} />;
+  const hasActiveGoals = goals.some(isActive);
+  const showCloseOut = !isLoading && hasActiveGoals && !!selectedUser;
   const closeOut = (
     <CloseOutButton weekday={weekday} done={dayCompleted} busy={closeOutBusy} onToggle={toggleDone} fullWidth={!isDesktop} />
   );
@@ -198,6 +209,7 @@ export default function PersonalDashboard() {
     return (
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
         <Celebration trigger={celebrating} />
+        {deleteDialog}
         <Box component="header" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 2 }}>
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
             <Typography component="span" sx={{ fontSize: 14, fontWeight: 600, color: COLORS.muted }}>
@@ -219,13 +231,17 @@ export default function PersonalDashboard() {
           </Box>
         </Box>
 
-        {data && goals.length > 0 && <MonthSummaryTiles data={data} />}
+        {data && hasActiveGoals && <MonthSummaryTiles data={data} />}
 
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 3, alignItems: 'flex-start' }}>
           <Box sx={{ flex: '3 1 440px', minWidth: 0 }}>{goalList}</Box>
           {detailGoal && data && (
             <Box sx={{ flex: '2 1 360px', minWidth: 0 }}>
-              <GoalDetail goal={detailGoal} variant="panel" daysElapsed={data.days_elapsed} selectedDay={selectedDay} />
+              {detailGoal.status === 'rejected' ? (
+                <MoveGoalPanel key={detailGoal.id} goal={detailGoal} />
+              ) : (
+                <GoalDetail goal={detailGoal} variant="panel" daysElapsed={data.days_elapsed} selectedDay={selectedDay} />
+              )}
             </Box>
           )}
         </Box>
@@ -236,6 +252,7 @@ export default function PersonalDashboard() {
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, pb: showCloseOut ? '84px' : 0 }}>
       <Celebration trigger={celebrating} />
+      {deleteDialog}
       <Box component="header" sx={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 1.5, pt: 1.5 }}>
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
           <Typography component="span" sx={{ fontSize: 13, fontWeight: 600, color: COLORS.muted, letterSpacing: '0.02em' }}>
@@ -268,7 +285,7 @@ export default function PersonalDashboard() {
       </Box>
 
       {weekStrip}
-      {data && goals.length > 0 && <MonthSummaryCard data={data} />}
+      {data && hasActiveGoals && <MonthSummaryCard data={data} />}
       {goalList}
 
       {showCloseOut && (

@@ -1,5 +1,5 @@
 import React from 'react';
-import { COLORS } from '../../theme/tokens';
+import { COLORS, TYPE_TINTS } from '../../theme/tokens';
 
 // Line icons from the redesign canvas. They draw in currentColor and are decorative
 // (aria-hidden): the control around them carries the accessible name.
@@ -160,6 +160,78 @@ export const GoogleIcon = (p: IconProps) => (
     <path d="M6.3 13.9a6 6 0 0 1 0-3.8" />
   </Svg>
 );
+
+export const ClockIcon = (p: IconProps) => (
+  <Svg strokeWidth={2.2} {...p}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 7.5V12l3 2" />
+  </Svg>
+);
+
+export const InfoIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 11v5M12 8v.5" />
+  </Svg>
+);
+
+export const LockIcon = (p: IconProps) => (
+  <Svg strokeWidth={2.2} {...p}>
+    <rect x="5" y="11" width="14" height="9" rx="2" />
+    <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+  </Svg>
+);
+
+/** Goal type icon keys (categories.icon) and the line each one draws, from the redesign canvas. */
+export const TYPE_ICONS: Record<string, { label: string; d: string }> = {
+  book: { label: 'Book', d: 'M4 5h6a2 2 0 0 1 2 2v12a2 2 0 0 0-2-2H4zM20 5h-6a2 2 0 0 0-2 2v12a2 2 0 0 1 2-2h6z' },
+  pulse: { label: 'Activity', d: 'M3 12h4l3-7 4 14 3-7h4' },
+  speech: { label: 'Speech', d: 'M4 5h16v10H9l-5 4z' },
+  scale: { label: 'Scale', d: 'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM9 10a4 4 0 0 1 6 0l-3 2' },
+  case: { label: 'Briefcase', d: 'M3 8h18v12H3zM9 8V5h6v3' },
+  bookmark: { label: 'Bookmark', d: 'M6 4h12v16l-6-4-6 4z' },
+  leaf: { label: 'Leaf', d: 'M5 19C5 11 11 5 19 5c0 8-6 14-14 14zM5 19l7-7' },
+  wave: { label: 'Waves', d: 'M3 10c3-3 6 3 9 0s6 3 9 0M3 16c3-3 6 3 9 0s6 3 9 0' },
+  star: { label: 'Star', d: 'M12 4l2.5 5 5.5.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.5-.8z' },
+  heart: { label: 'Heart', d: 'M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z' },
+  cap: { label: 'Cap', d: 'M2 9l10-4 10 4-10 4zM6 11v5c0 1.2 2.7 2.5 6 2.5s6-1.3 6-2.5v-5' },
+};
+
+/** Icon keys in the order the picker lists them. */
+export const TYPE_ICON_KEYS = Object.keys(TYPE_ICONS);
+
+/** The line icon for a goal type's icon key (star when unknown). Decorative. */
+export function TypeIcon({ icon, size = 20 }: { icon: string | null | undefined; size?: number }) {
+  const def = (icon && TYPE_ICONS[icon]) || TYPE_ICONS.star;
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      <path d={def.d} />
+    </svg>
+  );
+}
+
+/** A goal type's icon on its tinted rounded square. */
+export function TypeBadge({ icon, size = 36 }: { icon: string | null | undefined; size?: number }) {
+  const tint = (icon && TYPE_TINTS[icon]) || TYPE_TINTS.star;
+  return (
+    <span
+      aria-hidden="true"
+      style={{
+        width: size,
+        height: size,
+        flexShrink: 0,
+        borderRadius: Math.round(size / 3),
+        background: tint.tint,
+        color: tint.ink,
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      <TypeIcon icon={icon} size={Math.round(size * 0.55)} />
+    </span>
+  );
+}
 
 /** The app mark: a progress bar with a pace tick, in a white rounded tile. */
 export function LogoMark({ size = 36 }: { size?: number }) {

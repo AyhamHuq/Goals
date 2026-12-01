@@ -38,7 +38,8 @@ Goals/
 │   │   ├── components/
 │   │   │   ├── shell/       # SideNav (desktop), BottomTabs (phone), ProfileSheet, icons
 │   │   │   ├── dashboard/   # PersonalDashboard (Today), GroupDashboard (Family), GoalCard, WeekStrip, MonthSummary, ChallengeCard
-│   │   │   ├── goals/       # GoalFormDialog
+│   │   │   ├── goals/       # GoalFormDialog (pick / details / propose), GoalTypeEditor, UnitRateRow, MoveGoal
+│   │   │   ├── goalTypes/   # GoalTypesTab, GoalTypeReviewPage (admin review of proposed types and units)
 │   │   │   ├── progress/    # GoalDetail, ProgressLogDialog, QuickLogButton
 │   │   │   ├── history/     # HistoryView, ArchivedMonthDetail
 │   │   │   ├── shared/      # BottomSheet, PaceChart, ui (PaceBar, SegmentedControl, InitialAvatar…)
@@ -119,6 +120,7 @@ Sign-in is built on [Better Auth](https://www.better-auth.com) (free, self-hoste
 #### Groups and invites
 
 - **Create a group**: sign up, choose *Create a group*, give it a name and your display name. You become its admin and the group starts with a few default categories.
+- **Goal types**: when you create a goal you pick one of your group's types (each with its units), or propose a new type or a new unit. Members' proposals wait for an admin: the goal shows on Today as "Waiting" and can't be logged until it's approved. Admins review them under **Manage group → Goal types** (fix the name, icon or rates, then approve, or don't approve with a note). A goal that isn't approved stays on Today as "Not approved" until you move it to an approved type or delete it.
 - **Invite people**: on desktop, **Manage group** in the sidebar; on a phone, tap your avatar on Today → **Members**. Admins see an invite link (`<your-site>/join/<code>`) with **Copy** and **Share** buttons. **New link** replaces the code; the old link stops working.
 - **Join**: the invitee opens the link (it shows which group invited them), signs in or creates an account (or chooses *Join with an invite code* and types the code), enters their name and sends a request. Admins get a push notification, and the invitee sees "Waiting for <group> to approve you" until someone decides.
 - **Approve**: on the Members page an admin chooses **Approve as new member**, **Approve & link to existing profile** (for someone who already has a profile with history but signed up without their claim link: pick their old, not-yet-signed-in profile) or **Reject**.

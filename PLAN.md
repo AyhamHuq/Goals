@@ -70,18 +70,21 @@ App (ErrorBoundary, ToastProvider)
 ├── OnboardingScreen (signed in, no group yet: create a group or join with an invite code) — at "/"; PendingApprovalScreen once a join request is sent
 ├── JoinPage (/join/:code invite link, any auth state)
 ├── Layout (global GoalFormDialog, NotificationSettings, ProfileSheet)
-│   ├── SideNav (desktop ≥ 900px: Today / Family / History, Manage group with pending count, Reminders, user + Sign out)
-│   ├── BottomTabs (phones: Today / Family / History; hidden on full-screen goal detail and Members)
+│   ├── SideNav (desktop ≥ 900px: Today / Family / History, Manage group with the pending join-request + goal-type-request count, Reminders, user + Sign out)
+│   ├── BottomTabs (phones: Today / Family / History; hidden on full-screen goal detail, Members and the goal type review)
 │   └── MainContent
 │       ├── PersonalDashboard = Today (/dashboard)
 │       │   ├── WeekStrip (pick a day, previous/next week, closed-out dots)
 │       │   ├── MonthSummaryCard (phone) / MonthSummaryTiles (desktop)
-│       │   ├── GoalCard (pace bar with today's tick, delta copy, + Log → ProgressLogDialog)
+│       │   ├── GoalCard (pace bar with today's tick, delta copy, + Log → ProgressLogDialog; waiting variant: dashed amber, striped track, Log locked; not-approved variant: the admin's note, Move to a type / Delete goal)
+│       │   ├── MoveSuggestionCard (phone) / MoveGoalPanel (desktop detail slot): move a not-approved goal to an approved type
 │       │   ├── GoalDetail (?goal=<id>: full screen on phones, side panel on desktop; PaceChart, unit toggle, entries, cheers, edit/delete)
 │       │   └── Close out <weekday> (daily completion, tap to undo)
 │       ├── GroupDashboard = Family (/group: ChallengeCard, People / By goal type, read-only GoalDetail sheet)
 │       ├── HistoryView (/history: month list + ArchivedMonthDetail with closed-out calendar and final results)
-│       └── MembersPage (/members: join requests, invite link, members list / table)
+│       ├── MembersPage (/members: admins get Members | Goal types tabs; join requests, invite link, members list / table)
+│       │   └── GoalTypesTab (waiting list + review panel + Approved types table with Edit; phone: lists linking to the review page)
+│       └── GoalTypeReviewPage (/members/types/:kind/:id, phones: "Goal type requests · i of N", editor, Next request, Don't approve / Approve)
 ```
 
 Phone-first with a real desktop layout: below MUI `md` (900px) a centred column (max 560px) with bottom tabs; from `md` up a sidebar. `BottomSheet` is a bottom drawer on phones and a dialog on desktop. Light-only (dark mode was dropped with the redesign).
@@ -105,7 +108,8 @@ Goals/
 │   │   ├── components/
 │   │   │   ├── shell/          (SideNav, BottomTabs, ProfileSheet, icons, useShell / useIsDesktop)
 │   │   │   ├── dashboard/      (PersonalDashboard, GroupDashboard, GoalCard, WeekStrip, MonthSummary, ChallengeCard)
-│   │   │   ├── goals/          (GoalFormDialog)
+│   │   │   ├── goals/          (GoalFormDialog, GoalDetailsFields, ProposeTypeForm, GoalTypeEditor, UnitRateRow, MoveGoal, DeleteGoalDialog, typeDraft / goalFormState helpers)
+│   │   │   ├── goalTypes/      (GoalTypesTab, GoalTypeReviewPage, RequestReviewBody, useRequestReview, requests helpers)
 │   │   │   ├── progress/       (GoalDetail, ProgressLogDialog, QuickLogButton)
 │   │   │   ├── history/        (HistoryView, ArchivedMonthDetail)
 │   │   │   ├── shared/         (BottomSheet, PaceChart, Celebration, ui: PaceBar, SegmentedControl, InitialAvatar, Pill, Figure)

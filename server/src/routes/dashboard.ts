@@ -13,7 +13,8 @@ router.get('/personal', async (req: Request, res: Response, next: NextFunction):
       res.status(400).json({ error: 'period_key query parameter is required' });
       return;
     }
-    const userId = await resolveReadableUserId(memberOf(req), req.query.user_id);
+    const me = memberOf(req);
+    const userId = await resolveReadableUserId(me, req.query.user_id);
     if (!userId) {
       res.status(404).json({ error: 'User not found' });
       return;
@@ -21,7 +22,8 @@ router.get('/personal', async (req: Request, res: Response, next: NextFunction):
     const refDate = typeof req.query.reference_date === 'string'
       ? new Date(req.query.reference_date + 'T00:00:00Z')
       : undefined;
-    const data = await getPersonalDashboard(userId, period_key, refDate);
+    // Goals waiting for (or refused) approval are private to their owner
+    const data = await getPersonalDashboard(userId, period_key, refDate, { activeOnly: userId !== me.id });
     res.json(data);
   } catch (err) {
     next(err);

@@ -793,6 +793,30 @@ export async function rejectUnit(
 
 // ── Using a type for a goal ────────────────────────────────────────────────
 
+/**
+ * Can an entry for a goal in `goalUnit` be logged in `loggedUnit`? Yes for the goal's own unit
+ * (any case), and for another approved unit of the same type when both units have a rate.
+ */
+export async function canLogInUnit(
+  categoryId: string | null,
+  goalUnit: string,
+  loggedUnit: string,
+): Promise<boolean> {
+  const goalKey = goalUnit.toLowerCase();
+  const loggedKey = loggedUnit.toLowerCase();
+  if (goalKey === loggedKey) return true;
+  if (!categoryId) return false;
+
+  const { rows } = await pool.query<{ name: string; to_base: string | null }>(
+    `SELECT name, to_base FROM category_units
+     WHERE category_id = $1 AND status = 'approved' AND lower(name) = ANY($2)`,
+    [categoryId, [goalKey, loggedKey]],
+  );
+  const convertible = (key: string) =>
+    rows.some((r) => r.name.toLowerCase() === key && r.to_base !== null);
+  return convertible(goalKey) && convertible(loggedKey);
+}
+
 export type ResolveGoalTypeResult =
   | {
       status: 'ok';

@@ -4,6 +4,7 @@ import { pool } from '../db/pool';
 import { validate } from '../middleware/validate';
 import { memberOf } from '../middleware/requireAuth';
 import { goalInMyGroup } from '../services/accessService';
+import { canLogInUnit } from '../services/goalTypeService';
 
 const router = Router();
 
@@ -57,16 +58,37 @@ router.post(
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { goal_id, value, logged_for, note, logged_unit, logged_value } = req.body as z.infer<typeof createProgressSchema>;
+      const me = memberOf(req);
+
+      const { rows: goals } = await pool.query(
+        'SELECT g.status, g.unit, g.category_id FROM goals g WHERE g.id = $1 AND g.user_id = $2',
+        [goal_id, me.id],
+      );
+      if (goals.length === 0) {
+        res.status(404).json({ error: 'Goal not found' });
+        return;
+      }
+      // A goal waiting for approval (or refused) cannot be logged
+      if (goals[0].status !== 'active') {
+        res.status(409).json({ error: 'goal_not_active' });
+        return;
+      }
+      if (logged_unit && !(await canLogInUnit(goals[0].category_id, goals[0].unit, logged_unit))) {
+        res.status(400).json({ error: 'Unit cannot be converted for this goal type' });
+        return;
+      }
+
       const result = await pool.query(
         `INSERT INTO progress_entries (goal_id, value, logged_for, note, logged_unit, logged_value)
          SELECT g.id, $2::numeric, $3::date, $4::varchar, $5::varchar, $6::numeric
          FROM goals g
-         WHERE g.id = $1 AND g.user_id = $7
+         WHERE g.id = $1 AND g.user_id = $7 AND g.status = 'active'
          RETURNING *`,
-        [goal_id, value, logged_for, note ?? null, logged_unit ?? null, logged_value ?? null, memberOf(req).id],
+        [goal_id, value, logged_for, note ?? null, logged_unit ?? null, logged_value ?? null, me.id],
       );
       if (result.rows.length === 0) {
-        res.status(404).json({ error: 'Goal not found' });
+        // Gone or deactivated since the check above
+        res.status(409).json({ error: 'goal_not_active' });
         return;
       }
       res.status(201).json(result.rows[0]);

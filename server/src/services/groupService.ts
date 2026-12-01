@@ -65,8 +65,10 @@ export async function createGroup(
 
         const { color, sortOrder } = nextSlot(0);
         const { rows: members } = await client.query<User>(
-          `INSERT INTO users (group_id, display_name, avatar_color, sort_order, role, auth_user_id)
-           VALUES ($1, $2, $3, $4, 'admin', $5) RETURNING *`,
+          `INSERT INTO users (group_id, display_name, avatar_color, sort_order, role, auth_user_id,
+                              push_reminders_enabled, reminder_hour)
+           SELECT $1, $2, $3, $4, 'admin', $5, g.reminder_default_enabled, g.reminder_default_hour
+           FROM groups g WHERE g.id = $1 RETURNING *`,
           [group.id, displayName, color, sortOrder, authUserId],
         );
         const member = members[0];
@@ -192,13 +194,15 @@ export interface GroupDetail {
   id: string;
   name: string;
   members: GroupMember[];
+  /** Whether the 9 PM "day is about to close" reminder is on (members see it in My reminders). */
+  closeout_reminder_enabled: boolean;
   /** Only present for admins. */
   invite_code?: string;
 }
 
 export async function getGroupDetail(member: MemberContext): Promise<GroupDetail | null> {
-  const { rows: groups } = await pool.query<{ id: string; name: string; invite_code: string }>(
-    'SELECT id, name, invite_code FROM groups WHERE id = $1',
+  const { rows: groups } = await pool.query<{ id: string; name: string; invite_code: string; closeout_reminder_enabled: boolean }>(
+    'SELECT id, name, invite_code, closeout_reminder_enabled FROM groups WHERE id = $1',
     [member.group_id],
   );
   const group = groups[0];
@@ -209,7 +213,12 @@ export async function getGroupDetail(member: MemberContext): Promise<GroupDetail
      FROM users WHERE group_id = $1 ORDER BY sort_order ASC, display_name ASC`,
     [member.group_id],
   );
-  const detail: GroupDetail = { id: group.id, name: group.name, members };
+  const detail: GroupDetail = {
+    id: group.id,
+    name: group.name,
+    members,
+    closeout_reminder_enabled: group.closeout_reminder_enabled === true,
+  };
   if (member.role === 'admin') detail.invite_code = group.invite_code;
   return detail;
 }
@@ -308,8 +317,10 @@ export async function approveJoinRequest(
         );
         const { color, sortOrder } = nextSlot(counts[0].count);
         const { rows } = await client.query<User>(
-          `INSERT INTO users (group_id, display_name, avatar_color, sort_order, role, auth_user_id)
-           VALUES ($1, $2, $3, $4, 'member', $5) RETURNING *`,
+          `INSERT INTO users (group_id, display_name, avatar_color, sort_order, role, auth_user_id,
+                              push_reminders_enabled, reminder_hour)
+           SELECT $1, $2, $3, $4, 'member', $5, g.reminder_default_enabled, g.reminder_default_hour
+           FROM groups g WHERE g.id = $1 RETURNING *`,
           [admin.group_id, request.display_name, color, sortOrder, request.auth_user_id],
         );
         member = rows[0];

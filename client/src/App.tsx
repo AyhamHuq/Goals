@@ -7,56 +7,16 @@ import Layout from './components/Layout';
 import PersonalDashboard from './components/dashboard/PersonalDashboard';
 import GroupDashboard from './components/dashboard/GroupDashboard';
 import HistoryView from './components/history/HistoryView';
-import MembersPage from './components/groups/MembersPage';
+import ManagePage from './components/manage/ManagePage';
 import GoalTypeReviewPage from './components/goalTypes/GoalTypeReviewPage';
 import { useUserContext } from './context/UserContext';
 import { CircularProgress, Box } from '@mui/material';
-import { isAdminHostname } from './utils/adminHost';
 import { recallInviteCode } from './utils/pendingInvite';
-
-// Admin pages (lazy-loaded, only bundled when accessed)
-const AdminAuthGate = lazy(() => import('./components/admin/AdminAuthGate'));
-const AdminLayout = lazy(() => import('./components/admin/AdminLayout'));
-const AdminOverview = lazy(() => import('./components/admin/AdminOverview'));
-const AdminUsers = lazy(() => import('./components/admin/AdminUsers'));
-const AdminUserDetail = lazy(() => import('./components/admin/AdminUserDetail'));
-const AdminGoalDetail = lazy(() => import('./components/admin/AdminGoalDetail'));
-const AdminEngagement = lazy(() => import('./components/admin/AdminEngagement'));
-const AdminNotifications = lazy(() => import('./components/admin/AdminNotifications'));
-const AdminExport = lazy(() => import('./components/admin/AdminExport'));
-const AdminChallenges = lazy(() => import('./components/admin/AdminChallenges'));
-const AdminGroups = lazy(() => import('./components/admin/AdminGroups'));
 
 // Auth screens pull in the Better Auth client, so keep them out of the main bundle
 const ClaimPage = lazy(() => import('./components/auth/ClaimPage'));
 const JoinPage = lazy(() => import('./components/groups/JoinPage'));
 const ResetPasswordPage = lazy(() => import('./components/auth/ResetPasswordPage'));
-
-const isAdminSubdomain = isAdminHostname(window.location.hostname);
-
-function AdminApp() {
-  return (
-    <Suspense fallback={<PageLoader />}>
-      <AdminAuthGate>
-        <Routes>
-          <Route element={<AdminLayout />}>
-            <Route path="/" element={<Navigate to="/overview" replace />} />
-            <Route path="/overview" element={<AdminOverview />} />
-            <Route path="/groups" element={<AdminGroups />} />
-            <Route path="/users" element={<AdminUsers />} />
-            <Route path="/users/:id" element={<AdminUserDetail />} />
-            <Route path="/goals/:id" element={<AdminGoalDetail />} />
-            <Route path="/engagement" element={<AdminEngagement />} />
-            <Route path="/notifications" element={<AdminNotifications />} />
-            <Route path="/challenges" element={<AdminChallenges />} />
-            <Route path="/export" element={<AdminExport />} />
-            <Route path="*" element={<Navigate to="/overview" replace />} />
-          </Route>
-        </Routes>
-      </AdminAuthGate>
-    </Suspense>
-  );
-}
 
 /**
  * What "/" shows depends on who is signed in: the sign-in screen, onboarding (a login that is
@@ -85,7 +45,7 @@ function RequireUser({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-function MainApp() {
+function App() {
   return (
     <Routes>
       <Route path="/" element={<Home />} />
@@ -124,7 +84,8 @@ function MainApp() {
         <Route path="/dashboard" element={<PersonalDashboard />} />
         <Route path="/group" element={<GroupDashboard />} />
         <Route path="/history" element={<HistoryView />} />
-        <Route path="/members" element={<MembersPage />} />
+        <Route path="/members" element={<ManagePage />} />
+        <Route path="/members/:section" element={<ManagePage />} />
         <Route path="/members/types/:kind/:id" element={<GoalTypeReviewPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
@@ -138,10 +99,6 @@ function PageLoader() {
       <CircularProgress />
     </Box>
   );
-}
-
-function App() {
-  return isAdminSubdomain ? <AdminApp /> : <MainApp />;
 }
 
 export default App;

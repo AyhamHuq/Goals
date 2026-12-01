@@ -14,6 +14,8 @@ export interface GroupDetail {
   id: string;
   name: string;
   members: GroupMember[];
+  /** Whether the 9 PM "day is about to close" reminder is on for the group. */
+  closeout_reminder_enabled: boolean;
   /** Only sent to group admins. */
   invite_code?: string;
 }

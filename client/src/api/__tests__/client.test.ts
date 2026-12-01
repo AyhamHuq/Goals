@@ -47,8 +47,8 @@ describe('apiClient 401 interceptor', () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
-  it.each(['/me', '/auth-config', '/claims/tok', '/admin/check', '/admin/overview'])(
-    'does not react to a 401 from %s (no redirect loops, admin keeps its own PIN flow)',
+  it.each(['/me', '/auth-config', '/claims/tok'])(
+    'does not react to a 401 from %s (no redirect loops)',
     async (path) => {
       failWith(401);
       await expect(apiClient.get(path)).rejects.toBeTruthy();

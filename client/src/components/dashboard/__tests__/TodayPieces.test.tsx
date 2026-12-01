@@ -65,6 +65,8 @@ function dashboard(overrides: Partial<PersonalDashboardResponse> = {}): Personal
       gift_card_amount: '25',
       leader_id: 'u2',
       leader_name: 'Layla',
+      leader_set_by_name: null,
+      leader_set_at: null,
     },
     ...overrides,
   };
@@ -194,6 +196,13 @@ describe('ChallengeCard', () => {
     expect(screen.getByText('$25 Bookshop gift card')).toBeInTheDocument();
     expect(screen.getByText('6')).toBeInTheDocument();
     expect(screen.getByText(/Layla is leading/)).toBeInTheDocument();
+  });
+
+  it('says who picked the leader and what they weighed', () => {
+    render(<ChallengeCard challenge={{ ...challenge, leader_set_by_name: 'Omar' }} currentUserId="u1" />);
+    expect(
+      screen.getByText(/Layla is leading, picked by Omar for consistency, goal difficulty and progress\./),
+    ).toBeInTheDocument();
   });
 
   it('tells the leader it is them', () => {

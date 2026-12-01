@@ -3,6 +3,8 @@ import { User } from '../types';
 
 export interface UserPreferences {
   push_reminders_enabled?: boolean;
+  /** Hour of the day (0-23) for the daily reminder */
+  reminder_hour?: number;
 }
 
 export async function getUsers(): Promise<User[]> {

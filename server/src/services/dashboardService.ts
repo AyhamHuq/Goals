@@ -105,6 +105,9 @@ export interface ActiveChallengeInfo {
   gift_card_amount: string | null;
   leader_id: string | null;
   leader_name: string | null;
+  /** Who picked the leader and when; null until the admin has picked one */
+  leader_set_by_name: string | null;
+  leader_set_at: string | null;
 }
 
 export interface PersonalDashboardResponse {
@@ -299,6 +302,8 @@ export async function getPersonalDashboard(
         gift_card_amount: activeChallenge.gift_card_amount,
         leader_id: activeChallenge.leader_id,
         leader_name: activeChallenge.leader_name,
+        leader_set_by_name: activeChallenge.leader_set_by_name,
+        leader_set_at: activeChallenge.leader_set_at,
       };
     }
   }

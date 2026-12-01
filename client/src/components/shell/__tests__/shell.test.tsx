@@ -7,20 +7,17 @@ import type { User } from '../../../types';
 
 const signOut = vi.fn();
 let currentUser: Partial<User> = { id: 'u1', display_name: 'Alice', avatar_color: '#2F6B5A', role: 'member' };
-let pendingRequests: { id: string }[] = [];
-let typeRequests: { types: unknown[]; units: unknown[] } = { types: [], units: [] };
-const useJoinRequests = vi.fn((enabled: boolean) => ({ data: enabled ? { requests: pendingRequests, unclaimed_profiles: [] } : undefined }));
+const NONE = { members: 0, goalTypes: 0, challenge: 0, total: 0 };
+let counts = NONE;
+const useManageCounts = vi.fn((enabled: boolean) => (enabled ? counts : NONE));
 
 vi.mock('../../../hooks/useSignOut', () => ({ useSignOut: () => signOut }));
 vi.mock('../../../context/UserContext', () => ({
   useUserContext: () => ({ selectedUser: currentUser as User }),
 }));
-vi.mock('../../../hooks/useCategories', () => ({
-  useGoalTypeRequests: (enabled: boolean) => ({ data: enabled ? typeRequests : undefined }),
-}));
+vi.mock('../../../hooks/useManage', () => ({ useManageCounts: (enabled: boolean) => useManageCounts(enabled) }));
 vi.mock('../../../hooks/useGroups', () => ({
   useCurrentGroup: () => ({ data: { id: 'g1', name: 'The Huqs', members: [] } }),
-  useJoinRequests: (enabled: boolean) => useJoinRequests(enabled),
 }));
 
 import ProfileSheet from '../ProfileSheet';
@@ -28,54 +25,72 @@ import SideNav from '../SideNav';
 
 beforeEach(() => {
   signOut.mockReset();
-  useJoinRequests.mockClear();
-  currentUser = { id: 'u1', display_name: 'Alice', avatar_color: '#2F6B5A', role: 'member' };
-  pendingRequests = [];
-  typeRequests = { types: [], units: [] };
+  useManageCounts.mockClear();
+  currentUser = { id: 'u1', display_name: 'Alice', avatar_color: '#2F6B5A', role: 'member', push_reminders_enabled: true, reminder_hour: 20 };
+  counts = NONE;
 });
+
+function renderSheet(onOpenNotifications = vi.fn()) {
+  return render(
+    <MemoryRouter initialEntries={['/dashboard']}>
+      <ProfileSheet open onClose={vi.fn()} onOpenNotifications={onOpenNotifications} />
+      <Routes>
+        <Route path="/members" element={<div>members page</div>} />
+        <Route path="*" element={null} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
 
 describe('ProfileSheet', () => {
   it('signs out when Sign out is chosen', async () => {
-    render(
-      <MemoryRouter>
-        <ProfileSheet open onClose={vi.fn()} onOpenNotifications={vi.fn()} />
-      </MemoryRouter>,
-    );
+    renderSheet();
     await userEvent.click(screen.getByText('Sign out'));
     expect(signOut).toHaveBeenCalledTimes(1);
   });
 
-  it('opens the members page', async () => {
-    render(
-      <MemoryRouter initialEntries={['/dashboard']}>
-        <ProfileSheet open onClose={vi.fn()} onOpenNotifications={vi.fn()} />
-        <Routes>
-          <Route path="/members" element={<div>members page</div>} />
-          <Route path="*" element={null} />
-        </Routes>
-      </MemoryRouter>,
-    );
+  it('gives a plain member a Members row, and no Manage group card', async () => {
+    renderSheet();
+    expect(screen.queryByText('Manage group')).not.toBeInTheDocument();
+    expect(useManageCounts).toHaveBeenCalledWith(false);
     await userEvent.click(screen.getByText('Members'));
     expect(await screen.findByText('members page')).toBeInTheDocument();
   });
 
-  it('opens reminder settings', async () => {
+  it('gives admins a Manage group card with what is waiting', async () => {
+    currentUser = { ...currentUser, role: 'admin' };
+    counts = { members: 2, goalTypes: 1, challenge: 1, total: 4 };
+    renderSheet();
+    expect(screen.getByText('Admin of The Huqs')).toBeInTheDocument();
+    expect(screen.getByLabelText('4 pending')).toBeInTheDocument();
+    expect(screen.queryByText('Members')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Manage group/ }));
+    expect(await screen.findByText('members page')).toBeInTheDocument();
+  });
+
+  it('shows no badge when nothing is waiting', () => {
+    currentUser = { ...currentUser, role: 'admin' };
+    renderSheet();
+    expect(screen.getByText('Manage group')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/pending/)).not.toBeInTheDocument();
+  });
+
+  it('opens my reminders and shows the time', async () => {
     const onOpenNotifications = vi.fn();
-    render(
-      <MemoryRouter>
-        <ProfileSheet open onClose={vi.fn()} onOpenNotifications={onOpenNotifications} />
-      </MemoryRouter>,
-    );
-    await userEvent.click(screen.getByText('Reminders'));
+    renderSheet(onOpenNotifications);
+    expect(screen.getByText('8 PM')).toBeInTheDocument();
+    await userEvent.click(screen.getByText('My reminders'));
     expect(onOpenNotifications).toHaveBeenCalledTimes(1);
   });
 
+  it('says Off when reminders are off', () => {
+    currentUser = { ...currentUser, push_reminders_enabled: false };
+    renderSheet();
+    expect(screen.getByText('Off')).toBeInTheDocument();
+  });
+
   it('does not offer a theme switch any more', () => {
-    render(
-      <MemoryRouter>
-        <ProfileSheet open onClose={vi.fn()} onOpenNotifications={vi.fn()} />
-      </MemoryRouter>,
-    );
+    renderSheet();
     expect(screen.queryByText('Dark')).not.toBeInTheDocument();
   });
 });
@@ -97,33 +112,37 @@ describe('SideNav', () => {
     expect(screen.getByRole('link', { name: 'History' })).toHaveAttribute('href', '/history');
   });
 
-  it('shows the group name for members and does not ask for join requests', () => {
+  it('shows the group name for members and does not ask for admin counts', () => {
     renderNav();
     expect(screen.getByText('The Huqs')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Members' })).toBeInTheDocument();
-    expect(useJoinRequests).toHaveBeenCalledWith(false);
+    expect(useManageCounts).toHaveBeenCalledWith(false);
   });
 
-  it('gives admins "Manage group" with the pending request count', () => {
+  it('gives admins "Manage group" with everything that is waiting on them', () => {
     currentUser = { ...currentUser, role: 'admin' };
-    pendingRequests = [{ id: 'r1' }, { id: 'r2' }];
+    counts = { members: 1, goalTypes: 3, challenge: 1, total: 5 };
     renderNav();
     expect(screen.getByRole('link', { name: /Manage group/ })).toBeInTheDocument();
-    expect(screen.getByLabelText('2 pending')).toBeInTheDocument();
-  });
-
-  it('counts goal type and unit requests with the join requests in the badge', () => {
-    currentUser = { ...currentUser, role: 'admin' };
-    pendingRequests = [{ id: 'r1' }];
-    typeRequests = { types: [{ id: 't1' }], units: [{ id: 'u1' }, { id: 'u2' }] };
-    renderNav();
-    expect(screen.getByLabelText('4 pending')).toBeInTheDocument();
+    expect(screen.getByLabelText('5 pending')).toBeInTheDocument();
+    expect(useManageCounts).toHaveBeenCalledWith(true);
   });
 
   it('shows members no badge', () => {
-    typeRequests = { types: [{ id: 't1' }], units: [] };
+    counts = { members: 0, goalTypes: 1, challenge: 0, total: 1 };
     renderNav();
     expect(screen.queryByLabelText(/pending/)).not.toBeInTheDocument();
+  });
+
+  it('opens my reminders', async () => {
+    const open = vi.fn();
+    render(
+      <MemoryRouter>
+        <SideNav onOpenNotifications={open} />
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'My reminders' }));
+    expect(open).toHaveBeenCalledTimes(1);
   });
 
   it('signs out from the footer', async () => {

@@ -1,6 +1,9 @@
 import { pool } from '../db/pool';
 import { sendPushNotification } from './pushService';
-import { config } from '../config';
+import { addDays, appToday, daysBetween } from './appClock';
+import { adminIdsOf } from './groupAdmins';
+import { averageByUser, groupGoalProgress } from './progressSnapshot';
+import { isUuid } from './accessService';
 
 export interface Challenge {
   id: string;
@@ -14,6 +17,9 @@ export interface Challenge {
   gift_card_amount: string | null;
   leader_id: string | null;
   leader_name: string | null;
+  /** Who picked the current leader and when; null before the leader was ever set (or for old challenges) */
+  leader_set_by_name: string | null;
+  leader_set_at: string | null;
   created_at: string;
 }
 
@@ -22,315 +28,312 @@ export interface ActiveChallenge extends Challenge {
   total_days: number;
 }
 
-export interface ChallengeUserActivity {
+export interface StandingGoal {
+  id: string;
+  title: string;
+  target_value: number;
+  unit: string;
+  percentage: number;
+}
+
+export interface Standing {
   user_id: string;
   display_name: string;
   avatar_color: string;
-  days_logged: number;
-  total_days: number;
-  completions: string[]; // dates
-  progress_entries: Array<{
-    id: string;
-    goal_title: string;
-    value: number;
-    logged_for: string;
-    note: string | null;
-    unit: string;
-  }>;
+  days_closed: number;
+  days_so_far: number;
+  goals: StandingGoal[];
+  /** Average progress across their goals (0-100); 0 when they have none */
+  progress: number;
+  is_leader: boolean;
 }
 
-export interface ChallengeActivityFeed {
-  challenge: Challenge;
-  users: ChallengeUserActivity[];
+export type Outcome = { status: 'ok' } | { status: 'not_found' | 'bad_status' | 'invalid_user' };
+
+/** YYYY-MM-DD from a DATE column (pg returns a Date object) or a string */
+function dateStr(value: unknown): string {
+  if (typeof value === 'string') return value.slice(0, 10);
+  const d = value as Date;
+  // pg builds DATE values at local midnight: read them with local getters
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 }
 
-function daysBetween(start: string, end: string): number {
-  const s = new Date(start + 'T00:00:00Z');
-  const e = new Date(end + 'T00:00:00Z');
-  return Math.round((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1;
-}
-
-function todayStr(): string {
-  return new Date().toISOString().split('T')[0];
-}
-
-/** PostgreSQL DATE columns come back as Date objects — normalize to YYYY-MM-DD strings */
-function normalizeChallenge(row: Challenge): Challenge {
-  const startDate = row.start_date as unknown;
-  const endDate = row.end_date as unknown;
+function normalize(row: Record<string, unknown>): Challenge {
   return {
-    ...row,
-    start_date: typeof startDate === 'string' ? startDate : (startDate as Date).toISOString().split('T')[0],
-    end_date: typeof endDate === 'string' ? endDate : (endDate as Date).toISOString().split('T')[0],
+    ...(row as unknown as Challenge),
+    start_date: dateStr(row.start_date),
+    end_date: dateStr(row.end_date),
+    leader_set_by_name: (row.leader_set_by_name as string | null) ?? null,
+    leader_set_at: row.leader_set_at ? new Date(row.leader_set_at as string).toISOString() : null,
   };
 }
+
+const WITH_SETTER = `SELECT gc.*, setter.display_name AS leader_set_by_name
+     FROM gift_card_challenges gc
+     LEFT JOIN users setter ON setter.id = gc.leader_set_by`;
+
+export type CreateOutcome = { status: 'ok'; challenge: Challenge } | { status: 'exists' };
 
 export async function createChallenge(
   groupId: string,
   durationDays: number,
   giftCardName?: string,
   giftCardAmount?: string,
-): Promise<Challenge> {
-  // Check for existing active/judging challenge
+  createdBy?: string,
+): Promise<CreateOutcome> {
   const existing = await pool.query(
-    `SELECT id, status FROM gift_card_challenges
+    `SELECT id FROM gift_card_challenges
      WHERE group_id = $1 AND status IN ('active', 'judging')
      LIMIT 1`,
     [groupId],
   );
+  if (existing.rows.length > 0) return { status: 'exists' };
 
-  if (existing.rows.length > 0) {
-    throw new Error('There is already an active or pending challenge for this group');
-  }
-
-  const startDate = todayStr();
-  const endDateObj = new Date();
-  endDateObj.setDate(endDateObj.getDate() + durationDays - 1);
-  const endDate = endDateObj.toISOString().split('T')[0];
+  const startDate = appToday();
+  const endDate = addDays(startDate, durationDays - 1);
 
   const result = await pool.query(
-    `INSERT INTO gift_card_challenges (group_id, start_date, end_date, gift_card_name, gift_card_amount)
-     VALUES ($1, $2, $3, $4, $5)
+    `INSERT INTO gift_card_challenges (group_id, start_date, end_date, gift_card_name, gift_card_amount, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6)
      RETURNING *`,
-    [groupId, startDate, endDate, giftCardName || null, giftCardAmount || null],
+    [groupId, startDate, endDate, giftCardName || null, giftCardAmount || null, createdBy ?? null],
   );
+  const challenge = normalize(result.rows[0]);
 
-  const challenge = result.rows[0] as Challenge;
-
-  // Notify all users in the group
-  const usersResult = await pool.query(
-    `SELECT id FROM users WHERE group_id = $1`,
-    [groupId],
-  );
-
-  const prizeDesc = giftCardName
+  const usersResult = await pool.query('SELECT id FROM users WHERE group_id = $1', [groupId]);
+  const prize = giftCardName
     ? `a ${giftCardAmount ? `$${giftCardAmount} ` : ''}${giftCardName} gift card`
     : 'a gift card';
-
   for (const user of usersResult.rows) {
     sendPushNotification(
       user.id,
       'Gift Card Challenge Started!',
-      `A new challenge has started! Log every day for the next ${durationDays} days for a chance to win ${prizeDesc}.`,
-    ).catch(err => console.error('[Challenge] Notification failed:', err));
+      `A new challenge has started! Log every day for the next ${durationDays} days for a chance to win ${prize}.`,
+    ).catch((err) => console.error('[Challenge] Notification failed:', err));
   }
 
-  return challenge;
+  return { status: 'ok', challenge };
 }
 
 export async function getActiveChallenge(groupId: string): Promise<ActiveChallenge | null> {
   const result = await pool.query(
-    `SELECT * FROM gift_card_challenges
-     WHERE group_id = $1 AND status IN ('active', 'judging')
-     ORDER BY created_at DESC
+    `${WITH_SETTER}
+     WHERE gc.group_id = $1 AND gc.status IN ('active', 'judging')
+     ORDER BY gc.created_at DESC
      LIMIT 1`,
     [groupId],
   );
-
   if (result.rows.length === 0) return null;
 
-  const challenge = normalizeChallenge(result.rows[0]);
-  const today = new Date();
-  const endDate = new Date(challenge.end_date + 'T00:00:00Z');
-  const daysRemaining = Math.max(0, Math.ceil((endDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)));
-  const totalDays = daysBetween(challenge.start_date, challenge.end_date);
-
-  return { ...challenge, days_remaining: daysRemaining, total_days: totalDays };
+  const challenge = normalize(result.rows[0]);
+  const today = appToday();
+  return {
+    ...challenge,
+    days_remaining: Math.max(0, daysBetween(today, challenge.end_date)),
+    total_days: daysBetween(challenge.start_date, challenge.end_date) + 1,
+  };
 }
 
-export async function getChallengeActivityFeed(challengeId: string): Promise<ChallengeActivityFeed> {
-  const challengeResult = await pool.query(
-    `SELECT * FROM gift_card_challenges WHERE id = $1`,
-    [challengeId],
-  );
-
-  if (challengeResult.rows.length === 0) {
-    throw new Error('Challenge not found');
-  }
-
-  const challenge = normalizeChallenge(challengeResult.rows[0]);
-  const totalDays = daysBetween(challenge.start_date, challenge.end_date);
-
-  // Get all users in the group
-  const usersResult = await pool.query(
-    `SELECT id, display_name, avatar_color FROM users
-     WHERE group_id = $1
-     ORDER BY sort_order ASC`,
-    [challenge.group_id],
-  );
-
-  const users: ChallengeUserActivity[] = [];
-
-  for (const user of usersResult.rows) {
-    // Daily completions in the challenge period
-    const completionsResult = await pool.query(
-      `SELECT completed_date::text AS completed_date FROM daily_completions
-       WHERE user_id = $1 AND completed_date >= $2 AND completed_date <= $3
-       ORDER BY completed_date ASC`,
-      [user.id, challenge.start_date, challenge.end_date],
-    );
-
-    // Progress entries in the challenge period
-    const entriesResult = await pool.query(
-      `SELECT pe.id, g.title AS goal_title, pe.value, pe.logged_for::text AS logged_for, pe.note, g.unit
-       FROM progress_entries pe
-       JOIN goals g ON pe.goal_id = g.id
-       WHERE g.user_id = $1 AND pe.logged_for >= $2 AND pe.logged_for <= $3
-       ORDER BY pe.logged_for DESC, pe.created_at DESC`,
-      [user.id, challenge.start_date, challenge.end_date],
-    );
-
-    users.push({
-      user_id: user.id,
-      display_name: user.display_name,
-      avatar_color: user.avatar_color,
-      days_logged: completionsResult.rows.length,
-      total_days: totalDays,
-      completions: completionsResult.rows.map((r: { completed_date: string }) => r.completed_date),
-      progress_entries: entriesResult.rows,
-    });
-  }
-
-  return { challenge, users };
+/** A challenge of this group, or null (also for a malformed id). */
+export async function getGroupChallenge(groupId: string, challengeId: string): Promise<Challenge | null> {
+  if (!isUuid(challengeId)) return null;
+  const { rows } = await pool.query(`${WITH_SETTER} WHERE gc.id = $1 AND gc.group_id = $2`, [challengeId, groupId]);
+  return rows.length ? normalize(rows[0]) : null;
 }
 
-export async function pickWinner(challengeId: string, winnerId: string): Promise<void> {
-  const challengeResult = await pool.query(
-    `SELECT * FROM gift_card_challenges WHERE id = $1`,
-    [challengeId],
+/** Everyone in the group with how they are doing in the challenge so far. */
+export async function getChallengeStandings(challenge: Challenge): Promise<Standing[]> {
+  const today = appToday();
+  const upTo = challenge.end_date < today ? challenge.end_date : today;
+  const daysSoFar = Math.max(0, daysBetween(challenge.start_date, upTo) + 1);
+
+  const [members, closed, goals] = await Promise.all([
+    pool.query(
+      'SELECT id, display_name, avatar_color FROM users WHERE group_id = $1 ORDER BY sort_order ASC, display_name ASC',
+      [challenge.group_id],
+    ),
+    pool.query(
+      `SELECT dc.user_id, COUNT(*)::int AS n
+       FROM daily_completions dc JOIN users u ON u.id = dc.user_id
+       WHERE u.group_id = $1 AND dc.completed_date BETWEEN $2 AND $3
+       GROUP BY dc.user_id`,
+      [challenge.group_id, challenge.start_date, upTo],
+    ),
+    groupGoalProgress(challenge.group_id, upTo.slice(0, 7), upTo),
+  ]);
+
+  const closedBy = new Map<string, number>(closed.rows.map((r) => [r.user_id, r.n]));
+  const average = averageByUser(goals);
+
+  const standings: Standing[] = members.rows.map((m) => ({
+    user_id: m.id,
+    display_name: m.display_name,
+    avatar_color: m.avatar_color,
+    days_closed: closedBy.get(m.id) ?? 0,
+    days_so_far: daysSoFar,
+    goals: goals
+      .filter((g) => g.user_id === m.id)
+      .map((g) => ({ id: g.goal_id, title: g.title, target_value: g.target_value, unit: g.unit, percentage: g.percentage })),
+    progress: average.get(m.id) ?? 0,
+    is_leader: challenge.leader_id === m.id,
+  }));
+  // Most consistent first; the admin's call is the leader, these numbers only help
+  return standings.sort((a, b) => b.days_closed - a.days_closed || b.progress - a.progress);
+}
+
+/** The leader is the admin's call: weigh consistency, goal difficulty and progress. */
+export async function setLeader(
+  groupId: string,
+  challengeId: string,
+  leaderId: string,
+  actorId: string,
+): Promise<Outcome> {
+  const challenge = await getGroupChallenge(groupId, challengeId);
+  if (!challenge) return { status: 'not_found' };
+  if (challenge.status !== 'active') return { status: 'bad_status' };
+  if (!isUuid(leaderId)) return { status: 'invalid_user' };
+
+  const leader = await pool.query('SELECT display_name FROM users WHERE id = $1 AND group_id = $2', [
+    leaderId,
+    groupId,
+  ]);
+  if (leader.rows.length === 0) return { status: 'invalid_user' };
+
+  // One statement, so the challenge and its change log can't disagree
+  await pool.query(
+    `WITH upd AS (
+       UPDATE gift_card_challenges
+       SET leader_id = $2, leader_name = $3, leader_set_by = $4, leader_set_at = NOW()
+       WHERE id = $1 RETURNING id
+     )
+     INSERT INTO challenge_leader_changes (challenge_id, leader_id, leader_name, set_by)
+     SELECT id, $2, $3, $4 FROM upd`,
+    [challengeId, leaderId, leader.rows[0].display_name, actorId],
   );
+  return { status: 'ok' };
+}
 
-  if (challengeResult.rows.length === 0) {
-    throw new Error('Challenge not found');
-  }
+/** Confirms the winner of a challenge that has ended. */
+export async function pickWinner(
+  groupId: string,
+  challengeId: string,
+  winnerId: string,
+  actorId: string,
+): Promise<Outcome> {
+  const challenge = await getGroupChallenge(groupId, challengeId);
+  if (!challenge) return { status: 'not_found' };
+  if (challenge.status !== 'judging') return { status: 'bad_status' };
+  if (!isUuid(winnerId)) return { status: 'invalid_user' };
 
-  const challenge = challengeResult.rows[0];
-  if (challenge.status !== 'judging') {
-    throw new Error('Challenge must be in judging status to pick a winner');
-  }
-
-  // Verify winner belongs to the challenge's group
-  const memberCheck = await pool.query(
-    `SELECT id FROM users WHERE id = $1 AND group_id = $2`,
-    [winnerId, challenge.group_id],
-  );
-  if (memberCheck.rows.length === 0) {
-    throw new Error('Winner must be a member of the challenge group');
-  }
+  const winner = await pool.query('SELECT display_name FROM users WHERE id = $1 AND group_id = $2', [
+    winnerId,
+    groupId,
+  ]);
+  if (winner.rows.length === 0) return { status: 'invalid_user' };
 
   await pool.query(
     `UPDATE gift_card_challenges
-     SET winner_id = $2, awarded_at = NOW(), status = 'completed'
-     WHERE id = $1
-     RETURNING *`,
-    [challengeId, winnerId],
+     SET winner_id = $2, awarded_at = NOW(), awarded_by = $3, status = 'completed'
+     WHERE id = $1`,
+    [challengeId, winnerId, actorId],
   );
 
-  // Get winner name for notification
-  const userResult = await pool.query(
-    `SELECT display_name FROM users WHERE id = $1`,
-    [winnerId],
-  );
-
-  const winnerName = userResult.rows[0]?.display_name ?? 'Someone';
-
-  // Notify winner
-  await sendPushNotification(
+  const winnerName: string = winner.rows[0].display_name;
+  const note = (err: unknown) => console.error('[Challenge] Notification failed:', err);
+  sendPushNotification(
     winnerId,
     'Congratulations! You Won!',
-    'You won the gift card challenge! You\'ll receive your gift card soon.',
-  );
+    "You won the gift card challenge! You'll receive your gift card soon.",
+  ).catch(note);
 
-  // Notify admin
-  if (config.adminUserId) {
-    await sendPushNotification(
-      config.adminUserId,
+  // The other admins of the group know who to send the gift card to
+  const [actor, admins] = await Promise.all([
+    pool.query('SELECT display_name FROM users WHERE id = $1', [actorId]),
+    adminIdsOf(pool, groupId, actorId),
+  ]);
+  const by = actor.rows[0]?.display_name ?? 'An admin';
+  for (const id of admins) {
+    sendPushNotification(
+      id,
       'Challenge Winner Selected',
-      `${winnerName} has been selected as the winner. Don't forget to send the gift card!`,
-    );
+      `${by} picked ${winnerName} as the winner. Don't forget to send the gift card!`,
+    ).catch(note);
   }
+  return { status: 'ok' };
 }
 
-export async function setLeader(challengeId: string, leaderId: string): Promise<void> {
-  const challengeResult = await pool.query(
-    `SELECT * FROM gift_card_challenges WHERE id = $1`,
-    [challengeId],
-  );
-
-  if (challengeResult.rows.length === 0) {
-    throw new Error('Challenge not found');
-  }
-
-  const challenge = challengeResult.rows[0];
-  if (challenge.status !== 'active') {
-    throw new Error('Can only set leader on an active challenge');
-  }
-
-  // Get leader's display name
-  const userResult = await pool.query(
-    `SELECT display_name FROM users WHERE id = $1 AND group_id = $2`,
-    [leaderId, challenge.group_id],
-  );
-
-  if (userResult.rows.length === 0) {
-    throw new Error('Leader must be a member of the challenge group');
-  }
-
-  await pool.query(
-    `UPDATE gift_card_challenges SET leader_id = $2, leader_name = $3 WHERE id = $1`,
-    [challengeId, leaderId, userResult.rows[0].display_name],
-  );
+export async function cancelChallenge(groupId: string, challengeId: string): Promise<Outcome> {
+  const challenge = await getGroupChallenge(groupId, challengeId);
+  if (!challenge) return { status: 'not_found' };
+  if (challenge.status === 'completed' || challenge.status === 'cancelled') return { status: 'bad_status' };
+  await pool.query("UPDATE gift_card_challenges SET status = 'cancelled' WHERE id = $1", [challengeId]);
+  return { status: 'ok' };
 }
 
-export async function cancelChallenge(challengeId: string): Promise<void> {
-  const challengeResult = await pool.query(
-    `SELECT * FROM gift_card_challenges WHERE id = $1`,
-    [challengeId],
-  );
-
-  if (challengeResult.rows.length === 0) {
-    throw new Error('Challenge not found');
-  }
-
-  if (challengeResult.rows[0].status === 'completed' || challengeResult.rows[0].status === 'cancelled') {
-    throw new Error('Cannot cancel a completed or already cancelled challenge');
-  }
-
-  await pool.query(
-    `UPDATE gift_card_challenges SET status = 'cancelled' WHERE id = $1`,
-    [challengeId],
-  );
-}
-
+/** Moves challenges past their end date to judging and tells each group's admins. */
 export async function transitionExpiredChallenges(): Promise<void> {
-  const today = todayStr();
-
   const result = await pool.query(
     `UPDATE gift_card_challenges
      SET status = 'judging'
      WHERE status = 'active' AND end_date < $1
      RETURNING id, group_id`,
-    [today],
+    [appToday()],
   );
-
-  if (result.rows.length > 0 && config.adminUserId) {
-    await sendPushNotification(
-      config.adminUserId,
-      'Challenge Ended!',
-      'The gift card challenge has ended! Time to review activity and pick a winner.',
-    );
+  for (const row of result.rows) {
+    const admins = await adminIdsOf(pool, row.group_id);
+    for (const id of admins) {
+      sendPushNotification(
+        id,
+        'Challenge Ended!',
+        'The gift card challenge has ended! Time to review the standings and pick a winner.',
+      ).catch((err) => console.error('[Challenge] Notification failed:', err));
+    }
   }
 }
 
-export async function getChallengeHistory(groupId: string): Promise<Array<Challenge & { winner_name: string | null }>> {
-  const result = await pool.query(
-    `SELECT gc.*, u.display_name AS winner_name
+export interface ChallengeHistoryItem {
+  id: string;
+  start_date: string;
+  end_date: string;
+  status: Challenge['status'];
+  gift_card_name: string | null;
+  gift_card_amount: string | null;
+  players: number;
+  winner_id: string | null;
+  winner_name: string | null;
+  awarded_at: string | null;
+}
+
+/** Finished challenges, newest first. "players" = members who had joined by the end date. */
+export async function getChallengeHistory(groupId: string): Promise<ChallengeHistoryItem[]> {
+  const { rows } = await pool.query(
+    `SELECT gc.id, gc.start_date, gc.end_date, gc.status, gc.gift_card_name, gc.gift_card_amount,
+            gc.winner_id, gc.awarded_at, w.display_name AS winner_name,
+            (SELECT COUNT(*)::int FROM users u
+             WHERE u.group_id = gc.group_id AND u.created_at < gc.end_date + 1) AS players
      FROM gift_card_challenges gc
-     LEFT JOIN users u ON gc.winner_id = u.id
-     WHERE gc.group_id = $1
+     LEFT JOIN users w ON w.id = gc.winner_id
+     WHERE gc.group_id = $1 AND gc.status IN ('completed', 'cancelled')
      ORDER BY gc.created_at DESC`,
     [groupId],
   );
+  return rows.map((r) => ({
+    ...r,
+    start_date: dateStr(r.start_date),
+    end_date: dateStr(r.end_date),
+    awarded_at: r.awarded_at ? new Date(r.awarded_at).toISOString() : null,
+  }));
+}
 
-  return result.rows;
+/** Whether the challenge is waiting on the admin: judging, or running for 3+ days with no leader. */
+export function needsAdmin(challenge: Challenge | null, today: string = appToday()): 'judging' | 'no_leader' | null {
+  if (!challenge) return null;
+  if (challenge.status === 'judging') return 'judging';
+  if (challenge.status === 'active' && !challenge.leader_id && challenge.start_date <= addDays(today, -3)) {
+    return 'no_leader';
+  }
+  return null;
 }

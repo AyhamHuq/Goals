@@ -10,15 +10,14 @@ let onAuthLost: ((reason: AuthLostReason) => void) | null = null;
 
 /**
  * Lets the app react when the server says the session is gone (401) or has no profile
- * (403 no_profile), e.g. an expired cookie. UserProvider registers itself here; the admin
- * app never does, so its own 401s (wrong PIN) are left to its own screens.
+ * (403 no_profile), e.g. an expired cookie. UserProvider registers itself here.
  */
 export function setAuthLostHandler(handler: ((reason: AuthLostReason) => void) | null): void {
   onAuthLost = handler;
 }
 
 // Endpoints whose 401/403 are part of their normal flow rather than a lost session.
-const SKIP_PATHS = ['/me', '/auth-config', '/claims', '/admin'];
+const SKIP_PATHS = ['/me', '/auth-config', '/claims'];
 
 apiClient.interceptors.response.use(
   (response) => response,

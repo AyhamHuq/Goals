@@ -100,9 +100,13 @@ describe('routes that stay open', () => {
     expect(res.body.error).toMatch(/sign in/i);
   });
 
-  it('/api/admin stays PIN-gated rather than member-gated', async () => {
-    const res = await request(app).get('/api/admin/check');
+  it('/api/manage (the admin panel) needs a session like everything else', async () => {
+    const res = await request(app).get('/api/manage/members');
     expect(res.status).toBe(401);
-    expect(res.body).toEqual({ error: 'Unauthorized' });
+  });
+
+  it('the old PIN-gated /api/admin site is gone', async () => {
+    const res = await request(app).get('/api/admin/check');
+    expect(res.status).toBe(404);
   });
 });

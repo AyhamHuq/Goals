@@ -26,7 +26,7 @@ vi.mock('../components/groups/OnboardingScreen', () => ({
 vi.mock('../components/groups/PendingApprovalScreen', () => ({
   default: () => <div>pending approval screen</div>,
 }));
-vi.mock('../components/groups/MembersPage', () => ({
+vi.mock('../components/manage/ManagePage', () => ({
   default: () => <div>members page</div>,
 }));
 vi.mock('../components/Layout', async () => {

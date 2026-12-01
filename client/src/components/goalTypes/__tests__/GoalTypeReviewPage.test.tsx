@@ -73,6 +73,7 @@ function renderPage(path: string) {
         <Routes>
           <Route path="/members/types/:kind/:id" element={<GoalTypeReviewPage />} />
           <Route path="/members" element={<div>members page</div>} />
+          <Route path="/members/:section" element={<div>members page</div>} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,

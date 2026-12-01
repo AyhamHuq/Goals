@@ -2,8 +2,8 @@ import React from 'react';
 import { NavLink } from 'react-router-dom';
 import { Box, ButtonBase, Typography } from '@mui/material';
 import { useUserContext } from '../../context/UserContext';
-import { useGoalTypeRequests } from '../../hooks/useCategories';
-import { useCurrentGroup, useJoinRequests } from '../../hooks/useGroups';
+import { useCurrentGroup } from '../../hooks/useGroups';
+import { useManageCounts } from '../../hooks/useManage';
 import { useSignOut } from '../../hooks/useSignOut';
 import { COLORS, FONTS } from '../../theme/tokens';
 import { InitialAvatar } from '../shared/ui';
@@ -62,11 +62,9 @@ export default function SideNav({ onOpenNotifications }: { onOpenNotifications: 
   const { selectedUser } = useUserContext();
   const isAdmin = selectedUser?.role === 'admin';
   const group = useCurrentGroup();
-  const requests = useJoinRequests(isAdmin);
   const signOut = useSignOut();
-  const typeRequests = useGoalTypeRequests(isAdmin);
-  // Join requests and goal type / unit proposals both wait on the admin
-  const pending = (requests.data?.requests.length ?? 0) + (typeRequests.data?.types.length ?? 0) + (typeRequests.data?.units.length ?? 0);
+  // Join requests, goal type proposals and a challenge needing a leader or winner all wait on the admin
+  const pending = useManageCounts(isAdmin).total;
 
   return (
     <Box
@@ -103,7 +101,7 @@ export default function SideNav({ onOpenNotifications }: { onOpenNotifications: 
         </NavItem>
         <ButtonBase onClick={onOpenNotifications} sx={{ ...itemSx, justifyContent: 'flex-start', fontFamily: FONTS.body }}>
           <BellIcon size={20} />
-          <Box component="span">Reminders</Box>
+          <Box component="span">My reminders</Box>
         </ButtonBase>
       </Box>
 

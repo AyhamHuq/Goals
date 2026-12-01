@@ -33,6 +33,7 @@ function useInvalidateGroup() {
       queryClient.invalidateQueries({ queryKey: GROUP_QUERY_KEY }),
       queryClient.invalidateQueries({ queryKey: JOIN_REQUESTS_QUERY_KEY }),
       queryClient.invalidateQueries({ queryKey: ['users'] }),
+      queryClient.invalidateQueries({ queryKey: ['manage'] }), // the admin panel's member list and counts
     ]);
 }
 

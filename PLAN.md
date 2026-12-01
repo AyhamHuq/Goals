@@ -13,7 +13,7 @@ Building a lightweight web app for a family of 5-7 people to set monthly goals, 
 - **Validation:** zod (server-side)
 - **Deployment:** Docker Compose (nginx + node + postgres)
 - **Notifications:** Web Push via `web-push` + VAPID (PWA service worker, `push_subscriptions` table)
-- **Production DNS:** `goals.ayhamhuq.com` for the app, `admin-goals.ayhamhuq.com` for the admin dashboard
+- **Production DNS:** `goals.ayhamhuq.com` (the old `admin-goals.` name is retired and only redirects to `/members`)
 
 ## Database Schema
 
@@ -58,9 +58,9 @@ Both `percentage` and `on_track` (current >= expected) computed in `dashboardSer
 | History | `GET /api/history`, `GET /api/history/:period_key` |
 | Accounts | `ALL /api/auth/*` (Better Auth), `GET /api/me`, `GET /api/auth-config`, `POST /api/claims/:token` |
 | Groups | `POST /api/groups`, `GET /api/groups/lookup/:code`, `POST/DELETE /api/groups/join`, `GET /api/groups/current`, `GET /api/groups/requests`, `POST /api/groups/requests/:id/approve\|reject`, `POST /api/groups/invite-code/regenerate`, `PATCH /api/groups/members/:id/role` |
-| Admin | `POST /api/admin/auth`, `GET /api/admin/check`, `GET /api/admin/groups`, `POST /api/admin/claims`, analytics endpoints under `/api/admin/*` |
+| Manage group (group admins) | `GET /api/manage/summary`, `GET /api/manage/members`, `POST /api/manage/members/:id/claim-link|nudge`, `GET /api/manage/insights?range=`, `GET /api/manage/challenges/current|history`, `POST /api/manage/challenges`, `POST /api/manage/challenges/:id/leader|winner|cancel`, `GET/PATCH /api/manage/settings`, `GET/POST /api/manage/exports`, `GET /api/manage/exports/:id/download` |
 
-All non-admin, non-account endpoints require a signed-in member (401 / 403 `no_profile`); see ARCHITECTURE.md "Access rules".
+All non-account endpoints require a signed-in member (401 / 403 `no_profile`); see ARCHITECTURE.md "Access rules".
 
 ## Frontend Components
 
@@ -97,7 +97,7 @@ Goals/
 ├── docker-compose.prod.yml         # Production web-network alias
 ├── docker-compose.staging.yml      # Staging DB/env + web-network alias
 ├── docker-compose.sandbox.yml      # Override: points server at goals_sandbox DB + sets SANDBOX=true
-├── .env.example                    # All required + optional vars (DB_PASSWORD, VAPID_*, ADMIN_PIN, BETTER_AUTH_*, GOOGLE_*)
+├── .env.example                    # All required + optional vars (DB_PASSWORD, VAPID_*, BETTER_AUTH_*, GOOGLE_*)
 ├── dev.sh                          # Local development setup script (start|sandbox|stop|reset|...)
 ├── client/                     (Vite + React + MUI)
 │   ├── src/
@@ -114,7 +114,8 @@ Goals/
 │   │   │   ├── history/        (HistoryView, ArchivedMonthDetail)
 │   │   │   ├── shared/         (BottomSheet, PaceChart, Celebration, ui: PaceBar, SegmentedControl, InitialAvatar, Pill, Figure)
 │   │   │   ├── auth/           (AuthShell, AuthScreen, DemoAccountPicker, ClaimPage, ForgotPasswordScreen, ResetPasswordPage)
-│   │   │   ├── groups/         (OnboardingScreen, PendingApprovalScreen, JoinPage + invite landing, MembersPage)
+│   │   │   ├── groups/         (OnboardingScreen, PendingApprovalScreen, JoinPage + invite landing)
+│   │   │   ├── manage/         (the admin panel: ManagePage, ManageHub, ManageTabs, sections.ts; insights/, people/, types/, challenges/, reminders/, export/; HourChoice, MembersReadOnly)
 │   │   │   ├── ErrorBoundary.tsx
 │   │   │   └── Toast.tsx       (global snackbar system)
 │   │   ├── utils/              (pace.ts: pace status/tick/delta/projection/presets; week.ts; frequency labels; date helpers)
@@ -125,12 +126,12 @@ Goals/
 ├── server/                     (Express + pg)
 │   ├── src/
 │   │   ├── auth/               (auth.ts — Better Auth instance, currentMember.ts — session → profile seam)
-│   │   ├── middleware/         (requireAuth.ts — requireMember / requireGroupAdmin / requireSession, adminAuth.ts — admin PIN)
+│   │   ├── middleware/         (requireAuth.ts — requireMember / requireGroupAdmin / requireSession)
 │   │   ├── db/
 │   │   │   ├── pool.ts         (pg.Pool from DATABASE_URL)
 │   │   │   ├── migrate.ts      (runs on startup; idempotent via schema_migrations table)
-│   │   │   └── migrations/     (001_initial.sql — full schema; 010/011 add auth tables, profile claims; 012 groups invite codes + join requests; 013 goal types: `category_units`, `categories.goal_type`; 014 goal type approval: `status` / `proposed_by` / `decided_*` on categories and category_units, `goals.status`)
-│   │   ├── routes/             (users, categories, goals, progress, dashboard, history, me, claims, groups)
+│   │   │   └── migrations/     (001_initial.sql — full schema; 010/011 add auth tables, profile claims; 012 groups invite codes + join requests; 013 goal types: `category_units`, `categories.goal_type`; 014 goal type approval: `status` / `proposed_by` / `decided_*` on categories and category_units, `goals.status`; 015 manage group: reminder defaults on `groups`, who set a challenge leader (+ `challenge_leader_changes`), `notification_log.sent_by`, `group_exports`)
+│   │   ├── routes/             (users, categories, goals, progress, dashboard, history, me, claims, groups, manage/ — members, insights, challenges, settings, exports)
 │   │   ├── services/
 │   │   │   ├── dashboardService.ts   (aggregation + frequency math)
 │   │   │   ├── frequencyCalc.ts      (pure function; 56 tests)
@@ -158,11 +159,12 @@ Goals/
 | 9 | Sandbox mode (isolated goals_sandbox DB) | ✅ Done |
 | 10 | Unit system overhaul — multi-unit logging, conversion constants, Professional Learning category | ✅ Done |
 | 11 | PWA push notifications — replaced Twilio SMS with Web Push (VAPID, service worker, push_subscriptions, custom DNS + Caddy HTTPS) | ✅ Done |
-| 12 | Admin dashboard — hostname-gated admin UI and `/api/admin/*` analytics protected by `ADMIN_PIN` | ✅ Done |
+| 12 | Admin dashboard — hostname-gated admin UI and `/api/admin/*` analytics protected by `ADMIN_PIN`. **Retired in phase 15**: replaced by Manage group inside the app | ✅ Done, then retired |
 | 13 | Accounts — PR 1: Better Auth + profile claiming (identity tables, `/api/me`, claim links, `/claim/:token`). PR 2: sessions enforced on every route (`requireMember`, group-scoped reads, ownership in SQL, CORS allowlist, `GET /api/admin/groups`), avatar picker replaced by sign-in with one-tap demo accounts, Sign out. PR 3: groups, invite codes and join requests (`/api/groups`, onboarding to create or join a group, `/join/:code` links, waiting-for-approval screen, Members page with approve / approve-and-link / reject, promote and demote). PRs 4-5 in [docs/auth-plan.md](docs/auth-plan.md) | ✅ Done |
 | 13 (PR 4) | Accounts — PR 4: multi-group admin dashboard. Optional `group_id` on every `/api/admin/*` analytics endpoint, richer `GET /api/admin/groups` (claimed and pending-request counts), group selector in `?group=` + localStorage, Groups page, per-group Challenges, Group column on Users | ✅ Done |
 | 13 (PR 5) | Optional email via Resend — forgot-password (`ForgotPasswordScreen`, `/reset-password`) and verification email on sign-up; `emailService`, `RESEND_API_KEY` / `EMAIL_FROM`, `passwordReset` flag in `GET /api/auth-config`. Off by default: without it "Forgot password?" points to a new claim link | ✅ Done |
 | 14 | Goal types in the database (PR A of 3: migration 013 `category_units` + `categories.goal_type`, units and rates served by `GET /api/categories` and the dashboard, client unit helpers read `category.units`; legacy hardcoded equivalencies retired). PR B: propose / approve goal types and units (server: migration 014 approval columns and `goals.status`, `goalTypeService`, the categories propose / admin-inbox / approve / reject / edit routes, pending and rejected goals, `goal_not_active` and `logged_unit` checks, active-only group dashboard and history, push to admins and proposers; see ARCHITECTURE.md "Goal types & approval"). PR C: the client screens | 🚧 In progress |
+| 15 | Manage group: the admin panel inside the app, replacing the separate PIN-gated admin site. Group admins get Insights, Members (with claim links and sign-in methods), Goal types, Challenges (manual leader, shown to members with who picked), Reminders and Export under `/members`, via `/api/manage/*` scoped to their own group (migration 015). Nudge a quiet member (once a day). Reminders move to one daily push at each member's own hour, with group defaults and an optional 9 PM close-out nudge. The `/api/admin/*` endpoints, `ADMIN_PIN`, `cookie-parser`, recharts and the admin screens are removed; the old admin hostnames redirect to `/members`. See ARCHITECTURE.md "Manage group" | ✅ Done |
 
 ## Verification
 
@@ -184,7 +186,7 @@ Goals/
 - `server/src/services/dashboardService.ts` — core business logic
 - `server/src/services/frequencyCalc.ts` — frequency math (56 unit tests)
 - `client/src/components/dashboard/PersonalDashboard.tsx` — primary user view
-- `client/src/components/admin/` — admin dashboard views loaded only on `admin.*` or `admin-*` hostnames
+- `client/src/components/manage/` — Manage group, the admin panel for group admins (`/members`)
 - `client/src/theme/tokens.ts` + `client/src/theme/createTheme.ts` — visual identity for the whole app
 - `client/src/utils/pace.ts` — how far ahead/behind each goal is (tick, status colour, copy, projection)
 - `docker-compose.yml` — deployment orchestration
@@ -199,7 +201,7 @@ Goals/
 - ~~Streak tracking~~ ✅ Implemented — `streakService.ts`, driven by `daily_completions` table; retroactive repair supported
 - ~~Day-focused navigation~~ ✅ Implemented — week strip on Today (previous/next week) replaces the month picker; dashboard filtered by selected day; "Close out <weekday>" button
 - ~~Pacing suggestions / charts~~ ✅ Redesign — pace tick on every goal, on pace / close / behind status, goal detail chart with a "finishes around" projection
-- Stronger admin authorization and audit controls
+- A site-wide admin across groups (the old analytics queries in `adminAnalyticsService.ts` are kept for it; `ADMIN_USER_ID` is the intended identity)
 - Social features (comments, likes, encouragement feed)
 - Pacing suggestions
 - Category leaderboards, shared group goals

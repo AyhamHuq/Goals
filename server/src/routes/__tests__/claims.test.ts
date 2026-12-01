@@ -1,7 +1,6 @@
 import crypto from 'crypto';
 import request from 'supertest';
 import { app } from '../../app';
-import { config } from '../../config';
 
 jest.mock('../../db/pool', () => ({
   pool: { query: jest.fn() },
@@ -130,84 +129,5 @@ describe('POST /api/claims/:token', () => {
       .mockRejectedValueOnce(Object.assign(new Error('duplicate key'), { code: '23505' }));
     const res = await request(app).post(`/api/claims/${TOKEN}`);
     expect(res.status).toBe(409);
-  });
-});
-
-describe('POST /api/admin/claims', () => {
-  const originalPin = config.adminPin;
-  const originalUrl = config.betterAuthUrl;
-  let cookie: string;
-
-  beforeAll(async () => {
-    config.adminPin = 'test-pin';
-    const res = await request(app).post('/api/admin/auth').send({ pin: 'test-pin' });
-    cookie = (res.headers['set-cookie'] as unknown as string[])[0];
-  });
-  afterAll(() => {
-    config.adminPin = originalPin;
-    config.betterAuthUrl = originalUrl;
-  });
-  beforeEach(() => {
-    config.betterAuthUrl = 'https://goals.example.com';
-  });
-
-  it('returns 401 without the admin cookie', async () => {
-    const res = await request(app).post('/api/admin/claims').send({ user_id: USER_ID });
-    expect(res.status).toBe(401);
-    expect(mockQuery).not.toHaveBeenCalled();
-  });
-
-  it('returns 400 for a missing or malformed user_id', async () => {
-    const missing = await request(app).post('/api/admin/claims').set('Cookie', cookie).send({});
-    const bad = await request(app)
-      .post('/api/admin/claims')
-      .set('Cookie', cookie)
-      .send({ user_id: 'nope' });
-    expect(missing.status).toBe(400);
-    expect(bad.status).toBe(400);
-  });
-
-  it('returns 404 when the profile does not exist', async () => {
-    mockQuery.mockResolvedValueOnce({ rows: [] });
-    const res = await request(app)
-      .post('/api/admin/claims')
-      .set('Cookie', cookie)
-      .send({ user_id: USER_ID });
-    expect(res.status).toBe(404);
-  });
-
-  it('stores only the token hash and returns a claim url', async () => {
-    mockQuery
-      .mockResolvedValueOnce({ rows: [{ id: USER_ID }] })
-      .mockResolvedValueOnce({ rows: [] });
-    const res = await request(app)
-      .post('/api/admin/claims')
-      .set('Cookie', cookie)
-      .send({ user_id: USER_ID });
-    expect(res.status).toBe(201);
-    expect(res.body.url).toMatch(/^https:\/\/goals\.example\.com\/claim\/[A-Za-z0-9_-]{43}$/);
-
-    const token = res.body.url.split('/claim/')[1];
-    const [sql, params] = mockQuery.mock.calls[1];
-    expect(sql).toMatch(/INSERT INTO profile_claims/);
-    expect(params[0]).toBe(USER_ID);
-    expect(params[1]).toBe(crypto.createHash('sha256').update(token).digest('hex'));
-    expect(params).not.toContain(token);
-    const expiresInMs = new Date(params[2]).getTime() - Date.now();
-    expect(expiresInMs).toBeGreaterThan(13 * 24 * 3600 * 1000);
-    expect(expiresInMs).toBeLessThanOrEqual(14 * 24 * 3600 * 1000);
-  });
-
-  it('falls back to the request origin when BETTER_AUTH_URL is unset', async () => {
-    config.betterAuthUrl = '';
-    mockQuery
-      .mockResolvedValueOnce({ rows: [{ id: USER_ID }] })
-      .mockResolvedValueOnce({ rows: [] });
-    const res = await request(app)
-      .post('/api/admin/claims')
-      .set('Cookie', cookie)
-      .set('Host', 'localhost:5173')
-      .send({ user_id: USER_ID });
-    expect(res.body.url).toMatch(/^http:\/\/localhost:5173\/claim\//);
   });
 });

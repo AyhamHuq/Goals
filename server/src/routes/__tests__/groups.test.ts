@@ -241,7 +241,13 @@ describe('GET /api/groups/current', () => {
     routeQueries([/FROM groups WHERE id/, { rows: [group] }], [/FROM users WHERE group_id/, { rows: members }]);
     const res = await request(app).get('/api/groups/current');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ id: MY_GROUP_ID, name: 'The Smiths', members, invite_code: 'ABCD2345' });
+    expect(res.body).toEqual({
+      id: MY_GROUP_ID,
+      name: 'The Smiths',
+      members,
+      closeout_reminder_enabled: false,
+      invite_code: 'ABCD2345',
+    });
     expect(mockQuery.mock.calls[0][1]).toEqual([MY_GROUP_ID]);
   });
 

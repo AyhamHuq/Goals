@@ -95,11 +95,26 @@ describe('PATCH /api/users/:id/preferences', () => {
     expect(mockQuery).not.toHaveBeenCalled();
   });
 
-  it('returns 400 when sending unknown field reminder_hour', async () => {
+  it('updates my reminder_hour', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [{ id: ME_ID, push_reminders_enabled: true, reminder_hour: 9 }] });
     const res = await request(app)
       .patch(`/api/users/${ME_ID}/preferences`)
       .send({ reminder_hour: 9 });
+    expect(res.status).toBe(200);
+    expect(res.body.reminder_hour).toBe(9);
+    expect(mockQuery.mock.calls[0][1]).toEqual([9, ME_ID]);
+  });
+
+  it('updates both preferences at once', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [{ id: ME_ID }] });
+    await request(app).patch(`/api/users/${ME_ID}/preferences`).send({ push_reminders_enabled: false, reminder_hour: 0 });
+    expect(mockQuery.mock.calls[0][1]).toEqual([false, 0, ME_ID]);
+  });
+
+  it.each([24, -1, 7.5, '8'])('returns 400 for reminder_hour %p', async (hour) => {
+    const res = await request(app).patch(`/api/users/${ME_ID}/preferences`).send({ reminder_hour: hour });
     expect(res.status).toBe(400);
+    expect(mockQuery).not.toHaveBeenCalled();
   });
 
   it('returns 400 when body is empty', async () => {

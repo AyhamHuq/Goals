@@ -10,33 +10,31 @@ import { ToastProvider } from './components/Toast';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SandboxBanner } from './components/SandboxBanner';
 import { registerServiceWorker } from './utils/pushNotifications';
-import { isAdminHostname } from './utils/adminHost';
+import { mainAppUrl } from './utils/adminHost';
 
-const isAdminSubdomain = isAdminHostname(window.location.hostname);
+// The separate admin site is retired: its hostnames send people to Manage group in the main app
+// (Caddy redirects them too; this covers the time before that is in place).
+const mainApp = mainAppUrl(window.location);
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: 1,
-      staleTime: 30_000,
+if (mainApp) {
+  window.location.replace(mainApp);
+} else {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: 1,
+        staleTime: 30_000,
+      },
     },
-  },
-});
+  });
 
-if (!isAdminSubdomain) {
   registerServiceWorker();
-}
 
-ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
-  <React.StrictMode>
-    <AppThemeProvider>
-      <QueryClientProvider client={queryClient}>
-        <BrowserRouter>
-          {isAdminSubdomain ? (
-            <ErrorBoundary>
-              <App />
-            </ErrorBoundary>
-          ) : (
+  ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
+    <React.StrictMode>
+      <AppThemeProvider>
+        <QueryClientProvider client={queryClient}>
+          <BrowserRouter>
             <UserProvider>
               <PeriodProvider>
                 <ToastProvider>
@@ -47,9 +45,9 @@ ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
                 </ToastProvider>
               </PeriodProvider>
             </UserProvider>
-          )}
-        </BrowserRouter>
-      </QueryClientProvider>
-    </AppThemeProvider>
-  </React.StrictMode>
-);
+          </BrowserRouter>
+        </QueryClientProvider>
+      </AppThemeProvider>
+    </React.StrictMode>
+  );
+}

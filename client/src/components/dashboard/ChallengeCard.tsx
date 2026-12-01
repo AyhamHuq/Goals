@@ -25,10 +25,12 @@ export default function ChallengeCard({
   const elapsedPct = challenge.total_days > 0 ? ((challenge.total_days - challenge.days_remaining) / challenge.total_days) * 100 : 100;
   const end = parseISO(challenge.end_date.slice(0, 10));
   const start = subDays(end, Math.max(challenge.total_days - 1, 0));
+  // The admin picks the leader, weighing consistency, goal difficulty and progress
+  const pickedBy = challenge.leader_set_by_name
+    ? `, picked by ${challenge.leader_set_by_name} for consistency, goal difficulty and progress.`
+    : '.';
   const leader = challenge.leader_name
-    ? challenge.leader_id === currentUserId
-      ? 'You are leading.'
-      : `${challenge.leader_name} is leading.`
+    ? (challenge.leader_id === currentUserId ? 'You are leading' : `${challenge.leader_name} is leading`) + pickedBy
     : null;
   const daysLeft = `${challenge.days_remaining} day${challenge.days_remaining === 1 ? '' : 's'} left`;
 

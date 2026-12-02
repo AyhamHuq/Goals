@@ -6,6 +6,8 @@ on:
   pull_request:
     paths:
       - 'dev.sh'
+      - 'scripts/load-env.sh'
+      - 'scripts/test-dev-env.sh'
       - 'docker-compose*.yml'
       - '.env.example'
       - '.nvmrc'
@@ -22,6 +24,8 @@ on:
     branches: [main]
     paths:
       - 'dev.sh'
+      - 'scripts/load-env.sh'
+      - 'scripts/test-dev-env.sh'
       - 'docker-compose*.yml'
       - '.env.example'
       - '.nvmrc'
@@ -94,6 +98,9 @@ jobs:
           test -x dev.sh
           if grep -q $'\r' dev.sh; then echo 'dev.sh has CRLF line endings' >&2; exit 1; fi
           ./dev.sh help
+
+      - name: .env loader handles Compose-style files (spaces, CRLF, comments, no execution)
+        run: bash scripts/test-dev-env.sh
 
       - name: Set up (env, deps, database, migrate, seed)
         run: |

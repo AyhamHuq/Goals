@@ -154,8 +154,10 @@ The defaults work without edits. These are optional and the app runs fine withou
   Without them the server logs the link it would have sent to its console.
 - `BETTER_AUTH_SECRET` is not needed while `NODE_ENV=development`.
 
-Values containing spaces must be quoted, because `dev.sh` loads `.env` as a shell file:
-`EMAIL_FROM="Family Goals <noreply@example.com>"`.
+`.env` follows Docker Compose's rules, so quoting is optional: `SEED_USERS=Ann, Bob` and
+`EMAIL_FROM="Family Goals <noreply@example.com>"` both work. `dev.sh` parses the file itself and never
+executes anything in it (`$(...)` stays literal). A `#` starts a comment at the start of a line or
+after whitespace.
 
 Other knobs: `PORT` (API port; `dev.sh` points the Vite proxy at it), `VITE_API_PROXY_TARGET`
 (where the Vite dev server proxies `/api` and `/health`, default `http://localhost:3001`), and

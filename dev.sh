@@ -30,6 +30,9 @@ error() { echo -e "${RED}[goals]${NC} $*" >&2; exit 1; }
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
+# shellcheck source=scripts/load-env.sh
+. "$ROOT/scripts/load-env.sh"
+
 COMPOSE_FILES=(
   -f "$ROOT/docker-compose.yml"
   -f "$ROOT/docker-compose.dev.yml"
@@ -105,12 +108,10 @@ setup_env() {
     ok "Created .env — edit it if you need custom settings"
   fi
 
-  # Load .env into this shell (tolerating CRLF line endings) so DB_PASSWORD, PORT, etc. agree
-  # with what Docker Compose reads from the same file. Quote values that contain spaces.
-  set -a
-  # shellcheck disable=SC1090
-  . <(sed 's/\r$//' "$ROOT/.env")
-  set +a
+  # Load .env into this shell so DB_PASSWORD, PORT, etc. agree with what Docker Compose reads
+  # from the same file. It is parsed with Compose rules (not sourced), so unquoted values with
+  # spaces are fine and nothing in the file is ever executed. See scripts/load-env.sh.
+  load_env_file "$ROOT/.env"
 
   export SANDBOX=true
   export NODE_ENV=development

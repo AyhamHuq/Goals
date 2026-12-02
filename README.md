@@ -38,7 +38,7 @@ git clone https://github.com/AyhamHuq/Goals.git && cd Goals
 # open http://localhost:5173 and tap a profile under "Try as…"
 ```
 
-Needs Node.js 22 and Docker. The full guide is [docs/development.md](docs/development.md).
+Needs Node.js 22.9+, Docker with Compose v2 (running), and a bash shell (on Windows, Git Bash). Check the [prerequisites](docs/development.md#prerequisites) first; the full guide is [docs/development.md](docs/development.md).
 
 ## Documentation
 

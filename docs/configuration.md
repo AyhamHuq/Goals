@@ -63,11 +63,12 @@ These turn on one-tap **Try as…** sign-in with throwaway `<name>@demo.local` a
 | `SANDBOX`       | No       | -               | `true` for a sandbox stack (`docker-compose.sandbox.yml`, `./dev.sh`): enables `POST /api/sandbox/reset` (empties every data table, logins included, and re-seeds) and quick sign-in. The UI shows an amber banner |
 | `DEMO_PASSWORD` | No       | `demo-password` | Shared password of the `<name>@demo.local` quick-sign-in accounts. Every visitor to a sandbox sees it, so never reuse a real password                                                                              |
 
-### Testing
+### Local development and testing
 
-| Name                | Required | Default                                                                 | What it does                                                                                                                               |
-| ------------------- | -------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `TEST_DATABASE_URL` | No       | `DATABASE_URL`, else `postgres://goals:goals@localhost:5432/goals_test` | Database the server's integration tests (`npm run test:integration`) run against. They truncate its tables, so never point it at real data |
+| Name                    | Required | Default                                            | What it does                                                                                                                                                                                               |
+| ----------------------- | -------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TEST_DATABASE_URL`     | No       | `postgres://goals:goals@localhost:5432/goals_test` | Database the server's integration tests (`npm run test:integration`) run against. They truncate its tables, so the database name must end in `_test` or the tests refuse to run. `DATABASE_URL` is ignored |
+| `VITE_API_PROXY_TARGET` | No       | `http://localhost:3001`                            | Where the Vite dev server proxies `/api` in development. `./dev.sh` sets it from `PORT`                                                                                                                    |
 
 ## Setup notes
 

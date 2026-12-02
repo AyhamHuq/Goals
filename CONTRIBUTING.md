@@ -28,7 +28,7 @@ For a large change, open an issue first so we can agree on the approach before y
 
 ## Checks to run
 
-Run these in `server/` and in `client/` before you push. CI runs the same checks.
+Run these in `server/` and in `client/` before you push. CI runs all of them except the formatting check, plus a dependency audit, a client build and CodeQL.
 
 | Check                                      | Command                    |
 | ------------------------------------------ | -------------------------- |

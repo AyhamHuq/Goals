@@ -48,17 +48,17 @@ Edit `.env`. These are the variables a production deployment needs (details in [
 | `BETTER_AUTH_URL`                                      | Your public origin with no trailing slash, for example `https://goals.example.com` |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_EMAIL` | For push notifications. Generate with `npx web-push generate-vapid-keys`           |
 
-Optional: `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` for Google sign-in, `RESEND_API_KEY` and `EMAIL_FROM` for password-reset email, `TRUSTED_ORIGINS`, `APP_TIMEZONE`. Also remove or change the `.env.example` development values (`NODE_ENV=development`, `BETTER_AUTH_SECRET=change_me…`) rather than shipping them.
+Optional: `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` for Google sign-in, `RESEND_API_KEY` and `EMAIL_FROM` for password-reset email, `TRUSTED_ORIGINS`, `APP_TIMEZONE`. `.env.example` is set up for local development, so change `NODE_ENV=development` to `production` (or delete the line) rather than shipping it. The server refuses to start outside development without `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL`.
 
 ### 2. Connect the reverse proxy
 
-`docker-compose.yml` attaches the `client` container to an external Docker network named `web`, which your proxy joins so it can reach the container without publishing ports on the host:
+The base `docker-compose.yml` keeps all three containers on a private network and publishes nothing. A deployment override attaches the `client` container to an external Docker network named `web`, which your proxy also joins, so the proxy can reach the container without publishing ports on the host. Create that network once:
 
 ```bash
 docker network create web
 ```
 
-Point the proxy's upstream at the `client` container on port 80. When several stacks share one `web` network, give each client a unique network alias in an override file so names do not collide. [`docker-compose.prod.yml`](../docker-compose.prod.yml) is an example:
+[`docker-compose.prod.yml`](../docker-compose.prod.yml) is that override. It gives the client a unique network alias, so several stacks can share one `web` network without their names colliding:
 
 ```yaml
 services:
@@ -68,6 +68,10 @@ services:
       web:
         aliases:
           - goals-prod-client
+
+networks:
+  web:
+    external: true
 ```
 
 The proxy then forwards `goals.example.com` to `http://goals-prod-client:80`. If you would rather not use a shared network, add a `ports: ["127.0.0.1:8080:80"]` mapping to `client` in your own override and forward to `http://127.0.0.1:8080`.
@@ -76,7 +80,10 @@ Whatever proxy you use, it must:
 
 1. terminate TLS for your domain;
 2. forward `/` (all paths, including `/api/`) to the `client` container;
-3. send `X-Forwarded-For` and `X-Forwarded-Proto`, which most proxies do by default.
+3. send `X-Forwarded-For` and `X-Forwarded-Proto`, which most proxies do by default;
+4. pass through the response headers the `client` container sets (Content-Security-Policy, HSTS, `X-Frame-Options` and the rest, see `client/security-headers.conf`) rather than stripping or overriding them.
+
+The containers are hardened on their own: the server runs as the unprivileged `node` user, the API rate-limits sign-in and other guessable routes, and 5xx errors never expose internal messages. See [ARCHITECTURE.md](../ARCHITECTURE.md) for details.
 
 ### 3. Start the stack
 
@@ -127,4 +134,4 @@ The server restarts, applies any new migrations and starts serving again. Check 
 
 ## Continuous deployment example
 
-This repository's own CI (`.github/workflows/ci.yml`) is one way to automate the steps above. After the tests pass, a deploy job connects to the server over SSH, resets the checkout to the deployed ref, writes environment settings into the server's `.env` from GitHub **environment** secrets and variables (separate `staging` and `production` environments, each with its own `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL`), and runs `docker compose up -d --build`. The host, user and SSH key are stored as repository secrets. You do not need any of this: running the commands above by hand, or from your own pipeline, is equivalent.
+This repository's own CI (`.github/workflows/ci.yml`) is one way to automate the steps above. After the tests pass, a deploy job connects to the server over SSH, resets the checkout to the deployed ref, writes environment settings into the server's `.env` from GitHub **environment** secrets and variables (separate `staging` and `production` environments, each with its own `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL`), and runs `docker compose up -d --build`. The SSH host, user and key are environment secrets too, the server path is the `DEPLOY_DIR` repository variable, and the production environment only accepts deployments from `main`. Deploys run one at a time, pull requests from forks never deploy, and nothing from a pull request is pasted into the remote script unchecked. You do not need any of this: running the commands above by hand, or from your own pipeline, is equivalent.

@@ -667,18 +667,30 @@ Accounts are built on [Better Auth](https://www.better-auth.com). Every API rout
 3. The server checks the token (unknown 404, expired or used 410), refuses if this login is already linked to a *different* profile (409, token not consumed), then consumes the token and sets `users.auth_user_id` in a single SQL statement.
 4. The client re-reads `/api/me` (which now returns that profile) and goes to `/dashboard`.
 
-Re-claiming a profile deliberately replaces its `auth_user_id`; it doubles as the "forgot password" fallback (issue a new link, attach a new login).
+Re-claiming a profile deliberately replaces its `auth_user_id`; it doubles as the "forgot password" fallback (issue a new link, attach a new login). Issuing a link retires the profile's older unused links in the same statement, so a link shared or leaked earlier stops working once a fresh one exists.
 
 **Server wiring.**
 - `server/src/auth/auth.ts`: `getAuth()` lazily builds the `betterAuth({...})` instance (pg pool, `modelName` renames, 60-day sessions, `trustedOrigins` from `BETTER_AUTH_URL` + `TRUSTED_ORIGINS`, Google only when configured, client IP taken from `X-Forwarded-For` skipping the private reverse-proxy and nginx hops).
 - `app.ts` mounts `app.all('/api/auth/*', …)` **before** `express.json()` (Better Auth parses its own bodies).
 - `server/src/auth/currentMember.ts`: `getCurrentMember(req)` → `{ authUser, member }` (session via `auth.api.getSession`, then `users` by `auth_user_id`). This is the single seam route tests mock (`jest.mock('../../auth/currentMember')`).
 - `server/src/services/claimService.ts`: claim token create/redeem, and `syncAdminRole()`, an idempotent startup step that sets `role='admin'` for `ADMIN_USER_ID`.
-- `config.assertAuthConfig()` runs at startup: `BETTER_AUTH_SECRET` is required whenever `NODE_ENV` is not `development`/`test` (so staging and production fail fast with a clear message).
+- `config.assertAuthConfig()` runs at startup: `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL` are required whenever `NODE_ENV` is not `development`/`test` (so staging and production fail fast with a clear message; without the URL, Better Auth would build reset links from the request's `Host` header). An unset `NODE_ENV` means `production`: development behaviour (quick sign-in, relaxed checks, localhost CORS) must be asked for explicitly, which `./dev.sh` and `.env.example` do.
 
 **Enforcement.** `app.ts` mounts `requireMember` in front of the users, categories, goals, progress, dashboard, history, daily-completions and likes routers; `push.ts` applies it itself after the public `vapid-public-key` route. `requireMember` is built on `getCurrentMember(req)`, sets `req.member = { id, group_id, role }` (typed through declaration merging in `server/src/types/express.d.ts`; read it with `memberOf(req)`) and answers 401 / 403 `no_profile`. `requireGroupAdmin` additionally requires `role = 'admin'` (403 otherwise); the admin routes of `/api/groups` use it. `requireSession` only needs a login, for the routes a person without a profile uses to create or join a group; it sets `req.authUser` (read with `authUserOf(req)`) and also `req.member` when a profile exists. The per-route rules are in [Access rules](#access-rules).
 
 **CORS.** `app.ts` does not reflect arbitrary origins. Cross-origin requests are allowed (with credentials) only from `getAllowedOrigins()` in `config.ts`: `BETTER_AUTH_URL` + `TRUSTED_ORIGINS`, plus `http://localhost:5173` in development. Requests without an `Origin` header (same-origin, curl, health checks) are unaffected; the same list is Better Auth's `trustedOrigins`.
+
+**Rate limits.** Better Auth's built-in limiter covers `/api/auth/*` (sign-in, sign-up, password reset) and is on in every environment except development and test. Other routes that could be abused use `middleware/rateLimit.ts` (`express-rate-limit`, in-memory store, so it assumes a single server instance), keyed by the signed-in member or login rather than by IP, because behind the proxies many people can share an address:
+
+| Route | Limit |
+|-------|-------|
+| `POST /api/push/subscribe` | 20 per 15 minutes |
+| `POST /api/claims/:token` | 10 per 15 minutes (slows guessing of claim links) |
+| `GET /api/groups/lookup/:code`, `POST /api/groups/join` | 20 per 15 minutes, shared (slows guessing of invite codes) |
+
+Over the limit the API answers `429 { error }` with draft-7 `RateLimit` headers. The limiters are skipped under `NODE_ENV=test` except in their own tests.
+
+**Errors.** `middleware/errorHandler.ts` logs every error with its stack. Outside development, a 5xx response only says `{ error: 'Internal server error' }`, so database or library messages never reach clients; 4xx messages are passed through. `app.ts` also turns off `X-Powered-By`.
 
 **Sandbox and local dev ("quick login").** These environments seed fake profiles, and signing in as one is still real authentication, with one tap:
 - `config.quickLogin` is `true` only when `SANDBOX=true` or `NODE_ENV=development`. Production and staging never have it on otherwise (covered by `config.test.ts`).
@@ -760,7 +772,9 @@ Requests whose login got a profile some other way (e.g. a claim link) are hidden
 - `components/manage/` (route `/members`, inside `Layout`): see "Manage group: the admin panel". Admins get **Manage group** (with what is waiting); everyone else sees the plain member list (`MembersReadOnly`: Members in the sidebar and the phone profile sheet). Members, invite link and join requests live in `components/manage/people/` (`PeopleSection`, `InviteSection`, `RequestsSection`).
 - `api/groups.ts` and `hooks/useGroups.ts` (react-query; `['group']`, `['group-requests']`; onboarding mutations invalidate `['me']`). `UserContext` also exposes `pendingRequest`.
 
-**Reverse proxy.** `client/nginx.conf` appends to `X-Forwarded-For` and forwards the reverse proxy's `X-Forwarded-Proto`, so rate limiting sees real client IPs and cookies are marked Secure.
+**Reverse proxy.** `client/nginx.conf` appends to `X-Forwarded-For` and forwards the reverse proxy's `X-Forwarded-Proto`, so cookies are marked Secure and Better Auth resolves the client IP (it skips the private proxy hops). Express trusts only loopback and private hops (`trust proxy`), so a client cannot spoof `req.ip` or `req.secure`.
+
+**Response headers and caching.** nginx sends `server_tokens off` and the headers in `client/security-headers.conf` on every response: a Content-Security-Policy (same origin only, plus Google Fonts; `style-src 'unsafe-inline'` because MUI/emotion injects styles; `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy` and HSTS. `index.html` and `sw.js` are `no-cache` so a deploy reaches everyone promptly; the fingerprinted `/assets/` are cached for a year. Any `location` block that sets its own `add_header` must include the snippet again (nginx drops inherited headers there).
 
 ## Frequency Calculation Logic
 
@@ -818,6 +832,8 @@ Computed on-the-fly from `progress_entries` — no cached column needed. Uses a 
 
 Sends Web Push notifications via the `web-push` npm package using VAPID authentication. Requires `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_EMAIL` env vars.
 
+Because the server POSTs to whatever endpoint a browser registered, `isAllowedPushEndpoint()` only accepts `https:` URLs on the real push services (hostname equal to or a subdomain of `fcm.googleapis.com`, `android.googleapis.com`, `push.services.mozilla.com`, `notify.windows.com` or `push.apple.com`). Subscribing validates it, and sending deletes any stored row that fails it instead of calling it. Each member keeps at most 10 subscriptions: subscribing drops the oldest beyond that, and re-subscribing the same endpoint refreshes it.
+
 ### Reminders (`server/src/services/reminderService.ts`)
 
 `runHourly(now)` runs from `node-cron` every hour at `:00` on the group clock (`server/src/index.ts`). It sends each member's daily reminder, the optional 9 PM close-out nudge and, at midnight, ends challenges that ran out. The rules are described under [Manage group](#manage-group-the-admin-panel). In short, `sendDailyReminders` picks members with `push_reminders_enabled`, a `reminder_hour` matching the hour, a push subscription and no close-out today. Each send first claims its `notification_log` row, so overlapping runs never send twice.
@@ -865,15 +881,23 @@ The stack sits behind any reverse proxy that terminates HTTPS (required for secu
 
 | File | Purpose |
 |------|---------|
-| `docker-compose.yml` | Base: three services, healthchecks, environment forwarding |
-| `docker-compose.prod.yml` | Example override for a deployment: a unique network alias for the client on the shared `web` network |
-| `docker-compose.staging.yml` | Example second environment on the same host: its own database and alias |
+| `docker-compose.yml` | Base: three services on a private network, healthchecks, environment forwarding. Works on its own locally |
+| `docker-compose.prod.yml` | Example override for a deployment: declares the external `web` network the reverse proxy uses and attaches the client to it under a unique alias |
+| `docker-compose.staging.yml` | Example second environment on the same host: its own database, `NODE_ENV=staging`, and its own alias on `web` |
 | `docker-compose.sandbox.yml` | Local development: `goals_sandbox` database, `SANDBOX=true` |
 | `docker-compose.dev.yml` | Local development: publishes Postgres on `localhost:5432` for host-side migrations and seeding |
 
 ### CI/CD
 
-`.github/workflows/ci.yml` runs the server and client tests, typechecks, lint, a dependency audit and a client build on every pull request, and the server integration tests against a Postgres service. Pull requests into `main` also deploy to a staging environment, and a push to `main` deploys to production, both over SSH using GitHub environment secrets. That deployment is specific to this repository's owner; see [docs/self-hosting.md](docs/self-hosting.md#continuous-deployment-example).
+| Workflow | What it does |
+|----------|--------------|
+| `ci.yml` | On every pull request and push to `main`: server and client tests, typechecks, lint, a dependency audit (`--audit-level=high`), a client build, and the server integration tests against a Postgres service. Pull requests into `main` from this repository also deploy to staging, and a push to `main` deploys to production (see below) |
+| `dev-setup.yml` | When dev-setup files change: follows [docs/development.md](docs/development.md) from a clean clone (`./dev.sh setup`, server boots without `DATABASE_URL`, `/health`, integration tests), runs `scripts/test-dev-env.sh`, and checks that every compose override still merges with the expected networks |
+| `codeql.yml` | CodeQL analysis of the JavaScript/TypeScript on pull requests, pushes to `main` and weekly |
+
+`.github/dependabot.yml` opens weekly, grouped update PRs for npm (server and client), GitHub Actions and the Docker base images.
+
+**Workflow hardening.** Every workflow defaults to a read-only `GITHUB_TOKEN` (`permissions: contents: read`), and every action is pinned to a full commit SHA. The deploy jobs SSH into the server and run a script there. Nothing from the event payload is interpolated into that script: values travel as environment variables, and the pull request's branch name is base64-encoded, then decoded and checked against `[A-Za-z0-9._/-]` on the server before use. Pull requests from forks never deploy (and never receive secrets). The server path comes from the `DEPLOY_DIR` repository variable. Staging and production deploys share one concurrency group, so they run one at a time without cancelling a deploy in progress. This deployment is specific to this repository's owner; see [docs/self-hosting.md](docs/self-hosting.md#continuous-deployment-example).
 
 ## Key Dependencies
 

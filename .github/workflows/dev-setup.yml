@@ -69,9 +69,9 @@ jobs:
           docker compose -f docker-compose.yml -f docker-compose.dev.yml config > /dev/null
           docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.sandbox.yml config > /dev/null
 
-      - name: Prod, staging and demo keep the client on goals-net and the external web network
+      - name: Prod and staging keep the client on goals-net and the external web network
         run: |
-          for env in prod staging demo; do
+          for env in prod staging; do
             echo "::group::$env"
             docker compose -f docker-compose.yml -f "docker-compose.$env.yml" config > "/tmp/$env.yml"
             cat "/tmp/$env.yml"

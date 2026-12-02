@@ -168,7 +168,7 @@ Other knobs: `PORT` (API port; `dev.sh` points the Vite proxy at it), `VITE_API_
 With `NODE_ENV=development` (or `SANDBOX=true`) the sign-in page shows a **Try as...** list of the
 seeded members. One tap signs you in as that person; no account is needed. Behind the scenes each
 member has a throwaway `<name>@demo.local` login with the shared password `demo-password`
-(`DEMO_PASSWORD` in `.env`). It never exists outside development, sandbox and demo setups.
+(`DEMO_PASSWORD` in `.env`). The logins are only created in development and sandbox setups.
 
 The seed creates the names in `SEED_USERS` (default `Alice,Bob,Charlie,Diana,Eve,Frank`).
 
@@ -240,6 +240,6 @@ created with. Either put the original password back in `.env` or run `./dev.sh r
 **The sign-in page has no "Try as..." list.** The server is not running with `NODE_ENV=development`:
 check that `.env` exists and contains it.
 
-**`network web declared as external`.** That network is only used by the production, staging and
-demo overrides (`docker-compose.prod.yml` and friends). Local development never needs it; make sure
+**`network web declared as external`.** That network is only used by the production and staging
+overrides (`docker-compose.prod.yml` and `docker-compose.staging.yml`). Local development never needs it; make sure
 you are using `docker-compose.yml` with `docker-compose.dev.yml` as shown above.

@@ -6,13 +6,66 @@ Everything here is checked automatically by the `Dev setup` GitHub workflow
 
 ## Prerequisites
 
-| Tool | Version | Notes |
-| --- | --- | --- |
-| Node.js | 22 (`>=22.9`) | `.nvmrc` pins 22: `nvm use` / `fnm use`. The server's npm scripts rely on `node --env-file-if-exists`. |
-| Docker | with Compose v2 | `docker compose version` must work. Only the PostgreSQL container is used for development. |
-| bash | any recent | macOS and Linux have it. On Windows use Git Bash or WSL (see [Windows](#windows)). |
+Install and check these **before** running `./dev.sh`. You do not need to install PostgreSQL: it
+runs in Docker.
 
-You do not need to install PostgreSQL: it runs in Docker.
+- [ ] **Node.js 22.9 or newer.** `.nvmrc` pins 22. The server's npm scripts rely on
+      `node --env-file-if-exists`, which needs 22.9+.
+- [ ] **Docker with Compose v2, and the Docker daemon running.** Only the PostgreSQL container is
+      used for development.
+- [ ] **A bash shell.** `dev.sh` is a bash script.
+- [ ] **Git.** `.gitattributes` keeps `dev.sh` on LF line endings so it runs on Windows checkouts.
+- [ ] **Free ports:** 5432 (PostgreSQL; stop any local Postgres or other container using it), 3001
+      (API) and 5173 (web client).
+
+**After installing anything, open a new terminal.** Terminals that were already open do not see the
+updated PATH, which is the usual cause of `docker: command not found` or `node: command not found`
+right after an install. (`dev.sh` works around the Docker case for you, but not Node.)
+
+### Windows
+
+- **Node:** run the installer from <https://nodejs.org/>, or `winget install OpenJS.NodeJS.22`.
+  Alternatively use [nvm-windows](https://github.com/coreybutler/nvm-windows) or `fnm`.
+- **Docker:** install [Docker Desktop](https://docs.docker.com/get-docker/). It needs WSL 2, which
+  the installer sets up; you may be asked to reboot. Start Docker Desktop and wait until it says
+  the engine is running. Docker Desktop adds itself to your PATH
+  (`%LOCALAPPDATA%\Programs\DockerDesktop\resources\bin`, or `C:\Program Files\Docker\Docker\resources\bin`
+  for a machine-wide install), but only terminals opened afterwards see it.
+- **bash:** use **Git Bash**, which comes with [Git for Windows](https://git-scm.com/download/win).
+  Run `./dev.sh` from the repo root **in Git Bash**, not in PowerShell or cmd. WSL 2 also works:
+  clone inside the WSL filesystem (`~/...`, not `/mnt/c/...`), which is much faster, and install
+  Node inside WSL too.
+
+### macOS
+
+- **Node:** `nvm install` or `fnm install` in the repo root (reads `.nvmrc`), or the installer from
+  <https://nodejs.org/>. (`brew install node@22` also works.)
+- **Docker:** install [Docker Desktop](https://docs.docker.com/get-docker/), start it, and wait
+  until it says the engine is running.
+- **bash and git:** both ship with macOS (install the Command Line Tools if prompted).
+
+### Linux
+
+- **Node:** `nvm install` / `fnm install` in the repo root (reads `.nvmrc`), or your distribution's
+  NodeSource packages. Distribution-packaged Node is often too old.
+- **Docker:** install Docker Engine plus the Compose plugin
+  ([instructions](https://docs.docker.com/engine/install/)), make sure the service is running
+  (`sudo systemctl start docker`), and add yourself to the `docker` group
+  (`sudo usermod -aG docker $USER`, then log in again) so you do not need `sudo`.
+- **bash and git:** from your package manager.
+
+### Verify your setup
+
+Run these in the terminal you will use for `./dev.sh`:
+
+```bash
+node --version          # v22.9.0 or newer
+docker version          # must show both a Client and a Server section
+docker compose version  # Docker Compose version v2.x
+```
+
+If `docker version` shows a Client but an error where the Server should be, Docker is installed but
+not running: start Docker Desktop (or the service) and try again.
 
 ## Quick start
 
@@ -27,7 +80,8 @@ Then open <http://localhost:5173> and pick a name under **Try as...** on the sig
 
 `./dev.sh` does this, in order, and is safe to re-run:
 
-1. Checks for `docker`, Docker Compose v2, `node` (22.9+) and `npm`.
+1. Checks the [prerequisites](#prerequisites): `docker` (it also finds Docker Desktop when your
+   terminal's PATH is stale), Compose v2, a running Docker daemon, `node` 22.9+ and `npm`.
 2. Copies `.env.example` to `.env` if there is no `.env` yet, then loads `.env`.
 3. Runs `npm ci` in `server/` and `client/` if their `node_modules` are missing.
 4. Starts the PostgreSQL 16 container (published on `localhost:5432`) and waits until it accepts
@@ -165,7 +219,18 @@ container) is using `localhost:5432`. Stop it, or stop the other project's conta
 with CRLF line endings. The repo's `.gitattributes` forces LF for `*.sh`; re-clone, or convert it
 with `dos2unix dev.sh`.
 
-**`Node 22.9+ required`.** Run `nvm use` (or `fnm use`) in the repo root to pick up `.nvmrc`.
+**`Node 22.9+ is required`.** Run `nvm install && nvm use` (or `fnm use`) in the repo root to pick
+up `.nvmrc`, or install Node 22 from <https://nodejs.org/> (`winget install OpenJS.NodeJS.22` on
+Windows), then open a new terminal.
+
+**`docker: command not found`.** Docker is not installed, or this terminal was opened before it
+was and does not have it on PATH yet. Open a new terminal. `dev.sh` also looks in Docker Desktop's
+install folders and uses it for that run, so if you still see this, Docker is not installed:
+<https://docs.docker.com/get-docker/>.
+
+**`Cannot connect to the Docker daemon` / `Docker is installed but not running`.** Start Docker
+Desktop (or `sudo systemctl start docker` on Linux), wait until it reports the engine is running
+(`docker version` shows a Server section), and run `./dev.sh` again.
 
 **`password authentication failed`.** The Postgres volume remembers the `DB_PASSWORD` it was first
 created with. Either put the original password back in `.env` or run `./dev.sh reset`.
@@ -176,9 +241,3 @@ check that `.env` exists and contains it.
 **`network web declared as external`.** That network is only used by the production, staging and
 demo overrides (`docker-compose.prod.yml` and friends). Local development never needs it; make sure
 you are using `docker-compose.yml` with `docker-compose.dev.yml` as shown above.
-
-## Windows
-
-Use Git Bash (installed with Git for Windows) or WSL, with Docker Desktop running. In WSL, keep the
-clone inside the Linux filesystem (`~/...`, not `/mnt/c/...`) for much faster installs and file
-watching. Install Node 22 inside whichever shell you use.

@@ -43,24 +43,57 @@ TEST_DB="goals_test"
 
 # ── Prerequisites ─────────────────────────────────────────────────────────────
 
+# Docker Desktop installs its CLI in a known folder and adds it to PATH, but a terminal opened
+# before the install does not see that. Print the folder that holds docker, if it exists.
+find_docker_desktop_bin() {
+  local candidates=() local_appdata dir
+  if [[ -n "${LOCALAPPDATA:-}" ]]; then
+    local_appdata="$LOCALAPPDATA"
+    command -v cygpath >/dev/null 2>&1 && local_appdata="$(cygpath -u "$LOCALAPPDATA")"
+    candidates+=("$local_appdata/Programs/DockerDesktop/resources/bin")  # Windows, per-user install
+  fi
+  candidates+=(
+    "/c/Program Files/Docker/Docker/resources/bin"                       # Windows, machine-wide install
+    "/Applications/Docker.app/Contents/Resources/bin"                    # macOS
+  )
+  for dir in "${candidates[@]}"; do
+    if [[ -e "$dir/docker" || -e "$dir/docker.exe" ]]; then
+      echo "$dir"
+      return 0
+    fi
+  done
+  return 1
+}
+
 check_deps() {
-  local missing=()
-  command -v docker >/dev/null 2>&1 || missing+=("docker")
-  command -v node   >/dev/null 2>&1 || missing+=("node (22+)")
-  command -v npm    >/dev/null 2>&1 || missing+=("npm")
-  if [[ ${#missing[@]} -gt 0 ]]; then
-    error "Missing required tools: ${missing[*]}"
+  if ! command -v docker >/dev/null 2>&1; then
+    local docker_bin
+    if docker_bin="$(find_docker_desktop_bin)"; then
+      warn "Docker Desktop found at $docker_bin but not on this terminal's PATH"
+      warn "(open a new terminal after installing). Using it for this run."
+      export PATH="$docker_bin:$PATH"
+    else
+      error "Docker is not installed (or not on PATH). Install Docker Desktop (Windows/macOS) or Docker Engine with the compose plugin (Linux): https://docs.docker.com/get-docker/ - then open a new terminal."
+    fi
   fi
 
-  docker compose version >/dev/null 2>&1 \
-    || error "Docker Compose v2 is required ('docker compose' did not work)"
+  command -v node >/dev/null 2>&1 \
+    || error "Node.js is not installed. Install Node 22.9+: https://nodejs.org/, or use nvm/fnm ('nvm install' reads .nvmrc), or on Windows 'winget install OpenJS.NodeJS.22'."
+  command -v npm >/dev/null 2>&1 \
+    || error "npm was not found; it ships with Node.js. Install Node 22.9+: https://nodejs.org/"
 
   # The server npm scripts use node --env-file-if-exists, which needs Node 22.9+
   local node_ok
   node_ok=$(node -e "const [a,b]=process.versions.node.split('.').map(Number);process.stdout.write(a>22||(a===22&&b>=9)?'yes':'no')")
   if [[ "$node_ok" != "yes" ]]; then
-    error "Node 22.9+ required (found $(node --version)); see .nvmrc"
+    error "Node 22.9+ is required (found $(node --version)). Get it from https://nodejs.org/, or run 'nvm install && nvm use' / 'fnm use' (reads .nvmrc), or on Windows 'winget install OpenJS.NodeJS.22'. Then open a new terminal."
   fi
+
+  docker compose version >/dev/null 2>&1 \
+    || error "Docker Compose v2 is required ('docker compose version' failed). Update Docker Desktop, or install the compose plugin: https://docs.docker.com/compose/install/"
+
+  docker info >/dev/null 2>&1 \
+    || error "Docker is installed but not running: start Docker Desktop (or the docker service) and wait until it reports it is running, then try again."
 }
 
 # ── Environment ───────────────────────────────────────────────────────────────
@@ -258,6 +291,7 @@ case "$cmd" in
     ok "Setup complete. Start the servers with: (cd server && npm run dev) and (cd client && npm run dev)"
     ;;
   stop)
+    check_deps
     stop_db
     ;;
   reset)
@@ -268,6 +302,7 @@ case "$cmd" in
     start_dev_servers
     ;;
   logs)
+    check_deps
     docker compose "${COMPOSE_FILES[@]}" logs -f
     ;;
   seed)

@@ -1,10 +1,6 @@
-version: '3.9'
-
 networks:
   goals-net:
     driver: bridge
-  web:
-    external: true
 
 volumes:
   pgdata:
@@ -66,5 +62,4 @@ services:
         condition: service_healthy
     networks:
       goals-net: {}
-      web: {}
     restart: unless-stopped

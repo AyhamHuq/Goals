@@ -1,0 +1,129 @@
+name: Dev setup
+
+# Follows the newcomer path from docs/development.md on a clean machine, so the local-development
+# instructions cannot silently rot. Informational: not a required check.
+on:
+  pull_request:
+    paths:
+      - 'dev.sh'
+      - 'docker-compose*.yml'
+      - '.env.example'
+      - '.nvmrc'
+      - 'db/**'
+      - 'server/package.json'
+      - 'server/package-lock.json'
+      - 'client/package.json'
+      - 'client/package-lock.json'
+      - 'server/src/test/**'
+      - 'server/src/db/**'
+      - 'docs/development.md'
+      - '.github/workflows/dev-setup.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'dev.sh'
+      - 'docker-compose*.yml'
+      - '.env.example'
+      - '.nvmrc'
+      - 'db/**'
+      - 'server/package.json'
+      - 'server/package-lock.json'
+      - 'client/package.json'
+      - 'client/package-lock.json'
+      - 'server/src/test/**'
+      - 'server/src/db/**'
+      - 'docs/development.md'
+      - '.github/workflows/dev-setup.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-setup-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compose-config:
+    name: Compose files are valid
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Base file alone needs no external network
+        run: |
+          cp .env.example .env
+          docker compose -f docker-compose.yml config > /tmp/base.yml
+          if grep -qE '^  web:$|^\s+web:' /tmp/base.yml; then
+            echo "docker-compose.yml must not reference the external 'web' network" >&2
+            exit 1
+          fi
+
+      - name: Local development overrides merge
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.dev.yml config > /dev/null
+          docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.sandbox.yml config > /dev/null
+
+      - name: Prod, staging and demo keep the client on goals-net and the external web network
+        run: |
+          for env in prod staging demo; do
+            echo "::group::$env"
+            docker compose -f docker-compose.yml -f "docker-compose.$env.yml" config > "/tmp/$env.yml"
+            cat "/tmp/$env.yml"
+            echo "::endgroup::"
+            # web is declared external, and the client joins it with the per-environment alias
+            grep -A3 -E '^  web:$' "/tmp/$env.yml" | grep -q 'external: true'
+            grep -q "goals-$env-client" "/tmp/$env.yml"
+            grep -q 'goals-net' "/tmp/$env.yml"
+          done
+
+  newcomer-path:
+    name: Clone, ./dev.sh setup, server starts
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: dev.sh is executable and has LF line endings
+        run: |
+          test -x dev.sh
+          if grep -q $'\r' dev.sh; then echo 'dev.sh has CRLF line endings' >&2; exit 1; fi
+          ./dev.sh help
+
+      - name: Set up (env, deps, database, migrate, seed)
+        run: |
+          # No .env yet: dev.sh creates it from .env.example, exactly like a new contributor
+          ./dev.sh setup
+
+      - name: Start the server the way "npm run dev" does and wait for /health
+        run: |
+          # No DATABASE_URL here: the server must pick it up from the root .env on its own
+          (cd server && nohup npm run dev > /tmp/server.log 2>&1 &)
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:3001/health; then
+              echo
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Server did not become healthy:" >&2
+          cat /tmp/server.log >&2
+          exit 1
+
+      - name: Server integration tests against the local goals_test database
+        working-directory: server
+        run: npm run test:integration
+
+      - name: Auth config endpoint responds
+        run: curl -fsS http://localhost:3001/api/auth-config
+
+      - name: Show logs on failure
+        if: failure()
+        run: |
+          echo "--- server ---"; cat /tmp/server.log || true
+          echo "--- docker ---"; docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.sandbox.yml logs db || true

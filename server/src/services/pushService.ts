@@ -7,6 +7,31 @@ export interface PushResult {
   failed: number;
 }
 
+/**
+ * Hosts of the real Web Push services, matched by hostname suffix. The server POSTs to the
+ * stored endpoint, so accepting any URL would make it fetch attacker-chosen addresses (SSRF).
+ */
+const PUSH_HOST_SUFFIXES = [
+  'fcm.googleapis.com', // Chrome, Edge, Android
+  'android.googleapis.com',
+  'push.services.mozilla.com', // Firefox (updates.push.services.mozilla.com)
+  'notify.windows.com', // Edge / Windows
+  'push.apple.com', // Safari (web.push.apple.com)
+];
+
+/** True only for https URLs on a known push service host (exact host or a subdomain of it). */
+export function isAllowedPushEndpoint(endpoint: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:') return false;
+  const host = url.hostname.toLowerCase();
+  return PUSH_HOST_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+}
+
 function initWebPush(): typeof webpush | null {
   if (!config.vapidPublicKey || !config.vapidPrivateKey) {
     return null;
@@ -31,6 +56,12 @@ export async function sendPushNotification(userId: string, title: string, body: 
   let failed = 0;
 
   for (const sub of result.rows) {
+    // Rows stored before the endpoint allowlist existed: drop them rather than POST to them.
+    if (!isAllowedPushEndpoint(sub.endpoint)) {
+      await pool.query('DELETE FROM push_subscriptions WHERE id = $1', [sub.id]);
+      failed++;
+      continue;
+    }
     const subscription = {
       endpoint: sub.endpoint,
       keys: { p256dh: sub.p256dh, auth: sub.auth },

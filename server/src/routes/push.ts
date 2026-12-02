@@ -4,6 +4,9 @@ import { pool } from '../db/pool';
 import { validate } from '../middleware/validate';
 import { requireMember, memberOf } from '../middleware/requireAuth';
 import { config } from '../config';
+import { isAllowedPushEndpoint } from '../services/pushService';
+
+const MAX_SUBSCRIPTIONS_PER_USER = 10;
 
 const router = Router();
 
@@ -19,7 +22,13 @@ router.use(requireMember);
 const subscribeSchema = z.object({
   userId: z.string().optional(),
   subscription: z.object({
-    endpoint: z.string().url(),
+    // The server POSTs to this URL later, so only real push services over https are allowed.
+    endpoint: z
+      .string()
+      .url()
+      .refine((endpoint) => isAllowedPushEndpoint(endpoint), {
+        message: 'Endpoint must be an https URL of a known push service',
+      }),
     keys: z.object({
       p256dh: z.string(),
       auth: z.string(),
@@ -34,8 +43,18 @@ router.post('/subscribe', validate(subscribeSchema), async (req: Request, res: R
     await pool.query(
       `INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth)
        VALUES ($1, $2, $3, $4)
-       ON CONFLICT (user_id, endpoint) DO UPDATE SET p256dh = $3, auth = $4`,
+       ON CONFLICT (user_id, endpoint) DO UPDATE SET p256dh = $3, auth = $4, created_at = NOW()`,
       [memberOf(req).id, subscription.endpoint, subscription.keys.p256dh, subscription.keys.auth],
+    );
+    // Cap per user: keep the newest MAX_SUBSCRIPTIONS_PER_USER, drop the oldest beyond that.
+    await pool.query(
+      `DELETE FROM push_subscriptions
+       WHERE user_id = $1
+         AND id NOT IN (
+           SELECT id FROM push_subscriptions WHERE user_id = $1
+           ORDER BY created_at DESC, id DESC LIMIT $2
+         )`,
+      [memberOf(req).id, MAX_SUBSCRIPTIONS_PER_USER],
     );
     res.status(201).json({ ok: true });
   } catch (err) {

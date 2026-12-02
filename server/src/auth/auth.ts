@@ -55,6 +55,10 @@ async function createAuth() {
     socialProviders: googleEnabled
       ? { google: { clientId: config.googleClientId, clientSecret: config.googleClientSecret } }
       : {},
+    // Better Auth's own default is on only for NODE_ENV=production, which would leave staging
+    // (NODE_ENV=staging) with no limiter on sign-in and password reset. On everywhere but
+    // local development and tests.
+    rateLimit: { enabled: config.nodeEnv !== 'development' && config.nodeEnv !== 'test' },
     advanced: {
       ipAddress: {
         ipAddressHeaders: ['x-forwarded-for'],

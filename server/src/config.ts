@@ -1,4 +1,7 @@
-const nodeEnv = process.env.NODE_ENV || 'development';
+// Fail safe: an unset NODE_ENV means production, never development. Development switches on demo
+// logins with a publicly known password, relaxes the secret check and adds localhost CORS, so
+// it has to be asked for explicitly (dev.sh and .env.example set NODE_ENV=development).
+const nodeEnv = process.env.NODE_ENV || 'production';
 
 const splitList = (value: string | undefined): string[] =>
   (value ?? '')
@@ -43,14 +46,26 @@ export function getAllowedOrigins(): string[] {
   return [...new Set(origins.filter(Boolean))];
 }
 
-/** Every environment except local development and tests must set a real auth secret. */
+/**
+ * Every environment except local development and tests must set a real auth secret and the
+ * public URL. Without BETTER_AUTH_URL, Better Auth builds password-reset and verification links
+ * from the request's Host header, which lets an attacker poison them.
+ */
 export function assertAuthConfig(): void {
   const lax = config.nodeEnv === 'development' || config.nodeEnv === 'test';
-  if (!lax && !config.betterAuthSecret) {
+  if (lax) return;
+  if (!config.betterAuthSecret) {
     throw new Error(
       'BETTER_AUTH_SECRET is required when NODE_ENV is "' +
         config.nodeEnv +
         '". Generate one with: openssl rand -base64 32',
+    );
+  }
+  if (!config.betterAuthUrl) {
+    throw new Error(
+      'BETTER_AUTH_URL is required when NODE_ENV is "' +
+        config.nodeEnv +
+        '" (the public origin, e.g. https://goals.example.com).',
     );
   }
 }

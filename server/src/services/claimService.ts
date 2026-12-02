@@ -13,12 +13,21 @@ export type RedeemResult =
   | { status: 'ok'; member: User }
   | { status: 'not_found' | 'expired' | 'conflict' };
 
-/** Creates a single-use claim token for a profile. Only the sha256 hash is stored. */
+/**
+ * Creates a single-use claim token for a profile. Only the sha256 hash is stored.
+ * The profile's older unused links stop working in the same statement, so a link that was
+ * shared or leaked earlier cannot be used once a fresh one is issued. A profile that already
+ * has a login can still be re-claimed (the forgot-password fallback).
+ */
 export async function createClaimToken(userId: string): Promise<string> {
   const token = crypto.randomBytes(32).toString('base64url');
   const expiresAt = new Date(Date.now() + CLAIM_LIFETIME_MS);
   await pool.query(
-    'INSERT INTO profile_claims (user_id, token_hash, expires_at) VALUES ($1, $2, $3)',
+    `WITH retired AS (
+       UPDATE profile_claims SET used_at = NOW()
+       WHERE user_id = $1 AND used_at IS NULL
+     )
+     INSERT INTO profile_claims (user_id, token_hash, expires_at) VALUES ($1, $2, $3)`,
     [userId, hashClaimToken(token), expiresAt.toISOString()],
   );
   return token;

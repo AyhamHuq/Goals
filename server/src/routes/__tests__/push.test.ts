@@ -13,7 +13,7 @@ const mockQuery = pool.query as jest.Mock;
 
 const FOREIGN_USER_ID = '999e4567-e89b-12d3-a456-426614174000';
 const subscription = {
-  endpoint: 'https://push.example.com/abc',
+  endpoint: 'https://fcm.googleapis.com/fcm/send/abc',
   keys: { p256dh: 'p256', auth: 'authkey' },
 };
 
@@ -44,6 +44,52 @@ describe('POST /api/push/subscribe', () => {
       .post('/api/push/subscribe')
       .send({ subscription: { endpoint: 'not a url' } });
     expect(res.status).toBe(400);
+  });
+
+  it.each([
+    'http://fcm.googleapis.com/fcm/send/abc',
+    'https://push.example.com/abc',
+    'https://evilfcm.googleapis.com.attacker.com/x',
+    'https://169.254.169.254/latest/meta-data',
+    'https://localhost:3001/api/users',
+  ])('rejects the endpoint %s (not a known push service over https)', async (endpoint) => {
+    const res = await request(app)
+      .post('/api/push/subscribe')
+      .send({ subscription: { ...subscription, endpoint } });
+    expect(res.status).toBe(400);
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'https://updates.push.services.mozilla.com/wpush/v2/abc',
+    'https://web.push.apple.com/abc',
+    'https://wns2-par02p.notify.windows.com/w/?token=abc',
+    'https://android.googleapis.com/gcm/send/abc',
+  ])('accepts the endpoint %s', async (endpoint) => {
+    mockQuery.mockResolvedValue({ rows: [] });
+    const res = await request(app)
+      .post('/api/push/subscribe')
+      .send({ subscription: { ...subscription, endpoint } });
+    expect(res.status).toBe(201);
+  });
+
+  it('refreshes created_at when the same endpoint is re-subscribed (so it counts as newest)', async () => {
+    mockQuery.mockResolvedValue({ rows: [] });
+    await request(app).post('/api/push/subscribe').send({ subscription });
+    expect(mockQuery.mock.calls[0][0]).toMatch(/ON CONFLICT \(user_id, endpoint\) DO UPDATE/);
+    expect(mockQuery.mock.calls[0][0]).toMatch(/created_at = NOW\(\)/);
+  });
+
+  it('keeps only my 10 newest subscriptions, deleting the oldest beyond that', async () => {
+    mockQuery.mockResolvedValue({ rows: [] });
+    const res = await request(app).post('/api/push/subscribe').send({ subscription });
+    expect(res.status).toBe(201);
+    expect(mockQuery).toHaveBeenCalledTimes(2);
+    const [sql, params] = mockQuery.mock.calls[1];
+    expect(sql).toMatch(/DELETE FROM push_subscriptions/);
+    expect(sql).toMatch(/ORDER BY created_at DESC/);
+    expect(sql).toMatch(/LIMIT \$2/);
+    expect(params).toEqual([ME_ID, 10]);
   });
 });
 

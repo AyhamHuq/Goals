@@ -17,17 +17,11 @@ async function start() {
   const { rows } = await pool.query('SELECT 1 FROM users LIMIT 1');
   if (rows.length === 0) {
     console.log('No users found — seeding database...');
-    if (process.env.DEMO_SEED === 'true') {
-      const { seedDemoDatabase } = await import('./services/demoSeedService.js');
-      await seedDemoDatabase();
-      console.log('Demo database seeded.');
-    } else {
-      await seedDatabase();
-      console.log('Database seeded.');
-    }
+    await seedDatabase();
+    console.log('Database seeded.');
   }
 
-  // Profiles that predate quick sign-in (an existing demo, sandbox or dev database) get logins too
+  // Profiles that predate quick sign-in (an existing sandbox or dev database) get logins too
   await ensureDemoLogins();
 
   // Every hour at :00 on the group's clock: members' daily reminders, the 9 PM close-out nudge

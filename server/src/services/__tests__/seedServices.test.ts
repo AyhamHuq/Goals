@@ -5,7 +5,6 @@ jest.mock('../demoLoginService', () => ({
 
 import { pool } from '../../db/pool';
 import { seedDatabase } from '../seedService';
-import { seedDemoDatabase } from '../demoSeedService';
 
 type Call = { sql: string; params: unknown[] };
 
@@ -74,33 +73,5 @@ describe('seedDatabase (family seed)', () => {
         [{ name: 'hours', to_base: 1, is_main: true }],
       ],
     ]);
-  });
-});
-
-describe('seedDemoDatabase', () => {
-  it('gives every category exactly one main unit with rate 1 and no other rates', async () => {
-    const calls = await runSeed(seedDemoDatabase);
-    for (const cat of categoriesOf(calls).values()) {
-      expect(cat.units.filter((u) => u.is_main)).toHaveLength(1);
-      expect(cat.units[0].is_main).toBe(true);
-      for (const u of cat.units) expect(u.to_base).toBe(u.is_main ? 1 : null);
-    }
-  });
-
-  it("has a unit on its category for every unit its demo goals use, and no 'min'", async () => {
-    const calls = await runSeed(seedDemoDatabase);
-    const categories = categoriesOf(calls);
-
-    const goalInserts = insertsInto(calls, 'goals');
-    expect(goalInserts.length).toBeGreaterThan(0);
-    const used = new Set<string>();
-    for (const g of goalInserts) {
-      const [, categoryId, , , , unit] = g.params as string[];
-      const units = categories.get(categoryId)?.units.map((u) => u.name.toLowerCase());
-      expect(units).toContain(unit.toLowerCase());
-      used.add(unit);
-    }
-    expect(used.has('min')).toBe(false);
-    expect(used.has('minutes')).toBe(true);
   });
 });

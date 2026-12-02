@@ -28,10 +28,9 @@ export const config = {
   trustedOrigins: splitList(process.env.TRUSTED_ORIGINS),
   googleClientId: process.env.GOOGLE_CLIENT_ID || '',
   googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
-  // One-tap demo sign-in ("Try as..."). Only for throwaway data: the public demo, the sandbox
-  // and local development. Never on for production or staging on its own.
-  quickLogin:
-    process.env.DEMO_SEED === 'true' || process.env.SANDBOX === 'true' || nodeEnv === 'development',
+  // One-tap demo sign-in ("Try as..."). Only for throwaway data: the sandbox and local
+  // development. Never on for production or staging on its own.
+  quickLogin: process.env.SANDBOX === 'true' || nodeEnv === 'development',
   demoPassword: process.env.DEMO_PASSWORD || 'demo-password',
   // Optional email (Resend): forgot-password and email verification. Off unless both are set.
   resendApiKey: process.env.RESEND_API_KEY || '',

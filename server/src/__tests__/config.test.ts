@@ -5,7 +5,6 @@ const ENV_KEYS = [
   'BETTER_AUTH_SECRET',
   'BETTER_AUTH_URL',
   'TRUSTED_ORIGINS',
-  'DEMO_SEED',
   'SANDBOX',
   'DEMO_PASSWORD',
   'RESEND_API_KEY',
@@ -111,9 +110,8 @@ describe('config.quickLogin', () => {
     expect(loadConfig().config.quickLogin).toBe(false);
   });
 
-  it('is off when the flags are anything but "true"', () => {
+  it('is off when SANDBOX is anything but "true"', () => {
     process.env.NODE_ENV = 'production';
-    process.env.DEMO_SEED = 'false';
     process.env.SANDBOX = '1';
     expect(loadConfig().config.quickLogin).toBe(false);
   });
@@ -123,10 +121,11 @@ describe('config.quickLogin', () => {
     expect(loadConfig().config.quickLogin).toBe(true);
   });
 
-  it('is on for the public demo (DEMO_SEED=true), even though it runs as production', () => {
+  it('ignores DEMO_SEED: the public demo is gone', () => {
     process.env.NODE_ENV = 'production';
     process.env.DEMO_SEED = 'true';
-    expect(loadConfig().config.quickLogin).toBe(true);
+    expect(loadConfig().config.quickLogin).toBe(false);
+    delete process.env.DEMO_SEED;
   });
 
   it('is on for the sandbox (SANDBOX=true)', () => {

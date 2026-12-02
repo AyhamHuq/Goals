@@ -3,8 +3,21 @@ import { pool } from '../db/pool';
 import { calcProgress } from './frequencyCalc';
 import { getUserStreak } from './streakService';
 import { getActiveChallenge } from './challengeService';
+import { appToday } from './appClock';
 import { categoryUnitsJson, parseUnits } from './categoryUnits';
 import { CategoryUnit, FrequencyType, GoalStatus, GoalType } from '../types';
+
+/**
+ * The day a dashboard is for. Routes pass `reference_date` as UTC midnight; without one it is
+ * today on the group's clock. `selectedDay` is that calendar date and `paceDay` the same date at
+ * local midnight, which is what calcProgress counts days against (the month start is local
+ * midnight too). Passing the UTC instant instead drops a day wherever the server clock is behind UTC.
+ */
+function viewedDay(referenceDate?: Date): { ref: Date; selectedDay: string; paceDay: Date } {
+  const ref = referenceDate ?? new Date(`${appToday()}T00:00:00Z`);
+  const selectedDay = ref.toISOString().split('T')[0];
+  return { ref, selectedDay, paceDay: parseISO(selectedDay) };
+}
 
 /** The `category` of a goal row selected with cat_id / cat_name / cat_units. */
 function categoryOf(row: {
@@ -143,12 +156,11 @@ export async function getPersonalDashboard(
 ): Promise<PersonalDashboardResponse> {
   const monthStart = parseISO(`${periodKey}-01`);
   const daysInMonth = getDaysInMonth(monthStart);
-  const ref = referenceDate ?? new Date();
+  const { ref, selectedDay, paceDay } = viewedDay(referenceDate);
   const monthEnd = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0);
-  const clampedRef = ref < monthStart ? monthStart : ref > monthEnd ? monthEnd : ref;
+  const clampedRef = paceDay < monthStart ? monthStart : paceDay > monthEnd ? monthEnd : paceDay;
   const daysElapsed = differenceInDays(clampedRef, monthStart) + 1;
   const weeksElapsed = Math.round((daysElapsed / 7) * 100) / 100;
-  const selectedDay = ref.toISOString().split('T')[0];
 
   // Get all goals for this user+period. The owner also sees goals waiting for (or refused)
   // approval, with the decision that applies to them; `activeOnly` leaves those out (what others see).
@@ -222,7 +234,7 @@ export async function getPersonalDashboard(
       currentValue,
       parseFloat(row.target_value),
       periodKey,
-      ref,
+      paceDay,
       row.goal_type as GoalType,
       startValue,
     );
@@ -326,8 +338,7 @@ export async function getGroupDashboard(
   periodKey: string,
   referenceDate?: Date,
 ): Promise<GroupDashboardResponse> {
-  const ref = referenceDate ?? new Date();
-  const selectedDay = ref.toISOString().split('T')[0];
+  const { selectedDay, paceDay } = viewedDay(referenceDate);
 
   const usersResult = await pool.query(
     `SELECT id, display_name, avatar_color FROM users WHERE group_id = $1 ORDER BY sort_order ASC`,
@@ -372,7 +383,7 @@ export async function getGroupDashboard(
         currentValue,
         targetValue,
         periodKey,
-        ref,
+        paceDay,
         row.goal_type as GoalType,
         startValue,
       );

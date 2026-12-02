@@ -87,3 +87,14 @@ describe('ProgressLogDialog units', () => {
     );
   });
 });
+
+describe('ProgressLogDialog amount field', () => {
+  it('sizes the field in the amount\'s own font so a multi-digit amount is not clipped', () => {
+    // The field's width is in ch units, which come from the element's font. Set on the inner
+    // input only, ch was measured at body size and "30" showed as "3".
+    render(<ProgressLogDialog open onClose={vi.fn()} goal={makeGoal({ frequency_type: 'daily', target_value: 30, unit: 'minutes', category: null })} />);
+    const input = screen.getByRole('spinbutton');
+    expect(input).toHaveValue(30);
+    expect(getComputedStyle(input.parentElement as HTMLElement).fontSize).toBe('56px');
+  });
+});

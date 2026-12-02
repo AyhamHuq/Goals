@@ -7,7 +7,7 @@ import { useCancelJoinRequest } from '../../hooks/useGroups';
 import { COLORS } from '../../theme/tokens';
 
 /** How often to check whether an admin has decided, on top of checking when the app regains focus. */
-export const POLL_INTERVAL_MS = 20_000;
+export const POLL_INTERVAL_MS = 10_000;
 
 function ClockBadge() {
   return (
@@ -41,7 +41,7 @@ export default function PendingApprovalScreen() {
   const cancel = useCancelJoinRequest();
   const [error, setError] = useState<string | null>(null);
 
-  // Approval happens on someone else's phone: look again on focus and every ~20s
+  // Approval happens on someone else's phone: look again on focus and every ~10s
   useEffect(() => {
     const check = () => {
       if (document.visibilityState !== 'hidden') void refreshMe();

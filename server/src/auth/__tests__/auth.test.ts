@@ -1,6 +1,12 @@
 export {};
 
-const ENV_KEYS = ['RESEND_API_KEY', 'EMAIL_FROM'] as const;
+const ENV_KEYS = [
+  'RESEND_API_KEY',
+  'EMAIL_FROM',
+  'NODE_ENV',
+  'BETTER_AUTH_SECRET',
+  'BETTER_AUTH_URL',
+] as const;
 const saved: Record<string, string | undefined> = {};
 
 beforeEach(() => {
@@ -8,6 +14,7 @@ beforeEach(() => {
     saved[k] = process.env[k];
     delete process.env[k];
   });
+  process.env.NODE_ENV = 'test';
   jest.resetModules();
 });
 afterEach(() => {
@@ -93,5 +100,23 @@ describe('auth email wiring', () => {
     const sent = sendEmail.mock.calls[0][0];
     expect(sent.to).toBe('a@example.com');
     expect(sent.subject).toBe('Verify your email');
+  });
+});
+
+describe('auth rate limiting', () => {
+  // Better Auth only turns its limiter on for NODE_ENV=production by default, so staging
+  // would have none unless it is enabled explicitly.
+  it.each(['production', 'staging'])('is enabled in %s', async (env) => {
+    process.env.NODE_ENV = env;
+    process.env.BETTER_AUTH_SECRET = 'a-real-secret';
+    process.env.BETTER_AUTH_URL = 'https://goals.example.com';
+    const { opts } = await buildOptions();
+    expect(opts.rateLimit.enabled).toBe(true);
+  });
+
+  it.each(['development', 'test'])('is left off in %s', async (env) => {
+    process.env.NODE_ENV = env;
+    const { opts } = await buildOptions();
+    expect(opts.rateLimit.enabled).toBe(false);
   });
 });

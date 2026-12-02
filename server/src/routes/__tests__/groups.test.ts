@@ -9,6 +9,7 @@ jest.mock('../../auth/currentMember', () => ({ getCurrentMember: jest.fn() }));
 jest.mock('../../services/pushService', () => ({ sendPushNotification: jest.fn() }));
 
 import { pool } from '../../db/pool';
+import { config } from '../../config';
 import { sendPushNotification } from '../../services/pushService';
 import { mockMember, mockNoProfile, mockSignedOut, ME_ID, MY_GROUP_ID, TEAMMATE_ID } from '../../test/auth';
 
@@ -413,5 +414,29 @@ describe('PATCH /api/groups/members/:id/role', () => {
   it('answers 400 for an unknown role', async () => {
     expect((await patch(TEAMMATE_ID, { role: 'owner' })).status).toBe(400);
     expect((await patch(TEAMMATE_ID, {})).status).toBe(400);
+  });
+});
+
+describe('invite-code rate limit (lookup and join share 20 per 15 minutes per person)', () => {
+  const realEnv = config.nodeEnv;
+  beforeEach(() => {
+    config.nodeEnv = 'production'; // the limiter is skipped under NODE_ENV=test
+  });
+  afterEach(() => {
+    config.nodeEnv = realEnv;
+  });
+
+  it('answers 429 { error } after 20 attempts, but only for that person', async () => {
+    mockNoProfile();
+    for (let i = 0; i < 20; i++) {
+      expect((await request(app).get('/api/groups/lookup/NOPE')).status).toBe(404);
+    }
+    const blocked = await request(app).post('/api/groups/join').send({ code: 'NOPE', display_name: 'X' });
+    expect(blocked.status).toBe(429);
+    expect(blocked.body).toEqual({ error: 'Too many requests, please try again later' });
+    expect((await request(app).get('/api/groups/lookup/NOPE')).status).toBe(429);
+
+    mockMember(); // a different identity has its own budget
+    expect((await request(app).get('/api/groups/lookup/NOPE')).status).toBe(404);
   });
 });

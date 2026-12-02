@@ -1,0 +1,11 @@
+node_modules
+dist
+coverage
+.env
+.env.*
+*.pem
+*.log
+.git
+.gitignore
+Dockerfile
+.dockerignore

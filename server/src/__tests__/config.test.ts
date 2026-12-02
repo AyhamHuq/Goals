@@ -44,13 +44,46 @@ describe('assertAuthConfig', () => {
 
   it.each(['production', 'staging'])('throws a clear error without a secret in %s', (env) => {
     process.env.NODE_ENV = env;
+    process.env.BETTER_AUTH_URL = 'https://goals.example.com';
     expect(() => loadConfig().assertAuthConfig()).toThrow(/BETTER_AUTH_SECRET is required/);
   });
 
-  it('passes in production when the secret is set', () => {
+  it('passes in production when the secret and public URL are set', () => {
     process.env.NODE_ENV = 'production';
     process.env.BETTER_AUTH_SECRET = 'a-real-secret';
+    process.env.BETTER_AUTH_URL = 'https://goals.example.com';
     expect(() => loadConfig().assertAuthConfig()).not.toThrow();
+  });
+
+  it.each(['production', 'staging'])(
+    'throws without BETTER_AUTH_URL in %s (links would be built from the Host header)',
+    (env) => {
+      process.env.NODE_ENV = env;
+      process.env.BETTER_AUTH_SECRET = 'a-real-secret';
+      expect(() => loadConfig().assertAuthConfig()).toThrow(/BETTER_AUTH_URL is required/);
+    },
+  );
+
+  it.each(['development', 'test'])('does not require BETTER_AUTH_URL in %s', (env) => {
+    process.env.NODE_ENV = env;
+    expect(() => loadConfig().assertAuthConfig()).not.toThrow();
+  });
+});
+
+describe('config.nodeEnv', () => {
+  it('fails safe to production when NODE_ENV is unset', () => {
+    expect(loadConfig().config.nodeEnv).toBe('production');
+  });
+
+  it('keeps demo logins and the dev origin off when NODE_ENV is unset', () => {
+    const { config, getAllowedOrigins } = loadConfig();
+    expect(config.quickLogin).toBe(false);
+    expect(config.betterAuthUrl).toBe('');
+    expect(getAllowedOrigins()).toEqual([]);
+  });
+
+  it('requires a secret when NODE_ENV is unset', () => {
+    expect(() => loadConfig().assertAuthConfig()).toThrow(/BETTER_AUTH_SECRET is required/);
   });
 });
 

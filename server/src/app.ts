@@ -21,6 +21,14 @@ import manageRouter from './routes/manage';
 
 export const app = express();
 
+app.disable('x-powered-by');
+// Requests arrive via the upstream TLS proxy, then nginx in the client container, then here, all
+// over private Docker networks. Trusting only private/loopback hops means req.ip and req.secure
+// reflect X-Forwarded-* from those hops and a client cannot spoof them from the public internet.
+// (Express code does not read req.ip today; Better Auth resolves client IPs itself via
+// advanced.ipAddress in auth/auth.ts, with the same private ranges.)
+app.set('trust proxy', 'loopback, linklocal, uniquelocal');
+
 /**
  * Cross-origin callers must be on the allowlist (BETTER_AUTH_URL + TRUSTED_ORIGINS, plus the
  * Vite dev server in development). Requests without an Origin header (same-origin, curl,

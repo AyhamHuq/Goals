@@ -10,6 +10,7 @@ jest.mock('../../auth/currentMember', () => ({
 }));
 
 import { pool } from '../../db/pool';
+import { config } from '../../config';
 import { getCurrentMember } from '../../auth/currentMember';
 const mockQuery = pool.query as jest.Mock;
 const mockGetCurrentMember = getCurrentMember as jest.Mock;
@@ -129,5 +130,36 @@ describe('POST /api/claims/:token', () => {
       .mockRejectedValueOnce(Object.assign(new Error('duplicate key'), { code: '23505' }));
     const res = await request(app).post(`/api/claims/${TOKEN}`);
     expect(res.status).toBe(409);
+  });
+});
+
+describe('POST /api/claims/:token rate limit (10 per 15 minutes per login)', () => {
+  const realEnv = config.nodeEnv;
+  beforeEach(() => {
+    config.nodeEnv = 'production'; // the limiter is skipped under NODE_ENV=test
+  });
+  afterEach(() => {
+    config.nodeEnv = realEnv;
+  });
+
+  it('answers 429 { error } after 10 attempts, but only for that login', async () => {
+    mockGetCurrentMember.mockResolvedValue({ authUser, member: null });
+    mockQuery.mockResolvedValue({ rows: [] }); // every token is "not found"
+    for (let i = 0; i < 10; i++) {
+      expect((await request(app).post(`/api/claims/guess-${i}`)).status).toBe(404);
+    }
+    const blocked = await request(app).post(`/api/claims/guess-11`);
+    expect(blocked.status).toBe(429);
+    expect(blocked.body).toEqual({ error: 'Too many requests, please try again later' });
+
+    mockGetCurrentMember.mockResolvedValue({ authUser: { ...authUser, id: 'auth-2' }, member: null });
+    expect((await request(app).post(`/api/claims/guess-12`)).status).toBe(404);
+  });
+
+  it('still asks signed-out callers to sign in before counting them', async () => {
+    mockGetCurrentMember.mockResolvedValue({ authUser: null, member: null });
+    for (let i = 0; i < 12; i++) {
+      expect((await request(app).post(`/api/claims/${TOKEN}`)).status).toBe(401);
+    }
   });
 });

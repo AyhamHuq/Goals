@@ -49,7 +49,56 @@ describe('sendEmail', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     const logged = loggedOutput(console.log);
     expect(logged).toContain('Reset your password');
-    expect(logged).toContain('a@example.com');
+    expect(logged).toContain('a***@example.com');
+    expect(logged).not.toContain('a@example.com');
+  });
+
+  it('masks the recipient in the log even outside development', async () => {
+    process.env.NODE_ENV = 'production';
+    const { sendEmail } = load();
+    await sendEmail({ ...message, to: 'alice.smith@example.com' });
+    const logged = loggedOutput(console.log);
+    expect(logged).toContain('a***@example.com');
+    expect(logged).not.toContain('alice.smith');
+  });
+
+  it('masks the recipient when Resend rejects the email or the network fails', async () => {
+    process.env.RESEND_API_KEY = 're_123';
+    process.env.EMAIL_FROM = 'Family Goals <noreply@ayhamhuq.com>';
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 403, text: async () => 'nope' });
+    const { sendEmail } = load();
+    await sendEmail(message);
+    fetchMock.mockRejectedValueOnce(new Error('network down'));
+    await sendEmail(message);
+    const logged = loggedOutput(console.error);
+    expect(logged).toContain('a***@example.com');
+    expect(logged).not.toContain('a@example.com');
+  });
+
+  it('never logs a reset link outside development, in any branch', async () => {
+    process.env.NODE_ENV = 'production';
+    const { sendEmail } = load();
+    await sendEmail(message);
+    process.env.RESEND_API_KEY = 're_123';
+    process.env.EMAIL_FROM = 'Family Goals <noreply@ayhamhuq.com>';
+    jest.resetModules();
+    fetchMock.mockRejectedValue(new Error('network down'));
+    await load().sendEmail(message);
+    const everything = loggedOutput(console.log) + loggedOutput(console.error);
+    expect(everything).not.toContain('token=abc');
+  });
+
+  describe('maskEmail', () => {
+    it.each([
+      ['a@example.com', 'a***@example.com'],
+      ['alice@example.com', 'a***@example.com'],
+      ['Alice.Smith+tag@sub.example.co.uk', 'A***@sub.example.co.uk'],
+      ['not-an-email', '***'],
+      ['@example.com', '***@example.com'],
+      ['', '***'],
+    ])('masks %s as %s', (input, expected) => {
+      expect(load().maskEmail(input)).toBe(expected);
+    });
   });
 
   it('prints the text body in development so links can be clicked locally', async () => {

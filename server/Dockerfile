@@ -7,9 +7,14 @@ RUN npm run build
 
 FROM node:22-alpine
 WORKDIR /app
+# Production by default; compose overrides it per environment (e.g. staging).
+ENV NODE_ENV=production
 COPY package*.json ./
 RUN npm ci --omit=dev
-COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/src/db/migrations ./dist/db/migrations
+COPY --from=builder --chown=node:node /app/dist ./dist
+COPY --from=builder --chown=node:node /app/src/db/migrations ./dist/db/migrations
+# Run as the unprivileged user that ships with the node image. node_modules stays root-owned
+# (world-readable), which is all the app needs: it only reads from /app and writes nowhere.
+USER node
 EXPOSE 3001
 CMD ["node", "dist/index.js"]

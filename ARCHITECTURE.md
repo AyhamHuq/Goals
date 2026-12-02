@@ -1,5 +1,9 @@
 # Architecture Reference
 
+Technical reference for Family Goal Tracker: the database schema, the HTTP API, authentication and groups, and the pacing math. For setup see [docs/development.md](docs/development.md), for environment variables [docs/configuration.md](docs/configuration.md), and for deployment [docs/self-hosting.md](docs/self-hosting.md).
+
+The system is three containers: an nginx **client** that serves the React app and proxies `/api`, an Express **server**, and **PostgreSQL 16**. The server owns every rule (access, pacing, streaks); the client is presentational.
+
 ## Full Database Schema
 
 ```sql
@@ -16,7 +20,9 @@ CREATE TABLE IF NOT EXISTS users (
     avatar_color          VARCHAR(7) NOT NULL DEFAULT '#1976d2',
     sort_order            SMALLINT NOT NULL DEFAULT 0,
     last_active_at        TIMESTAMPTZ,
-    push_reminders_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    push_reminders_enabled BOOLEAN NOT NULL DEFAULT FALSE,   -- 004/006 (the daily reminder switch)
+    reminder_hour         SMALLINT NOT NULL DEFAULT 20 CHECK (reminder_hour BETWEEN 0 AND 23),   -- 004, constrained in 015
+    phone                 VARCHAR(20),                         -- 001, unused
     created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_users_group ON users(group_id);
@@ -78,8 +84,6 @@ CREATE TABLE IF NOT EXISTS goals (
 );
 CREATE INDEX IF NOT EXISTS idx_goals_user_period ON goals(user_id, period_key);
 CREATE INDEX IF NOT EXISTS idx_goals_category ON goals(category_id);
--- 015 (manage group): groups gain reminder_default_enabled / reminder_default_hour / closeout_reminder_enabled; gift_card_challenges gain
--- created_by / leader_set_by / leader_set_at / awarded_by; new challenge_leader_changes and group_exports; notification_log gains sent_by
 
 CREATE TABLE IF NOT EXISTS progress_entries (
     id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -98,12 +102,96 @@ CREATE INDEX IF NOT EXISTS idx_progress_logged_for ON progress_entries(goal_id, 
 CREATE TABLE IF NOT EXISTS push_subscriptions (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    endpoint    TEXT NOT NULL UNIQUE,
+    endpoint    TEXT NOT NULL,
     p256dh      TEXT NOT NULL,
     auth        TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(user_id, endpoint)
+);
+CREATE INDEX IF NOT EXISTS idx_push_sub_user ON push_subscriptions(user_id);
+
+-- 005: one row per member per closed-out day; this drives the streak
+CREATE TABLE IF NOT EXISTS daily_completions (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id         UUID NOT NULL REFERENCES users(id),
+    completed_date  DATE NOT NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(user_id, completed_date)
+);
+CREATE INDEX IF NOT EXISTS idx_daily_completions_user ON daily_completions(user_id, completed_date);
+
+-- 007: a cheer from one member on another's goal for one day
+CREATE TABLE IF NOT EXISTS likes (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    goal_id       UUID NOT NULL REFERENCES goals(id) ON DELETE CASCADE,
+    liked_for     DATE NOT NULL,
+    liker_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(goal_id, liked_for, liker_user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_likes_goal ON likes(goal_id);
+CREATE INDEX IF NOT EXISTS idx_likes_user ON likes(liker_user_id);
+
+-- 004 (+ sent_by in 015): the log that keeps reminders and nudges to one a day. notification_type is
+-- 'reminder_daily', 'reminder_closeout' or 'nudge'; the UNIQUE constraint is what makes the claim atomic.
+CREATE TABLE IF NOT EXISTS notification_log (
+    id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id           UUID NOT NULL REFERENCES users(id),
+    notification_type VARCHAR(20) NOT NULL,
+    sent_for          DATE NOT NULL,
+    sent_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    twilio_sid        VARCHAR(50),                              -- unused since the move to Web Push
+    sent_by           UUID REFERENCES users(id) ON DELETE SET NULL,   -- 015: the admin who sent a nudge
+    UNIQUE(user_id, notification_type, sent_for)
+);
+CREATE INDEX IF NOT EXISTS idx_notification_log_user ON notification_log(user_id);
+CREATE INDEX notification_log_day_idx ON notification_log (sent_for, notification_type);   -- 015
+
+-- 008/009 (+ audit columns in 015): the group's gift card challenge
+CREATE TABLE IF NOT EXISTS gift_card_challenges (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    group_id         UUID NOT NULL REFERENCES groups(id),
+    start_date       DATE NOT NULL,
+    end_date         DATE NOT NULL,
+    status           VARCHAR(20) NOT NULL DEFAULT 'active'
+                     CHECK (status IN ('active', 'judging', 'completed', 'cancelled')),
+    winner_id        UUID REFERENCES users(id),
+    awarded_at       TIMESTAMPTZ,
+    gift_card_name   VARCHAR(200),                  -- 009
+    gift_card_amount VARCHAR(50),                   -- 009
+    leader_id        UUID REFERENCES users(id),     -- 009: the current leader, set by an admin
+    leader_name      VARCHAR(100),                  -- 009
+    created_by       UUID REFERENCES users(id) ON DELETE SET NULL,   -- 015
+    leader_set_by    UUID REFERENCES users(id) ON DELETE SET NULL,   -- 015
+    leader_set_at    TIMESTAMPTZ,                                    -- 015
+    awarded_by       UUID REFERENCES users(id) ON DELETE SET NULL,   -- 015
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_gcc_group_status ON gift_card_challenges(group_id, status);
+
+-- 015: every leader change, so the export can show them
+CREATE TABLE challenge_leader_changes (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    challenge_id UUID NOT NULL REFERENCES gift_card_challenges(id) ON DELETE CASCADE,
+    leader_id    UUID REFERENCES users(id) ON DELETE SET NULL,
+    leader_name  VARCHAR(100) NOT NULL,
+    set_by       UUID REFERENCES users(id) ON DELETE SET NULL,
+    set_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX challenge_leader_changes_challenge_idx ON challenge_leader_changes(challenge_id, set_at);
+
+-- 015: export history. Only the settings are stored; the files are rebuilt on download.
+CREATE TABLE group_exports (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    group_id    UUID NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    created_by  UUID REFERENCES users(id) ON DELETE SET NULL,
+    files       TEXT[] NOT NULL,       -- 1-4 of 'activity', 'goals', 'weekly', 'challenges'
+    range_label VARCHAR(40) NOT NULL,
+    from_date   DATE,                  -- NULL = from the beginning
+    to_date     DATE NOT NULL,         -- pinned, so a re-download covers the same days
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions(user_id);
+CREATE INDEX group_exports_group_idx ON group_exports(group_id, created_at DESC);
 
 -- Accounts (migrations 010 + 011). See "Authentication" below.
 -- Better Auth identity tables (hand-written in 010_auth_tables.sql; column names are Better
@@ -133,6 +221,12 @@ ALTER TABLE groups
     ADD COLUMN invite_code VARCHAR(12) NOT NULL DEFAULT generate_invite_code(),
     ADD COLUMN created_by UUID REFERENCES users(id) ON DELETE SET NULL,
     ADD CONSTRAINT groups_invite_code_key UNIQUE (invite_code);
+
+-- Manage group (migration 015): the group's reminder defaults. See "Manage group: the admin panel".
+ALTER TABLE groups
+    ADD COLUMN reminder_default_enabled  BOOLEAN  NOT NULL DEFAULT TRUE,
+    ADD COLUMN reminder_default_hour     SMALLINT NOT NULL DEFAULT 20 CHECK (reminder_default_hour BETWEEN 0 AND 23),
+    ADD COLUMN closeout_reminder_enabled BOOLEAN  NOT NULL DEFAULT FALSE;
 
 CREATE TABLE group_join_requests (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -166,13 +260,13 @@ Migrations live in `server/src/db/migrations/` as numbered SQL files (`001_initi
 - Each migration runs in a transaction — rolls back on error
 - Can also be run standalone: `npm run migrate`
 
-To add a migration: create `002_add_something.sql` in the migrations directory. It will be picked up on next startup.
+To add a migration: create the next numbered file (for example `016_add_something.sql`) in the migrations directory. It is picked up on next startup. Migrations 001-015 are in the repository; never edit one that has shipped.
 
 ## API Reference
 
 ### Access rules
 
-Since accounts PR 2, **every `/api/*` route needs a signed-in member** (`requireMember`): **401** `{ error: 'Unauthorized' }` without a session, **403** `{ error: 'no_profile' }` when the login has no `users` profile yet. The exceptions:
+**Every `/api/*` route needs a signed-in member** (`requireMember`): **401** `{ error: 'Unauthorized' }` without a session, **403** `{ error: 'no_profile' }` when the login has no `users` profile yet. The exceptions:
 
 | Route | Auth |
 |-------|------|
@@ -182,6 +276,7 @@ Since accounts PR 2, **every `/api/*` route needs a signed-in member** (`require
 | `POST /api/groups`, `GET /api/groups/lookup/:code`, `POST/DELETE /api/groups/join` | session required, profile not required (`requireSession`) |
 | `GET /api/groups/current` | member (`requireMember`) |
 | `GET /api/groups/requests`, `POST /api/groups/requests/:id/approve\|reject`, `POST /api/groups/invite-code/regenerate`, `PATCH /api/groups/members/:id/role` | group admin (`requireGroupAdmin`) |
+| `/api/users`, `/api/goals`, `/api/progress`, `/api/dashboard`, `/api/history`, `/api/daily-completions`, `/api/likes`, the rest of `/api/push` | member (`requireMember`) |
 | `POST /api/categories`, `POST /api/categories/:id/units` | member (`requireMember`); an admin's proposal is approved on the spot |
 | `GET /api/categories/requests`, `POST /api/categories/:id/approve\|reject`, `POST /api/categories/units/:unitId/approve\|reject`, `PATCH /api/categories/:id` | group admin (`requireGroupAdmin`) |
 | `/api/manage/*` | group admin (`requireGroupAdmin`); always the caller's own group, ids of other groups answer 404 |
@@ -201,7 +296,7 @@ GET /health
 → { status: 'ok', sandbox: false, timestamp: '2026-04-04T...' }
 ```
 
-Used by the Docker healthcheck and local backend checks. In production, Caddy routes public DNS to the client container, so `https://goals.ayhamhuq.com/health` is handled by the React SPA unless the proxy is extended to expose backend health directly.
+Used by the Docker healthcheck. In the deployed stack the client container serves the React app for every path that is not `/api/*`, so `/health` on the public hostname is answered by the SPA unless your reverse proxy forwards it to the server.
 
 ### Users
 
@@ -367,8 +462,51 @@ Body: { endpoint: string }                                     (only deletes my 
 
 ```
 PATCH /api/users/:id/preferences
-Body: { push_reminders_enabled?: boolean }
+Body: { push_reminders_enabled?: boolean, reminder_hour?: 0-23 }
 → 200 User  (:id must be me, otherwise 404)
+```
+
+### Daily completions
+
+Closing out a day ("Close out Tuesday") is what keeps a streak alive. See [Streak Tracking](#streak-tracking).
+
+```
+POST /api/daily-completions
+Body: { completed_date: YYYY-MM-DD }                 (user_id is ignored: the completion is mine)
+→ 201 { id, user_id, completed_date, created_at }    (idempotent: closing a closed day returns the existing row)
+→ 400 for a date in the future
+
+DELETE /api/daily-completions?completed_date=YYYY-MM-DD
+→ 204  (removes my completion; no-op when there is none)
+
+GET /api/daily-completions?from=YYYY-MM-DD&to=YYYY-MM-DD&user_id=<uuid>
+→ { completions: string[] }   (dates, ascending; user_id defaults to me, must be in my group else 404; from and to required)
+```
+
+### Likes (cheers)
+
+A member can cheer another member's goal for one day. Cheering your own goal is refused.
+
+```
+GET /api/likes/goal/:goalId
+→ { likes_by_date: { 'YYYY-MM-DD': [liker_user_id, ...] } }   (404 unless the goal is in my group)
+
+POST /api/likes
+Body: { goal_id, date: YYYY-MM-DD }                  (liker_user_id is ignored: the liker is me)
+→ 201 { like_count, liked_by }   when new (the goal's owner gets a push) · 200 when I had already cheered it
+→ 400 own goal · 404 goal not in my group
+
+DELETE /api/likes
+Body: { goal_id, date }                              (removes only my own like)
+→ 200 { like_count, liked_by } · 404 goal not in my group
+```
+
+### Sandbox
+
+```
+POST /api/sandbox/reset                               # no session; sandbox mode only
+→ 200 { ok: true }   (truncates every data table, logins included, then re-seeds and recreates the "Try as…" logins)
+→ 403 unless SANDBOX=true
 ```
 
 ### Accounts & Authentication
@@ -422,7 +560,7 @@ PATCH /api/groups/members/:id/role    # group admin
 
 ### Manage group: the admin panel
 
-The admin panel lives inside the app. Group admins open **Manage group** (`/members`) for **Insights**, **Members**, **Goal types**, **Challenges**, **Reminders** and **Export**. Everything is scoped to the admin's own group by their session (`app.use('/api/manage', requireGroupAdmin, manageRouter)`): a body or query `group_id` is ignored, an id that is not a uuid or belongs to another group answers 404 (checked in the SQL), and a member id in a body from another group answers 400. The old PIN-gated admin site (`admin-goals.*`, `/api/admin/*`, `ADMIN_PIN`, `cookie-parser`, recharts) is gone; its hostnames redirect to `/members`. `adminAnalyticsService.ts` and its tests are kept, unused, for a later site-wide admin (`ADMIN_USER_ID` would be the identity).
+The admin panel lives inside the app. Group admins open **Manage group** (`/members`) for **Insights**, **Members**, **Goal types**, **Challenges**, **Reminders** and **Export**. Everything is scoped to the admin's own group by their session (`app.use('/api/manage', requireGroupAdmin, manageRouter)`): a body or query `group_id` is ignored, an id that is not a uuid or belongs to another group answers 404 (checked in the SQL), and a member id in a body from another group answers 400. `services/adminAnalyticsService.ts` and its tests are currently unused; they are kept for a possible site-wide admin across groups.
 
 ```
 GET  /api/manage/summary                     → { challenge: { id, status, needs_you, reason: 'judging' | 'no_leader' | null } | null }
@@ -453,11 +591,10 @@ GET  /api/manage/exports/:id/download        → text/csv for one file, applicat
 
 **Challenges** (`services/challengeService.ts`, every function takes the group). The leader is the admin's call, weighing consistency, goal difficulty and progress; the standings only help. `setLeader` writes `leader_id`/`leader_name`/`leader_set_by`/`leader_set_at` and a `challenge_leader_changes` row in one statement, and members' `active_challenge` carries `leader_set_by_name` and `leader_set_at` ("Layla is leading, picked by Omar for consistency, goal difficulty and progress."). A challenge *needs the admin* when it is judging, or active with no leader 3+ days after it started (`needsAdmin()`); that is the badge's challenge count. Pushes go to the group's admins (`services/groupAdmins.ts`): "Challenge Ended!" when it moves to judging, and who picked the winner (to the *other* admins). `transitionExpiredChallenges` runs at midnight on the group clock.
 
-**Reminders** (`services/reminderService.ts`). Every hour on the group clock `runHourly`: (1) `sendDailyReminders`: members with `push_reminders_enabled`, `reminder_hour` = this hour, a push subscription, and no close-out today get one push (`notification_log` type `reminder_daily`); (2) at 21:00 `sendCloseoutReminders` for groups with `closeout_reminder_enabled`: members with nothing logged or closed out today and no daily reminder in the last 90 minutes (`reminder_closeout`); (3) at 00:00 `transitionExpiredChallenges`. Each push claims its log row first (`ON CONFLICT DO NOTHING RETURNING`) so overlapping runs never send twice. New profiles (`createGroup`, approving a join request) copy `groups.reminder_default_enabled` and `reminder_default_hour`; linking an existing profile leaves its settings alone. Members set their own hour with `PATCH /api/users/:id/preferences { reminder_hour }`. Existing members keep `push_reminders_enabled` and the default hour 20, so they go from three pushes a day (3, 8 and 10 PM) to one at 8 PM.
-
+**Reminders** (`services/reminderService.ts`). Every hour on the group clock `runHourly`: (1) `sendDailyReminders`: members with `push_reminders_enabled`, `reminder_hour` = this hour, a push subscription, and no close-out today get one push (`notification_log` type `reminder_daily`); (2) at 21:00 `sendCloseoutReminders` for groups with `closeout_reminder_enabled`: members with nothing logged or closed out today and no daily reminder in the last 90 minutes (`reminder_closeout`); (3) at 00:00 `transitionExpiredChallenges`. Each push claims its log row first (`ON CONFLICT DO NOTHING RETURNING`) so overlapping runs never send twice. New profiles (`createGroup`, approving a join request) copy `groups.reminder_default_enabled` and `reminder_default_hour`; linking an existing profile leaves its settings alone. Members set their own hour with `PATCH /api/users/:id/preferences { reminder_hour }`.
 **Export** (`services/exportService.ts`). Four CSVs: activity log, goals, weekly summary (per member per Monday-week: entries, days logged, days closed out) and challenges (with leader changes). CSVs start with a UTF-8 BOM and prefix text a spreadsheet would run as a formula (`= + - @`, tab, CR) with an apostrophe. `group_exports` stores only the settings (files, label, pinned dates), so a re-download covers the same days; several files come back as one zip (`fflate`). "Month" is the last full month.
 
-**Client** (`components/manage/`). `sections.ts` is the one list of sections that drives the desktop tab row (`ManageTabs`, amber count chips), the phone hub (`ManageHub`: "Needs you", "<Month> at a glance", the section list) and the routes: `/members` (phone admin: the hub; desktop admin: redirects to `/members/insights`; anyone else: `MembersReadOnly`), `/members/:section` (`insights`, `people`, `types`, `challenges`, `reminders`, `export`; non-admins and unknown sections go back to `/members`; the old `?tab=types` redirects) and `/members/types/:kind/:id` (the phone goal type review, unchanged). `hooks/useManage.ts` + `api/manage.ts`: every query key starts with `['manage', …]` and `useInvalidateGroup` refreshes it; `useManageCounts` (join requests + goal types and units + a challenge needing the admin) feeds the side nav badge, the profile sheet's **Manage group** card, the tab chips and the hub. **View** on a member opens `MemberGoalsSheet` (their goals this month, read-only). `NotificationSettings` is now **My reminders**: a switch for the daily reminder and an hour picker (`HourChoice`), kept apart from the "Notifications on this device" switch so turning reminders off no longer unsubscribes the device from nudges, challenges and join requests.
+**Client** (`components/manage/`). `sections.ts` is the one list of sections that drives the desktop tab row (`ManageTabs`, amber count chips), the phone hub (`ManageHub`: "Needs you", "<Month> at a glance", the section list) and the routes: `/members` (phone admin: the hub; desktop admin: redirects to `/members/insights`; anyone else: `MembersReadOnly`), `/members/:section` (`insights`, `people`, `types`, `challenges`, `reminders`, `export`; non-admins and unknown sections go back to `/members`; the old `?tab=types` redirects) and `/members/types/:kind/:id` (the phone goal type review, unchanged). `hooks/useManage.ts` + `api/manage.ts`: every query key starts with `['manage', …]` and `useInvalidateGroup` refreshes it; `useManageCounts` (join requests + goal types and units + a challenge needing the admin) feeds the side nav badge, the profile sheet's **Manage group** card, the tab chips and the hub. **View** on a member opens `MemberGoalsSheet` (their goals this month, read-only). `NotificationSettings` is **My reminders**: a switch for the daily reminder and an hour picker (`HourChoice`), kept apart from the "Notifications on this device" switch so turning reminders off does not unsubscribe the device from nudges, challenges and join requests.
 
 ## API Response Shapes
 
@@ -518,7 +655,7 @@ Every member of my group with their goals for the period, each active goal in th
 
 ## Authentication
 
-Accounts are being rolled out in stages (plan: [docs/auth-plan.md](docs/auth-plan.md)). **PR 1** added the identity layer and the claim flow. **PR 2** enforces sessions: every API route needs a signed-in member and the avatar picker is gone. **PR 3** adds groups, invite codes and join requests (next section). The stack ships as one release.
+Accounts are built on [Better Auth](https://www.better-auth.com). Every API route needs a signed-in member and there is no anonymous mode. People attach a login to a profile through a one-time claim link, or create or join a group (next section).
 
 **Identity vs profile.** [Better Auth](https://www.better-auth.com) (free, self-hosted, MIT) owns *identity*: `auth_user`, `auth_session`, `auth_account`, `auth_verification`, stored in the app's Postgres. Our `users` table remains the *profile and membership* record (display name, avatar, group, role) and is linked by `users.auth_user_id`. A login may have no profile and a profile may have no login (not yet claimed).
 
@@ -533,22 +670,22 @@ Accounts are being rolled out in stages (plan: [docs/auth-plan.md](docs/auth-pla
 Re-claiming a profile deliberately replaces its `auth_user_id`; it doubles as the "forgot password" fallback (issue a new link, attach a new login).
 
 **Server wiring.**
-- `server/src/auth/auth.ts`: `getAuth()` lazily builds the `betterAuth({...})` instance (pg pool, `modelName` renames, 60-day sessions, `trustedOrigins` from `BETTER_AUTH_URL` + `TRUSTED_ORIGINS`, Google only when configured, client IP taken from `X-Forwarded-For` skipping the private Caddy/nginx hops).
+- `server/src/auth/auth.ts`: `getAuth()` lazily builds the `betterAuth({...})` instance (pg pool, `modelName` renames, 60-day sessions, `trustedOrigins` from `BETTER_AUTH_URL` + `TRUSTED_ORIGINS`, Google only when configured, client IP taken from `X-Forwarded-For` skipping the private reverse-proxy and nginx hops).
 - `app.ts` mounts `app.all('/api/auth/*', …)` **before** `express.json()` (Better Auth parses its own bodies).
 - `server/src/auth/currentMember.ts`: `getCurrentMember(req)` → `{ authUser, member }` (session via `auth.api.getSession`, then `users` by `auth_user_id`). This is the single seam route tests mock (`jest.mock('../../auth/currentMember')`).
 - `server/src/services/claimService.ts`: claim token create/redeem, and `syncAdminRole()`, an idempotent startup step that sets `role='admin'` for `ADMIN_USER_ID`.
 - `config.assertAuthConfig()` runs at startup: `BETTER_AUTH_SECRET` is required whenever `NODE_ENV` is not `development`/`test` (so staging and production fail fast with a clear message).
 
-**Enforcement (PR 2).** `app.ts` mounts `requireMember` in front of the users, categories, goals, progress, dashboard, history, daily-completions and likes routers; `push.ts` applies it itself after the public `vapid-public-key` route. `requireMember` is built on `getCurrentMember(req)`, sets `req.member = { id, group_id, role }` (typed through declaration merging in `server/src/types/express.d.ts`; read it with `memberOf(req)`) and answers 401 / 403 `no_profile`. `requireGroupAdmin` additionally requires `role = 'admin'` (403 otherwise); the admin routes of `/api/groups` use it. `requireSession` (PR 3) only needs a login, for the routes a person without a profile uses to create or join a group; it sets `req.authUser` (read with `authUserOf(req)`) and also `req.member` when a profile exists. The per-route rules are in [Access rules](#access-rules).
+**Enforcement.** `app.ts` mounts `requireMember` in front of the users, categories, goals, progress, dashboard, history, daily-completions and likes routers; `push.ts` applies it itself after the public `vapid-public-key` route. `requireMember` is built on `getCurrentMember(req)`, sets `req.member = { id, group_id, role }` (typed through declaration merging in `server/src/types/express.d.ts`; read it with `memberOf(req)`) and answers 401 / 403 `no_profile`. `requireGroupAdmin` additionally requires `role = 'admin'` (403 otherwise); the admin routes of `/api/groups` use it. `requireSession` only needs a login, for the routes a person without a profile uses to create or join a group; it sets `req.authUser` (read with `authUserOf(req)`) and also `req.member` when a profile exists. The per-route rules are in [Access rules](#access-rules).
 
-**CORS.** `app.ts` no longer reflects any origin. Cross-origin requests are allowed (with credentials) only from `getAllowedOrigins()` in `config.ts`: `BETTER_AUTH_URL` + `TRUSTED_ORIGINS`, plus `http://localhost:5173` in development. Requests without an `Origin` header (same-origin, curl, health checks) are unaffected; the same list is Better Auth's `trustedOrigins`.
+**CORS.** `app.ts` does not reflect arbitrary origins. Cross-origin requests are allowed (with credentials) only from `getAllowedOrigins()` in `config.ts`: `BETTER_AUTH_URL` + `TRUSTED_ORIGINS`, plus `http://localhost:5173` in development. Requests without an `Origin` header (same-origin, curl, health checks) are unaffected; the same list is Better Auth's `trustedOrigins`.
 
-**Demo, sandbox and local dev ("quick login").** These environments seed fake profiles and used to rely on the avatar picker. They now use real sign-in with one tap:
+**Demo, sandbox and local dev ("quick login").** These environments seed fake profiles, and signing in as one is still real authentication, with one tap:
 - `config.quickLogin` is `true` only when `DEMO_SEED=true`, `SANDBOX=true` or `NODE_ENV=development`. Production and staging never have it on otherwise (covered by `config.test.ts`).
 - When on, the seed services and a startup step (`services/demoLoginService.ts`, `ensureDemoLogins()`) give every profile without a login a Better Auth email/password login `<name>@demo.local` (password `DEMO_PASSWORD`, default `demo-password`) through `auth.api.signUpEmail` and link it via `users.auth_user_id`. It is idempotent (profiles that already have a login are skipped; an existing demo login is reused, e.g. after a sandbox reset). The first seeded profile is made `admin`.
 - `GET /api/auth-config` then returns `quickLogin: true`, the `@demo.local` accounts and the shared password, and `AuthScreen` shows a **Try as…** avatar row that calls the normal `signIn.email`. There is still exactly one authorization path.
 
-**Email (optional, PR 5).** Forgot-password and email verification through [Resend](https://resend.com), off unless both `RESEND_API_KEY` and `EMAIL_FROM` are set (`config.emailEnabled`).
+**Email (optional).** Forgot-password and email verification through [Resend](https://resend.com), off unless both `RESEND_API_KEY` and `EMAIL_FROM` are set (`config.emailEnabled`).
 - `services/emailService.ts`: `sendEmail({ to, subject, html, text })` posts to `https://api.resend.com/emails` with Node's global `fetch` (no SDK). When email is not configured it only logs the recipient and subject (and the text body when `NODE_ENV=development`, so reset links can be clicked from the console). It never throws: API errors and network failures are logged so a failed email cannot fail a request. `services/emailTemplates.ts` holds the branded "Reset your password" and "Verify your email" templates (HTML + text, colors from `client/src/theme/tokens.ts`).
 - `auth/auth.ts` wires Better Auth: `emailAndPassword.sendResetPassword` (token lifetime `resetPasswordTokenExpiresIn` = 1 hour), `emailVerification.sendVerificationEmail` with `sendOnSignUp: config.emailEnabled`, and `requireEmailVerification: false` so nobody is ever locked out. Both callbacks call `void sendEmail(...)` without awaiting it: Better Auth only runs the reset callback when the account exists, so waiting on the Resend round trip would make "account exists" measurably slower and leak it.
 - **Reset flow.** `AuthScreen` → **Forgot password?** → `ForgotPasswordScreen`. With `passwordReset: true` it calls `authClient.requestPasswordReset({ email, redirectTo: '/reset-password' })` (Better Auth `POST /api/auth/request-password-reset`) and always answers "If an account exists, we've emailed a link", whether or not the address is known (it also treats server errors other than rate limiting as success). With `passwordReset: false` it says to ask the group admin for a new claim link (the previous fallback). The emailed link is `<BETTER_AUTH_URL>/api/auth/reset-password/<token>?callbackURL=%2Freset-password`, which Better Auth validates and redirects to `/reset-password?token=…` (or `?error=INVALID_TOKEN`). `ResetPasswordPage` (`/reset-password`, lazy, works signed out) asks for a new password twice (min 8 characters), calls `authClient.resetPassword({ newPassword, token })`, then returns to `/` with a "Password updated" notice (passed as router state to `AuthScreen`). Invalid or expired links show an explanation and a way back to sign-in.
@@ -563,8 +700,8 @@ Re-claiming a profile deliberately replaces its `auth_user_id`; it doubles as th
 - `hooks/useMe.ts` (`useMe()`, query key `['me']`) and `context/UserContext.tsx`: `useUserContext()` still returns `selectedUser`, `users`, `usersLoading`; `selectedUser` is now the signed-in member from `/api/me` and `users` is the (group-scoped) `GET /api/users`. It also exposes `authUser`, `authLoading` and `refreshMe()`. There is no `setSelectedUser` and no `localStorage` user id.
 - `App.tsx` routes by auth state: signed out → `AuthScreen` at `/`; signed in with a profile → `/dashboard` (`RequireUser` guards the app pages); signed in without a profile → `OnboardingScreen`, or `PendingApprovalScreen` when a join request is waiting (see "Groups, invites & join requests"). `/claim/:token` and `/join/:code` work in every state.
 - **Sign out** lives in the desktop sidebar footer (`components/shell/SideNav.tsx`) and the phone profile sheet (`components/shell/ProfileSheet.tsx`, opened from the avatar on Today). Both call `hooks/useSignOut.ts`: Better Auth `signOut`, then drop every cached query and mark `['me']` signed out, then `navigate('/')`.
-- `api/client.ts`: an axios response interceptor reports 401 (and 403 `no_profile`) to the handler UserProvider registers, which flips `['me']` to signed out so the app falls back to sign-in without a reload. `/me`, `/auth-config`, `/claims` and `/admin` are exempt (no loops; the admin host keeps its own PIN flow).
-- `components/auth/AuthScreen.tsx` (sign in / create account / Google / Try as…), `components/auth/ClaimPage.tsx` (route `/claim/:token`, lazy-loaded), `components/admin/ClaimLinkButton.tsx`.
+- `api/client.ts`: an axios response interceptor reports 401 (and 403 `no_profile`) to the handler UserProvider registers, which flips `['me']` to signed out so the app falls back to sign-in without a reload. `/me`, `/auth-config` and `/claims` are exempt (their 401 and 403 answers are part of normal flow, so there are no loops).
+- `components/auth/AuthScreen.tsx` (sign in / create account / Google / Try as…), `components/auth/ClaimPage.tsx` (route `/claim/:token`, lazy-loaded). Admins create claim links from `components/manage/people/PeopleSection.tsx`.
 
 ## Goal types & approval
 
@@ -623,11 +760,11 @@ Requests whose login got a profile some other way (e.g. a claim link) are hidden
 - `components/manage/` (route `/members`, inside `Layout`): see "Manage group: the admin panel". Admins get **Manage group** (with what is waiting); everyone else sees the plain member list (`MembersReadOnly`: Members in the sidebar and the phone profile sheet). Members, invite link and join requests live in `components/manage/people/` (`PeopleSection`, `InviteSection`, `RequestsSection`).
 - `api/groups.ts` and `hooks/useGroups.ts` (react-query; `['group']`, `['group-requests']`; onboarding mutations invalidate `['me']`). `UserContext` also exposes `pendingRequest`.
 
-**Reverse proxy.** `client/nginx.conf` appends to `X-Forwarded-For` and forwards Caddy's `X-Forwarded-Proto`, so rate limiting sees real client IPs and cookies are marked Secure.
+**Reverse proxy.** `client/nginx.conf` appends to `X-Forwarded-For` and forwards the reverse proxy's `X-Forwarded-Proto`, so rate limiting sees real client IPs and cookies are marked Secure.
 
 ## Frequency Calculation Logic
 
-Implemented in `server/src/services/frequencyCalc.ts` (56 unit tests).
+Implemented in `server/src/services/frequencyCalc.ts` (unit-tested).
 
 ```typescript
 // total: linear pace across the month
@@ -681,13 +818,9 @@ Computed on-the-fly from `progress_entries` — no cached column needed. Uses a 
 
 Sends Web Push notifications via the `web-push` npm package using VAPID authentication. Requires `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_EMAIL` env vars.
 
-### Daily Reminders (`server/src/services/reminderService.ts`)
+### Reminders (`server/src/services/reminderService.ts`)
 
-Exports `sendDailyReminders(currentHour, today)`. Runs via `node-cron` every hour at `:00` (server/src/index.ts). For each user with `push_reminders_enabled=true` and `reminder_hour` matching the current hour:
-1. Skips if they already logged progress today
-2. Skips if `notification_log` already has an entry for today (idempotent)
-3. Computes their streak, composes an encouraging message
-4. Sends a Web Push notification to all of the user's subscribed devices and records in `notification_log`
+`runHourly(now)` runs from `node-cron` every hour at `:00` on the group clock (`server/src/index.ts`). It sends each member's daily reminder, the optional 9 PM close-out nudge and, at midnight, ends challenges that ran out. The rules are described under [Manage group](#manage-group-the-admin-panel). In short, `sendDailyReminders` picks members with `push_reminders_enabled`, a `reminder_hour` matching the hour, a push subscription and no close-out today. Each send first claims its `notification_log` row, so overlapping runs never send twice.
 
 ### User Preferences API
 
@@ -702,69 +835,15 @@ POST /api/push/subscribe
 Body: { subscription: { endpoint, keys: { p256dh, auth } } }
 ```
 
-### Daily Completions Table
+### Daily completions and the notification log
 
-```sql
-CREATE TABLE daily_completions (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id         UUID NOT NULL REFERENCES users(id),
-    completed_date  DATE NOT NULL,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE(user_id, completed_date)
-);
-```
-
-Users mark a day as done via **`POST /api/daily-completions`**. This drives the streak — not raw progress entries. GET/DELETE endpoints support range queries and undo.
-
-### Notification Log Table
-
-```sql
-CREATE TABLE notification_log (
-    id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id           UUID NOT NULL REFERENCES users(id),
-    notification_type VARCHAR(20) NOT NULL,   -- 'push_reminder'
-    sent_for          DATE NOT NULL,
-    sent_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE(user_id, notification_type, sent_for)  -- prevents double-sends
-);
-```
+Members mark a day as done ("Close out") via `POST /api/daily-completions` (see [Daily completions](#daily-completions)). That table, not raw progress entries, drives the streak. `notification_log` (schema above) keeps reminders and nudges to one per member per day.
 
 ## Deployment Architecture
 
-### Production + Staging on One Server
+The step-by-step guide is [docs/self-hosting.md](docs/self-hosting.md); every environment variable is in [docs/configuration.md](docs/configuration.md).
 
-Both environments run on the same Hetzner CX23 using Docker Compose project isolation:
-
-```
-Host (Hetzner CX23)
-│
-├── Docker project: goals-prod   (compose -p goals-prod -f docker-compose.yml -f docker-compose.prod.yml)
-│   ├── client/nginx  :80   (Docker web alias: goals-prod-client)
-│   ├── server        :3001 (internal only)
-│   └── db            :5432 (internal only)   database: goals
-│
-└── Docker project: goals-staging (compose -p goals-staging -f docker-compose.yml -f docker-compose.staging.yml)
-    ├── client/nginx  :80   (Docker web alias: goals-staging-client)
-    ├── server        :3001 (internal only)
-    └── db            :5432 (internal only)   database: goals_staging
-```
-
-The `-p` (project name) flag gives each stack its own namespaced containers, network, and volume (`goals-prod_pgdata` vs `goals-staging_pgdata`), so the two environments are fully isolated at the data layer.
-
-Caddy is owned by the sibling Portfolio deployment and terminates HTTPS on the shared Docker `web` network. Production serves `goals.ayhamhuq.com` and staging `staging-goals.ayhamhuq.com`, each reverse-proxied to its Goals client container. The old admin names (`admin-goals.ayhamhuq.com`, `admin-staging-goals.ayhamhuq.com`) are retired: point them at `redir https://goals.ayhamhuq.com/members` in the Portfolio Caddyfile (or remove them); until then the client itself redirects any `admin.*` / `admin-*` hostname to the main host's `/members` (`utils/adminHost.ts`). HTTPS is required for the Web Push API and the PWA service worker.
-
-There is no separate admin site: the admin panel is part of the app (see "Manage group").
-
-### Per-Environment Docker Compose
-
-| File | Purpose |
-|------|---------|
-| `docker-compose.yml` | Base: 3 services, healthchecks, shared config |
-| `docker-compose.prod.yml` | Override: adds the `goals-prod-client` alias on the external `web` network |
-| `docker-compose.staging.yml` | Override: `goals_staging` DB, `NODE_ENV=staging`, and `goals-staging-client` alias |
-| `docker-compose.sandbox.yml` | Local dev only: `goals_sandbox` DB, `SANDBOX=true` |
-
-### Single-Stack Internal Architecture
+### Single-stack internal architecture
 
 ```
 ┌──────────────┐     ┌──────────────┐     ┌──────────────┐
@@ -780,40 +859,22 @@ All services: restart: unless-stopped, healthcheck configured
 Startup order: db healthy → server healthy → client starts
 ```
 
-### CI/CD Pipeline
+The stack sits behind any reverse proxy that terminates HTTPS (required for secure cookies, the Web Push API and the PWA service worker). Only the client container is meant to be reachable from the proxy; the server and database are internal.
 
-Defined in `.github/workflows/ci.yml`:
+### Compose files
 
-| Trigger | Jobs run |
-|---------|----------|
-| PR to any branch (including stacked PRs) | All test/lint/typecheck/build jobs |
-| PR to `main` | Also `deploy-staging` from the PR branch (stacked PRs do not deploy, so they cannot take over the single shared staging stack) |
-| PR labelled `deploy-staging` (any base) | Also `deploy-staging` from the PR branch: put it on the top PR of a stack to preview the whole release on staging. Adding the label triggers a run; whichever PR deploys last owns staging |
-| Push to `main` (merged PR) | All jobs + `deploy-prod` |
+| File | Purpose |
+|------|---------|
+| `docker-compose.yml` | Base: three services, healthchecks, environment forwarding |
+| `docker-compose.prod.yml` | Example override for a deployment: a unique network alias for the client on the shared `web` network |
+| `docker-compose.staging.yml` | Example second environment on the same host: its own database and alias |
+| `docker-compose.demo.yml` | Public demo: `goals_demo` database, seeded fake members, one-tap sign-in |
+| `docker-compose.sandbox.yml` | Local development: `goals_sandbox` database, `SANDBOX=true` |
+| `docker-compose.dev.yml` | Local development: publishes Postgres on `localhost:5432` for host-side migrations and seeding |
 
-Deploy jobs SSH into the server, reset `/opt/goals` to the deployed ref (`github.head_ref` for staging, `main` for production), and run `docker compose up -d --build --remove-orphans`.
+### CI/CD
 
-### Environment Variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `DB_PASSWORD` | `goals` | PostgreSQL password |
-| `NODE_ENV` | `production` | Node environment (`production` / `staging`) |
-| `VAPID_PUBLIC_KEY` | — | VAPID public key for Web Push (generate with `npx web-push generate-vapid-keys`) |
-| `VAPID_PRIVATE_KEY` | — | VAPID private key for Web Push |
-| `VAPID_EMAIL` | — | Contact email sent with Web Push requests (e.g. `mailto:you@example.com`) |
-| `TZ` | `America/New_York` | Server timezone for reminder scheduling |
-| `ADMIN_USER_ID` | — | Profile id of the family admin. Sets `users.role = 'admin'` on startup (challenge notifications go to every admin of the group) |
-| `APP_TIMEZONE` | `TZ`, else America/New_York | The group clock: reminders fire and "today" is counted in this timezone |
-| `BETTER_AUTH_SECRET` | — | Signs sessions/cookies. **Required** unless `NODE_ENV` is `development`/`test`. Generate with `openssl rand -base64 32`; use a different value per environment |
-| `BETTER_AUTH_URL` | `http://localhost:5173` in development, otherwise unset | Public origin of the main app (e.g. `https://goals.ayhamhuq.com`; staging: `https://staging-goals.ayhamhuq.com`). Used for the Google callback URL, trusted origins, and the host of generated claim links. The admin dashboard is on a different hostname, so set this in every deployed environment |
-| `TRUSTED_ORIGINS` | — | Optional extra comma-separated origins allowed to call `/api/auth` (`http://localhost:5173` is added automatically in development) |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | — | Optional. Enables "Continue with Google". The server starts fine without them |
-| `DEMO_SEED` | — | `true` for the public demo (`docker-compose.demo.yml`): seeds fake users and turns on quick login |
-| `SANDBOX` | — | `true` for the sandbox (`docker-compose.sandbox.yml`, `./dev.sh`): enables `/api/sandbox/reset` (empties every data table, logins included, and re-seeds; the schema and migration history are kept) and turns on quick login |
-| `DEMO_PASSWORD` | `demo-password` | Shared password of the `<name>@demo.local` quick-login accounts. Only used when quick login is on |
-| `RESEND_API_KEY` | — | Optional. Resend API key for forgot-password / verification email. Email is on only when this and `EMAIL_FROM` are both set |
-| `EMAIL_FROM` | — | Optional. Sender on a Resend-verified domain, e.g. `Family Goals <noreply@ayhamhuq.com>` |
+`.github/workflows/ci.yml` runs the server and client tests, typechecks, lint, a dependency audit and a client build on every pull request, and the server integration tests against a Postgres service. Pull requests into `main` also deploy to a staging environment, and a push to `main` deploys to production, both over SSH using GitHub environment secrets. That deployment is specific to this repository's owner; see [docs/self-hosting.md](docs/self-hosting.md#continuous-deployment-example).
 
 ## Key Dependencies
 
@@ -828,13 +889,13 @@ Deploy jobs SSH into the server, reset `/opt/goals` to the deployed ref (`github
 - typescript, tsx (dev), ts-jest + jest + supertest (tests)
 
 ### Client
-- react 18, react-dom, react-router-dom v6
+- react 18, react-dom, react-router-dom v7
 - @mui/material v5, @mui/icons-material, @emotion/react, @emotion/styled
 - @tanstack/react-query v5
 - axios
 - better-auth (`better-auth/react` client for sign-in / sign-up / session)
 - date-fns
 - Inter (body) and Space Grotesk (figures, headings) from the Google Fonts CDN (`index.html`)
-- Light-only theme: design tokens in `src/theme/tokens.ts`, MUI theme in `src/theme/createTheme.ts` (no dark mode since the redesign)
+- Light-only theme: design tokens in `src/theme/tokens.ts`, MUI theme in `src/theme/createTheme.ts` (no dark mode)
 - PWA manifest + service worker (`public/sw.js`) for push notification support
 - typescript, vite, vitest (dev)

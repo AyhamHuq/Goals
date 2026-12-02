@@ -26,7 +26,8 @@ interface AuthScreenProps {
   defaultMode?: Mode;
   /** Show the "Try as..." row when the server offers demo accounts (not wanted on /claim). */
   showDemoAccounts?: boolean;
-  onSuccess?: () => void;
+  /** Awaited, so the form keeps showing progress until the app has picked up the new session. */
+  onSuccess?: () => void | Promise<void>;
   /** One-off success message above the form (e.g. after a password reset). */
   notice?: string;
 }
@@ -74,6 +75,16 @@ export default function AuthScreen({
     };
   }, []);
 
+  // Going Back from Google restores this page from the back-forward cache exactly as it was left:
+  // busy, waiting on a redirect that already happened. Free the form again.
+  useEffect(() => {
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) setBusy(false);
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  }, []);
+
   const isSignUp = mode === 'signup';
   const canSubmit =
     email.trim() !== '' && password !== '' && (!isSignUp || name.trim() !== '') && !busy;
@@ -94,7 +105,7 @@ export default function AuthScreen({
       if (result.error) {
         setError(result.error.message || 'Something went wrong. Please try again.');
       } else {
-        onSuccess?.();
+        await onSuccess?.();
       }
     } catch {
       setError('Could not reach the server. Check your connection and try again.');
@@ -132,7 +143,7 @@ export default function AuthScreen({
       if (result.error) {
         setError(result.error.message || 'Could not sign in as that demo user.');
       } else {
-        onSuccess?.();
+        await onSuccess?.();
       }
     } catch {
       setError('Could not reach the server. Check your connection and try again.');

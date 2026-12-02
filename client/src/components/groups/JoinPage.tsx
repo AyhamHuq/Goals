@@ -85,7 +85,7 @@ export default function JoinPage() {
         defaultMode={authMode}
         callbackURL={`/join/${encodeURIComponent(code)}`}
         showDemoAccounts={false}
-        onSuccess={() => void refreshMe()}
+        onSuccess={refreshMe}
       />
     );
   }

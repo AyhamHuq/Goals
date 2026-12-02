@@ -29,7 +29,7 @@ function Home() {
   const location = useLocation() as { state: { notice?: string } | null };
   if (authLoading) return <PageLoader />;
   if (!authUser) {
-    return <AuthScreen notice={location.state?.notice} onSuccess={() => void refreshMe()} />;
+    return <AuthScreen notice={location.state?.notice} onSuccess={refreshMe} />;
   }
   if (selectedUser) return <Navigate to="/dashboard" replace />;
   if (pendingRequest) return <PendingApprovalScreen />;

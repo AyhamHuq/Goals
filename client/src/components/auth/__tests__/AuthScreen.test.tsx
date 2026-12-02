@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 
@@ -255,5 +255,41 @@ describe('AuthScreen demo accounts ("Try as...")', () => {
     render(<AuthScreen />);
     await waitFor(() => expect(getAuthConfig).toHaveBeenCalled());
     expect(screen.queryByRole('button', { name: /try as/i })).not.toBeInTheDocument();
+  });
+});
+
+describe('AuthScreen while signing in', () => {
+  it('keeps showing progress until onSuccess has finished, not just the sign-in call', async () => {
+    // onSuccess re-reads /api/me; until that answers the form must not look idle again
+    let finish: () => void = () => {};
+    const onSuccess = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+    signInEmail.mockResolvedValue({ data: {}, error: null });
+    render(<AuthScreen onSuccess={onSuccess} />);
+
+    await userEvent.type(screen.getByLabelText(/email/i), 'a@example.com');
+    await userEvent.type(screen.getByLabelText(/password/i), 'hunter2hunter2');
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in', exact: true }));
+
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: 'Please wait…' })).toBeDisabled();
+
+    await act(async () => finish());
+    expect(screen.getByRole('button', { name: 'Sign in', exact: true })).toBeEnabled();
+  });
+
+  it('frees the form again when the page comes back from the back-forward cache mid Google sign-in', async () => {
+    // Going Back from Google restores this page as it was left: waiting on a redirect that is gone
+    getAuthConfig.mockResolvedValue({ google: true });
+    signInSocial.mockReturnValue(new Promise(() => {}));
+    render(<AuthScreen />);
+
+    const google = await screen.findByRole('button', { name: /continue with google/i });
+    await userEvent.click(google);
+    expect(google).toBeDisabled();
+
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    });
+    expect(google).toBeEnabled();
   });
 });

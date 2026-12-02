@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { format } from 'date-fns';
 
 interface PeriodContextValue {
@@ -14,17 +14,45 @@ interface PeriodContextValue {
 
 const PeriodContext = createContext<PeriodContextValue | undefined>(undefined);
 
+/** How often to look for a new day while the app stays open, on top of checking when it regains focus. */
+const DAY_CHECK_MS = 60_000;
+
+const todayKey = () => format(new Date(), 'yyyy-MM-dd');
+
 export function PeriodProvider({ children }: { children: React.ReactNode }) {
-  const currentMonth = format(new Date(), 'yyyy-MM');
-  const todayStr = format(new Date(), 'yyyy-MM-dd');
+  const [todayStr, setTodayStr] = useState(todayKey);
   const [selectedDay, setSelectedDay] = useState<string>(todayStr);
+  const todayRef = useRef(todayStr);
+  const currentMonth = todayStr.slice(0, 7);
+
+  // A phone app can stay open for days, so "today" is not fixed at load. When the date rolls over,
+  // a person looking at today moves to the new today (pace and goals are per day); one looking at
+  // a day they picked stays there.
+  useEffect(() => {
+    const check = () => {
+      const now = todayKey();
+      const previous = todayRef.current;
+      if (now === previous) return;
+      todayRef.current = now;
+      setTodayStr(now);
+      setSelectedDay((selected) => (selected === previous ? now : selected));
+    };
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', check);
+    const timer = window.setInterval(check, DAY_CHECK_MS);
+    return () => {
+      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', check);
+      window.clearInterval(timer);
+    };
+  }, []);
 
   const periodKey = selectedDay.slice(0, 7);
   const isCurrentPeriod = periodKey === currentMonth;
   const isToday = selectedDay === todayStr;
 
   function goToToday() {
-    setSelectedDay(format(new Date(), 'yyyy-MM-dd'));
+    setSelectedDay(todayKey());
   }
 
   function goToPreviousDay() {

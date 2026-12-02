@@ -25,10 +25,16 @@ updates:
       actions-minor-patch:
         update-types: [minor, patch]
 
+  # The images stay on the Node LTS line that .nvmrc, engines and CI use (22). Odd-numbered Node
+  # releases are never LTS, so a Node major bump is a deliberate change made everywhere at once,
+  # not a Dependabot PR.
   - package-ecosystem: docker
     directory: /server
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: node
+        update-types: [version-update:semver-major]
     groups:
       server-docker-minor-patch:
         update-types: [minor, patch]
@@ -37,6 +43,9 @@ updates:
     directory: /client
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: node
+        update-types: [version-update:semver-major]
     groups:
       client-docker-minor-patch:
         update-types: [minor, patch]

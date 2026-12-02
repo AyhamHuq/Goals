@@ -191,10 +191,19 @@ jobs:
   # interpolated into that script: values travel as environment variables (`env:` + `envs:`) and
   # the script validates and quotes them. DEPLOY_DIR (repo variable, e.g. /opt/goals) is where the
   # checkout and the staging/ and prod/ env files live on the server.
+  #
+  # Both jobs share one concurrency group: they reset the same checkout and staging is one shared
+  # stack, so two deploys at once (e.g. two PRs into main) can leave half-recreated containers.
+  # A running deploy is never cancelled mid-`docker compose up`; if several queue up behind it, only
+  # the newest waiting one runs (GitHub replaces older pending runs in a group). For prod that is
+  # still the latest main, since every deploy resets to origin/main.
 
   deploy-staging:
     name: Deploy to staging
     runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-server
+      cancel-in-progress: false
     # Staging is a single shared stack, so by default only PRs into main deploy. A stacked PR can
     # opt in with the `deploy-staging` label (e.g. the top of a stack, to preview the whole release).
     # Fork PRs never get secrets, so they are skipped rather than left to fail.
@@ -270,6 +279,9 @@ jobs:
   deploy-prod:
     name: Deploy to production
     runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-server
+      cancel-in-progress: false
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     environment: production
     steps:

@@ -184,17 +184,25 @@ ensure_databases() {
 
 # ── Dependencies ──────────────────────────────────────────────────────────────
 
+# Installs a package's dependencies when node_modules is missing or was installed from a different
+# package-lock.json (e.g. after pulling a change that adds a dependency). The lock file's checksum
+# is recorded in node_modules after each install and compared on the next run.
+install_package_deps() {
+  local dir="$ROOT/$1" stamp lock_sum
+  stamp="$dir/node_modules/.dev-sh-lock-checksum"
+  lock_sum="$(cksum < "$dir/package-lock.json")"
+  if [[ -d "$dir/node_modules" && -f "$stamp" && "$(cat "$stamp")" == "$lock_sum" ]]; then
+    return
+  fi
+  log "Installing $1 dependencies (package-lock.json changed or first run)..."
+  npm --prefix "$dir" ci --silent
+  printf '%s' "$lock_sum" > "$stamp"
+  ok "$1 deps installed"
+}
+
 install_deps() {
-  if [[ ! -d "$ROOT/server/node_modules" ]]; then
-    log "Installing server dependencies..."
-    npm --prefix "$ROOT/server" ci --silent
-    ok "Server deps installed"
-  fi
-  if [[ ! -d "$ROOT/client/node_modules" ]]; then
-    log "Installing client dependencies..."
-    npm --prefix "$ROOT/client" ci --silent
-    ok "Client deps installed"
-  fi
+  install_package_deps server
+  install_package_deps client
 }
 
 # ── Migrations & seed ─────────────────────────────────────────────────────────

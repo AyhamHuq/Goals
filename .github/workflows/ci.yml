@@ -8,6 +8,10 @@ on:
   push:
     branches: [main]
 
+# Least privilege for every job's GITHUB_TOKEN; no job here writes to the repo.
+permissions:
+  contents: read
+
 jobs:
   # ── Unit tests ──────────────────────────────────────────────────────────────
 
@@ -18,8 +22,8 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -34,8 +38,8 @@ jobs:
       run:
         working-directory: client
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -52,8 +56,8 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -68,8 +72,8 @@ jobs:
       run:
         working-directory: client
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -86,8 +90,8 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -102,8 +106,8 @@ jobs:
       run:
         working-directory: client
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -117,8 +121,8 @@ jobs:
     name: Security audit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
       - name: Audit server
@@ -137,8 +141,8 @@ jobs:
       run:
         working-directory: client
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -172,8 +176,8 @@ jobs:
       TEST_DATABASE_URL: postgres://goals:goals@localhost:5432/goals_test
       DATABASE_URL: postgres://goals:goals@localhost:5432/goals_test
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -182,20 +186,38 @@ jobs:
       - run: npm run test:integration
 
   # ── Deploy ──────────────────────────────────────────────────────────────────
+  #
+  # Both deploy jobs SSH into the server and run a script there. Nothing from the event payload is
+  # interpolated into that script: values travel as environment variables (`env:` + `envs:`) and
+  # the script validates and quotes them. DEPLOY_DIR (repo variable, e.g. /opt/goals) is where the
+  # checkout and the staging/ and prod/ env files live on the server.
 
   deploy-staging:
     name: Deploy to staging
     runs-on: ubuntu-latest
     # Staging is a single shared stack, so by default only PRs into main deploy. A stacked PR can
     # opt in with the `deploy-staging` label (e.g. the top of a stack, to preview the whole release).
+    # Fork PRs never get secrets, so they are skipped rather than left to fail.
     if: >-
       github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
       (github.base_ref == 'main' || contains(github.event.pull_request.labels.*.name, 'deploy-staging'))
     environment: staging
     steps:
-      - name: Deploy staging via SSH
-        uses: appleboy/ssh-action@v1.0.3
+      # Branch names may contain shell metacharacters ($, `, quotes, ;), so the name is read from
+      # the event through env (never interpolated into a script) and base64-encoded: base64 survives
+      # however the SSH action quotes its exported variables. The remote script decodes and validates it.
+      - name: Encode branch name
+        id: branch
         env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: echo "b64=$(printf '%s' "$HEAD_REF" | base64 -w0)" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy staging via SSH
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        env:
+          DEPLOY_DIR: ${{ vars.DEPLOY_DIR }}
+          BRANCH_B64: ${{ steps.branch.outputs.b64 }}
           BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
           BETTER_AUTH_URL: ${{ vars.BETTER_AUTH_URL }}
           TRUSTED_ORIGINS: ${{ vars.TRUSTED_ORIGINS }}
@@ -208,26 +230,38 @@ jobs:
           host: ${{ secrets.HETZNER_HOST }}
           username: ${{ secrets.HETZNER_USER }}
           key: ${{ secrets.HETZNER_SSH_KEY }}
-          envs: BETTER_AUTH_SECRET,BETTER_AUTH_URL,TRUSTED_ORIGINS,ADMIN_USER_ID,GOOGLE_CLIENT_ID,GOOGLE_CLIENT_SECRET,RESEND_API_KEY,EMAIL_FROM
+          envs: DEPLOY_DIR,BRANCH_B64,BETTER_AUTH_SECRET,BETTER_AUTH_URL,TRUSTED_ORIGINS,ADMIN_USER_ID,GOOGLE_CLIENT_ID,GOOGLE_CLIENT_SECRET,RESEND_API_KEY,EMAIL_FROM
           script: |
             set -euo pipefail
-            cd /opt/goals
+            : "${DEPLOY_DIR:?DEPLOY_DIR is not set (repository variable)}"
+            BRANCH="$(printf '%s' "${BRANCH_B64:-}" | base64 -d)"
+            # Only [A-Za-z0-9._/-] and non-empty (the glob below is the regex ^[A-Za-z0-9._/-]+$,
+            # and unlike grep it cannot be fooled by a newline), and never a leading dash (git
+            # would read it as an option).
+            case "$BRANCH" in
+              ''|-*|*[!A-Za-z0-9._/-]*)
+                echo "ERROR: refusing to deploy a branch with an unexpected name"
+                exit 1
+                ;;
+            esac
+            cd "$DEPLOY_DIR"
+            ENV_FILE="$DEPLOY_DIR/staging/.env"
             # Inject secrets into staging env file (upsert — remove old line then append)
             # Same upsert for the accounts config, but only for values set in GitHub: an empty value
             # leaves whatever is already in the server .env untouched (optional vars can stay unset).
             for name in BETTER_AUTH_SECRET BETTER_AUTH_URL TRUSTED_ORIGINS ADMIN_USER_ID GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET RESEND_API_KEY EMAIL_FROM; do
               value="$(printenv "$name" || true)"
               if [ -n "$value" ]; then
-                sed -i "/^${name}=/d" /opt/goals/staging/.env
-                echo "${name}=${value}" >> /opt/goals/staging/.env
+                sed -i "/^${name}=/d" "$ENV_FILE"
+                echo "${name}=${value}" >> "$ENV_FILE"
               fi
             done
-            git fetch origin ${{ github.head_ref }}
-            git reset --hard origin/${{ github.head_ref }}
+            git fetch origin "$BRANCH"
+            git reset --hard "origin/$BRANCH"
             docker network inspect web >/dev/null 2>&1 || { echo "ERROR: web network not found. Deploy Portfolio first."; exit 1; }
             docker compose \
               -p goals-staging \
-              --env-file /opt/goals/staging/.env \
+              --env-file "$ENV_FILE" \
               -f docker-compose.yml \
               -f docker-compose.staging.yml \
               up -d --build --remove-orphans
@@ -240,8 +274,9 @@ jobs:
     environment: production
     steps:
       - name: Deploy production via SSH
-        uses: appleboy/ssh-action@v1.0.3
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         env:
+          DEPLOY_DIR: ${{ vars.DEPLOY_DIR }}
           BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
           BETTER_AUTH_URL: ${{ vars.BETTER_AUTH_URL }}
           TRUSTED_ORIGINS: ${{ vars.TRUSTED_ORIGINS }}
@@ -254,18 +289,20 @@ jobs:
           host: ${{ secrets.HETZNER_HOST }}
           username: ${{ secrets.HETZNER_USER }}
           key: ${{ secrets.HETZNER_SSH_KEY }}
-          envs: BETTER_AUTH_SECRET,BETTER_AUTH_URL,TRUSTED_ORIGINS,ADMIN_USER_ID,GOOGLE_CLIENT_ID,GOOGLE_CLIENT_SECRET,RESEND_API_KEY,EMAIL_FROM
+          envs: DEPLOY_DIR,BETTER_AUTH_SECRET,BETTER_AUTH_URL,TRUSTED_ORIGINS,ADMIN_USER_ID,GOOGLE_CLIENT_ID,GOOGLE_CLIENT_SECRET,RESEND_API_KEY,EMAIL_FROM
           script: |
             set -euo pipefail
-            cd /opt/goals
+            : "${DEPLOY_DIR:?DEPLOY_DIR is not set (repository variable)}"
+            cd "$DEPLOY_DIR"
+            ENV_FILE="$DEPLOY_DIR/prod/.env"
             # Inject secrets into prod env file (upsert — remove old line then append)
             # Same upsert for the accounts config, but only for values set in GitHub: an empty value
             # leaves whatever is already in the server .env untouched (optional vars can stay unset).
             for name in BETTER_AUTH_SECRET BETTER_AUTH_URL TRUSTED_ORIGINS ADMIN_USER_ID GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET RESEND_API_KEY EMAIL_FROM; do
               value="$(printenv "$name" || true)"
               if [ -n "$value" ]; then
-                sed -i "/^${name}=/d" /opt/goals/prod/.env
-                echo "${name}=${value}" >> /opt/goals/prod/.env
+                sed -i "/^${name}=/d" "$ENV_FILE"
+                echo "${name}=${value}" >> "$ENV_FILE"
               fi
             done
             git fetch origin main
@@ -273,7 +310,7 @@ jobs:
             docker network inspect web >/dev/null 2>&1 || { echo "ERROR: web network not found. Deploy Portfolio first."; exit 1; }
             docker compose \
               -p goals-prod \
-              --env-file /opt/goals/prod/.env \
+              --env-file "$ENV_FILE" \
               -f docker-compose.yml \
               -f docker-compose.prod.yml \
               up -d --build --remove-orphans

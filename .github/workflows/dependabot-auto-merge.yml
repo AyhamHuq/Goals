@@ -1,0 +1,47 @@
+name: Dependabot auto-merge
+
+# Approves and auto-merges Dependabot's security fixes (patch and minor) so they need no human
+# review. GitHub still merges only once every required check has passed.
+#
+# Who can get a PR approved here:
+# - Only a PR that Dependabot opened AND whose latest push came from Dependabot (github.actor).
+#   If anyone else pushes to the branch, this job skips, and "dismiss stale reviews" on main
+#   drops the earlier approval, so the PR waits for the owner.
+# - fetch-metadata also verifies the commits are Dependabot's signed commits.
+# - pull_request (never pull_request_target): fork PRs get a read-only token and cannot approve.
+# - Changes to this file or any other file under .github/ need the owner's code-owner review.
+#
+# A merge done with GITHUB_TOKEN does not start new workflow runs, so an auto-merged fix reaches
+# production with the next deploy: the owner's next merge, or "Run workflow" on CI for main.
+on: pull_request
+
+permissions: {}
+
+jobs:
+  auto-merge:
+    name: Approve and auto-merge
+    runs-on: ubuntu-latest
+    if: >-
+      github.repository == 'AyhamHuq/Goals' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.actor == 'dependabot[bot]'
+    permissions:
+      contents: write # enabling auto-merge
+      pull-requests: write # approving
+    steps:
+      - name: Read the update's metadata
+        id: meta
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+
+      # Version updates are off in dependabot.yml, so every Dependabot PR is a security fix.
+      # Majors are left open for the owner: they can need code changes.
+      - name: Approve and enable auto-merge
+        if: >-
+          steps.meta.outputs.update-type == 'version-update:semver-patch' ||
+          steps.meta.outputs.update-type == 'version-update:semver-minor'
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh pr review --approve "$PR_URL" --body "Security fix (patch/minor) from Dependabot: approved automatically. It merges once all required checks pass."
+          gh pr merge --auto --squash "$PR_URL"

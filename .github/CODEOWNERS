@@ -1,1 +1,9 @@
-* @AyhamHuq
+# Everything that decides what runs, deploys or merges lives under .github/ (workflows, the
+# Dependabot config, this file). With "Require review from Code Owners" on for main, any change
+# here needs the owner's approval, whoever else has approved. That keeps the Dependabot
+# auto-merge workflow from being widened without the owner, so only the owner can let changes
+# reach production.
+#
+# Other paths have no code owner on purpose: Dependabot's security fixes (package.json and
+# lockfiles) are approved by the auto-merge workflow, which a code-owner rule would block.
+/.github/ @AyhamHuq

@@ -1,29 +1,28 @@
 version: 2
 
+# Security fixes only. Routine version updates are off (open-pull-requests-limit: 0), which does
+# not affect Dependabot security updates: those are switched on in the repository's settings and
+# still open a PR whenever an alert has a fix. Patch and minor security fixes are approved and
+# auto-merged by .github/workflows/dependabot-auto-merge.yml once every required check passes.
+
 updates:
   - package-ecosystem: npm
     directory: /server
     schedule:
       interval: weekly
-    groups:
-      server-minor-patch:
-        update-types: [minor, patch]
+    open-pull-requests-limit: 0
 
   - package-ecosystem: npm
     directory: /client
     schedule:
       interval: weekly
-    groups:
-      client-minor-patch:
-        update-types: [minor, patch]
+    open-pull-requests-limit: 0
 
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
-    groups:
-      actions-minor-patch:
-        update-types: [minor, patch]
+    open-pull-requests-limit: 0
 
   # The images stay on the Node LTS line that .nvmrc, engines and CI use (22). Odd-numbered Node
   # releases are never LTS, so a Node major bump is a deliberate change made everywhere at once,
@@ -32,20 +31,16 @@ updates:
     directory: /server
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0
     ignore:
       - dependency-name: node
         update-types: [version-update:semver-major]
-    groups:
-      server-docker-minor-patch:
-        update-types: [minor, patch]
 
   - package-ecosystem: docker
     directory: /client
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0
     ignore:
       - dependency-name: node
         update-types: [version-update:semver-major]
-    groups:
-      client-docker-minor-patch:
-        update-types: [minor, patch]

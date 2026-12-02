@@ -7,6 +7,10 @@ on:
     types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
+  # "Run workflow" on main re-runs the checks and deploys production. Merges made with
+  # GITHUB_TOKEN (Dependabot auto-merge) start no push run, so this is how such a fix goes out
+  # before the next regular merge. The production environment only accepts main.
+  workflow_dispatch:
 
 # Least privilege for every job's GITHUB_TOKEN; no job here writes to the repo.
 permissions:
@@ -290,10 +294,23 @@ jobs:
   deploy-prod:
     name: Deploy to production
     runs-on: ubuntu-latest
+    # Production only gets a commit whose checks all passed on main itself.
+    needs:
+      - server-tests
+      - client-tests
+      - typecheck-server
+      - typecheck-client
+      - lint-server
+      - lint-client
+      - audit
+      - build-client
+      - server-integration
     concurrency:
       group: deploy-server
       cancel-in-progress: false
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main'
     environment: production
     steps:
       - name: Deploy production via SSH

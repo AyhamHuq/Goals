@@ -144,16 +144,18 @@ export default function ProgressLogDialog({ open, onClose, goal }: ProgressLogDi
             autoFocus
             placeholder="0"
             sx={{
+              // The font is set here, on the element the width belongs to: ch is measured from it,
+              // so on the inner input alone it came from body text and clipped "30" to "3"
+              fontFamily: FONTS.display,
+              fontSize: 56,
+              fontWeight: 600,
+              letterSpacing: '-0.03em',
+              lineHeight: 1,
               width: `${Math.max(2, value.length + 1)}ch`,
               maxWidth: 220,
               '& input': {
                 p: 0,
                 textAlign: 'center',
-                fontFamily: FONTS.display,
-                fontSize: 56,
-                fontWeight: 600,
-                letterSpacing: '-0.03em',
-                lineHeight: 1,
                 MozAppearance: 'textfield',
                 '&::-webkit-outer-spin-button, &::-webkit-inner-spin-button': { WebkitAppearance: 'none', m: 0 },
               },

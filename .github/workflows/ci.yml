@@ -207,10 +207,13 @@ jobs:
       cancel-in-progress: false
     # Staging is a single shared stack, so by default only PRs into main deploy. A stacked PR can
     # opt in with the `deploy-staging` label (e.g. the top of a stack, to preview the whole release).
-    # Fork PRs never get secrets, so they are skipped rather than left to fail.
+    # Fork PRs never get secrets, so they are skipped rather than left to fail. So are Dependabot's
+    # PRs: they run without the environment secrets, and would otherwise each take a turn in the
+    # deploy queue only to fail.
     if: >-
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
       (github.base_ref == 'main' || contains(github.event.pull_request.labels.*.name, 'deploy-staging'))
     environment: staging
     steps:

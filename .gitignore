@@ -4,3 +4,10 @@ dist/
 *.log
 .DS_Store
 *.pem
+
+# Local-only agent files and settings
+.claude/worktrees/
+.claude/settings.local.json
+.codex/
+CLAUDE.local.md
+AGENTS.md

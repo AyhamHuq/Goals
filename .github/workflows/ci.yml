@@ -315,3 +315,72 @@ jobs:
               -f docker-compose.prod.yml \
               up -d --build --remove-orphans
             docker image prune -f
+
+  # The public demo (docker-compose.demo.yml, reachable on the `web` network as goals-demo-client)
+  # was first deployed by hand and nothing redeployed it afterwards. This job keeps it in step with
+  # main, right after production. It runs in the `production` environment (restricted to main, and
+  # the home of the HETZNER_* SSH secrets) and uses its own auth secret and public URL, so a demo
+  # compromise or reset never touches production sessions.
+  deploy-demo:
+    name: Deploy demo
+    runs-on: ubuntu-latest
+    needs: deploy-prod
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment: production
+    steps:
+      - name: Deploy demo via SSH
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        env:
+          DEPLOY_DIR: ${{ vars.DEPLOY_DIR }}
+          DEMO_BETTER_AUTH_SECRET: ${{ secrets.DEMO_BETTER_AUTH_SECRET }}
+          DEMO_BETTER_AUTH_URL: ${{ vars.DEMO_BETTER_AUTH_URL }}
+        with:
+          host: ${{ secrets.HETZNER_HOST }}
+          username: ${{ secrets.HETZNER_USER }}
+          key: ${{ secrets.HETZNER_SSH_KEY }}
+          envs: DEPLOY_DIR,DEMO_BETTER_AUTH_SECRET,DEMO_BETTER_AUTH_URL
+          script: |
+            set -euo pipefail
+            : "${DEPLOY_DIR:?DEPLOY_DIR is not set (repository variable)}"
+            cd "$DEPLOY_DIR"
+            git fetch origin main
+            git reset --hard origin/main
+            ENV_FILE="$DEPLOY_DIR/demo/.env"
+            mkdir -p "$(dirname "$ENV_FILE")"
+            touch "$ENV_FILE"
+            # Upsert the demo's own auth config (remove old line then append), only for values set
+            # in GitHub: an empty value leaves whatever is already in the demo .env untouched.
+            for pair in BETTER_AUTH_SECRET:DEMO_BETTER_AUTH_SECRET BETTER_AUTH_URL:DEMO_BETTER_AUTH_URL; do
+              name="${pair%%:*}"
+              source_name="${pair##*:}"
+              value="$(printenv "$source_name" || true)"
+              if [ -n "$value" ]; then
+                sed -i "/^${name}=/d" "$ENV_FILE"
+                echo "${name}=${value}" >> "$ENV_FILE"
+              fi
+            done
+            # The server refuses to start without these, so stop here with a clear message.
+            for name in BETTER_AUTH_SECRET BETTER_AUTH_URL; do
+              if ! grep -Eq "^${name}=.+" "$ENV_FILE"; then
+                echo "ERROR: ${name} is missing from $ENV_FILE. Set DEMO_BETTER_AUTH_SECRET (secret) and DEMO_BETTER_AUTH_URL (variable) in the production environment."
+                exit 1
+              fi
+            done
+            # The hand-made demo may run under another compose project name. Starting goals-demo
+            # next to it would give two stacks the same goals-demo-client alias on the web network.
+            projects="$(docker ps --format '{{.Label "com.docker.compose.project"}}' | sort -u)"
+            clash="$(printf '%s\n' "$projects" | grep -i demo | grep -vx 'goals-demo' || true)"
+            if [ -n "$clash" ]; then
+              echo "ERROR: a demo stack is already running under a different compose project name:"
+              printf '%s\n' "$clash"
+              echo "Stop it (or rename it to goals-demo) before deploying the demo from CI."
+              exit 1
+            fi
+            docker network inspect web >/dev/null 2>&1 || { echo "ERROR: web network not found. Deploy Portfolio first."; exit 1; }
+            docker compose \
+              -p goals-demo \
+              --env-file "$ENV_FILE" \
+              -f docker-compose.yml \
+              -f docker-compose.demo.yml \
+              up -d --build --remove-orphans
+            docker image prune -f

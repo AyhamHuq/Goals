@@ -20,7 +20,7 @@ A clear description of the bug.
 
 **Environment**
 
-- Where it happened: local dev / self-hosted / public demo
+- Where it happened: local dev / self-hosted / hosted app
 - Browser and device:
 - Version or commit:
 

@@ -84,22 +84,21 @@ Whatever proxy you use, it must:
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
 
-On the first start, the server applies the database migrations and, if the database has no users yet, seeds one group named "Our Family" whose members come from `SEED_USERS` (comma-separated names, the first becomes the admin) with a set of starter goal types. The seeded profiles have no logins (outside demo and sandbox stacks), so nobody can sign in as them on a fresh deployment. The seed exists for demos and development, and for databases that already hold data. For a new deployment, ignore the seeded group: open your domain, create an account and choose **Create a group** to start your own as its admin. Invite people from **Manage group** with an invite link. A one-time claim link attaches a login to an existing profile that nobody has signed in to yet, which is how an existing database's members move onto accounts.
+On the first start, the server applies the database migrations and, if the database has no users yet, seeds one group named "Our Family" whose members come from `SEED_USERS` (comma-separated names, the first becomes the admin) with a set of starter goal types. The seeded profiles have no logins (outside the sandbox and local development), so nobody can sign in as them on a fresh deployment. The seed exists for development, and for databases that already hold data. For a new deployment, ignore the seeded group: open your domain, create an account and choose **Create a group** to start your own as its admin. Invite people from **Manage group** with an invite link. A one-time claim link attaches a login to an existing profile that nobody has signed in to yet, which is how an existing database's members move onto accounts.
 
 ## Migrations
 
 Migrations are plain numbered SQL files in `server/src/db/migrations/`. The server runs `runMigrations()` before it starts listening (see `server/src/index.ts`), inside one transaction per file, and records each applied file in `schema_migrations`, so deploying a new version needs no manual migration step. If a migration fails, the server exits with the error and the container restarts until it is fixed. Back up before upgrading anyway.
 
-## Demo and sandbox stacks
+## Sandbox stack
 
-Two optional overrides turn on one-tap **Try as…** sign-in with throwaway accounts:
+An optional override gives you a scratch environment with one-tap **Try as…** sign-in using throwaway accounts:
 
 | File                         | Purpose                                                                                                                                                                     |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `docker-compose.demo.yml`    | A public demo. Uses its own `goals_demo` database, seeds fake members (`DEMO_SEED=true`) and shows the shared `DEMO_PASSWORD` to every visitor                              |
 | `docker-compose.sandbox.yml` | A scratch database (`goals_sandbox`, `SANDBOX=true`) with `POST /api/sandbox/reset` to wipe and re-seed it. This is what [docs/development.md](development.md) uses locally |
 
-Use them only for data you are happy to lose. Never turn them on for a stack that holds real people's data. Like any other deployment, a demo needs `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL`.
+Use it only for data you are happy to lose, and never turn it on for a stack that holds real people's data. Like any other deployment, it needs `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL`.
 
 ## Backups
 

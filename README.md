@@ -2,7 +2,7 @@
 
 A lightweight, self-hostable web app for small, trusted groups (families, close friends) to set monthly goals, track daily progress, and hold each other accountable through shared visibility. It is a mobile-first PWA with push reminders, built on React, Express and PostgreSQL.
 
-<!-- TODO(owner): add the public demo URL here ("Try the demo: <url>, tap a profile under "Try as…"). -->
+**Use it:** the hosted app is at <https://goals.ayhamhuq.com>. Sign up, then create a group or join one with an invite link.
 
 ## Features
 

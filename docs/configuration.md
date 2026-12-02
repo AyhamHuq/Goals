@@ -10,16 +10,16 @@ With Docker Compose, put them in a `.env` file next to `docker-compose.yml` (or 
 
 ### Core
 
-| Name            | Required      | Default                                                                          | What it does                                                                                                                             |
-| --------------- | ------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `NODE_ENV`      | No            | `production` (see note)                                                          | Runtime mode. `development` and `test` relax some checks and turn on one-tap "Try as…" sign-in; anything else is treated as a deployment |
-| `DATABASE_URL`  | Local only    | `postgres://goals:goals@localhost:5432/goals`                                    | PostgreSQL connection string. Docker Compose builds it for you from `DB_PASSWORD`                                                        |
-| `DB_PASSWORD`   | Yes (Compose) | `goals`                                                                          | Password of the `goals` Postgres user created by the Compose `db` service. Change it for any real deployment                             |
-| `PORT`          | No            | `3001`                                                                           | Port the Express server listens on. The client container proxies `/api` to it                                                            |
-| `APP_TIMEZONE`  | No            | `TZ`, else `America/New_York`                                                    | The group's clock: "today" is counted, and reminders and challenge deadlines fire, in this IANA timezone                                 |
-| `TZ`            | No            | `America/New_York` (Compose)                                                     | Container timezone. Used as the fallback for `APP_TIMEZONE`                                                                              |
-| `ADMIN_USER_ID` | No            | -                                                                                | Profile id (UUID) to give `role = 'admin'` on startup. Normally unnecessary: whoever creates a group is its admin                        |
-| `SEED_USERS`    | No            | `Alice,Bob,Charlie,Diana,Eve,Frank` (`Alex,Jordan,Sam,Riley,Morgan` in the demo) | Comma-separated display names created when the database is empty at startup. Only affects the seeded sample data                         |
+| Name            | Required      | Default                                       | What it does                                                                                                                             |
+| --------------- | ------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`      | No            | `production` (see note)                       | Runtime mode. `development` and `test` relax some checks and turn on one-tap "Try as…" sign-in; anything else is treated as a deployment |
+| `DATABASE_URL`  | Local only    | `postgres://goals:goals@localhost:5432/goals` | PostgreSQL connection string. Docker Compose builds it for you from `DB_PASSWORD`                                                        |
+| `DB_PASSWORD`   | Yes (Compose) | `goals`                                       | Password of the `goals` Postgres user created by the Compose `db` service. Change it for any real deployment                             |
+| `PORT`          | No            | `3001`                                        | Port the Express server listens on. The client container proxies `/api` to it                                                            |
+| `APP_TIMEZONE`  | No            | `TZ`, else `America/New_York`                 | The group's clock: "today" is counted, and reminders and challenge deadlines fire, in this IANA timezone                                 |
+| `TZ`            | No            | `America/New_York` (Compose)                  | Container timezone. Used as the fallback for `APP_TIMEZONE`                                                                              |
+| `ADMIN_USER_ID` | No            | -                                             | Profile id (UUID) to give `role = 'admin'` on startup. Normally unnecessary: whoever creates a group is its admin                        |
+| `SEED_USERS`    | No            | `Alice,Bob,Charlie,Diana,Eve,Frank`           | Comma-separated display names created when the database is empty at startup. Only affects the seeded sample data                         |
 
 > **`NODE_ENV` default.** An unset `NODE_ENV` is treated as `production`, so a deployment never silently runs with development relaxations. Local development sets it to `development` through `.env.example` and `./dev.sh`.
 
@@ -54,15 +54,14 @@ Web Push powers daily reminders, nudges, cheers, challenge updates and join-requ
 | `VAPID_PRIVATE_KEY` | No       | -                          | Private VAPID key. Keep it secret. Set both keys or neither                                |
 | `VAPID_EMAIL`       | No       | `mailto:admin@example.com` | Contact URI sent to push services, as `mailto:you@example.com`                             |
 
-### Demo and sandbox
+### Sandbox and quick sign-in
 
-These turn on one-tap **Try as…** sign-in with throwaway accounts, and are for demo and development databases only. They are never switched on by anything else except `NODE_ENV=development`.
+These turn on one-tap **Try as…** sign-in with throwaway `<name>@demo.local` accounts, and are for development and sandbox databases only. Quick sign-in is on only when `SANDBOX=true` or `NODE_ENV=development`; nothing else switches it on.
 
 | Name            | Required | Default         | What it does                                                                                                                                                                                                       |
 | --------------- | -------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `DEMO_SEED`     | No       | -               | `true` for a public demo stack (`docker-compose.demo.yml`): seeds fake members and turns on quick sign-in                                                                                                          |
 | `SANDBOX`       | No       | -               | `true` for a sandbox stack (`docker-compose.sandbox.yml`, `./dev.sh`): enables `POST /api/sandbox/reset` (empties every data table, logins included, and re-seeds) and quick sign-in. The UI shows an amber banner |
-| `DEMO_PASSWORD` | No       | `demo-password` | Shared password of the `<name>@demo.local` quick-sign-in accounts. A demo shows it to every visitor, so never reuse a real password                                                                                |
+| `DEMO_PASSWORD` | No       | `demo-password` | Shared password of the `<name>@demo.local` quick-sign-in accounts. Every visitor to a sandbox sees it, so never reuse a real password                                                                              |
 
 ### Testing
 

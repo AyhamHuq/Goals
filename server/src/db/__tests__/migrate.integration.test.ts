@@ -1,14 +1,22 @@
+/*
+ * Runs the migrations against real Postgres. db/pool is swapped for the guarded test pool (as in
+ * the other integration tests) so runMigrations() and the assertions hit the same *_test database,
+ * never DATABASE_URL.
+ */
+jest.mock('../pool', () => {
+  const { createTestPool } = jest.requireActual('../../test/db');
+  return { pool: createTestPool() };
+});
+
+import { pool } from '../pool';
 import { runMigrations } from '../migrate';
 import { createClaimToken, redeemClaimToken } from '../../services/claimService';
-import { createTestPool, teardownTestDb } from '../../test/db';
+import { teardownTestDb } from '../../test/db';
 import fs from 'fs';
 import path from 'path';
-import { Pool, PoolClient } from 'pg';
-
-let pool: Pool;
+import { PoolClient } from 'pg';
 
 beforeAll(async () => {
-  pool = createTestPool();
   // Run migrations once before assertions
   await runMigrations();
 });

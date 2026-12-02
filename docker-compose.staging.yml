@@ -1,5 +1,3 @@
-version: '3.9'
-
 services:
   db:
     environment:
@@ -20,3 +18,10 @@ services:
       web:
         aliases:
           - goals-staging-client
+
+# The shared reverse-proxy network the host's proxy uses to reach the client. It must already
+# exist on the host (create it once with `docker network create web`). Local development does
+# not use it, so it is declared here and not in docker-compose.yml.
+networks:
+  web:
+    external: true

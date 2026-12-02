@@ -189,10 +189,11 @@ jobs:
   #
   # Both deploy jobs SSH into the server and run a script there. Nothing from the event payload is
   # interpolated into that script: values travel as environment variables (`env:` + `envs:`) and
-  # the script validates and quotes them. DEPLOY_DIR (repo variable, e.g. /opt/goals) is where the
-  # checkout and the staging/ and prod/ env files live on the server.
+  # the script validates and quotes them. DEPLOY_DIR (repo variable, e.g. /opt/goals) is production's
+  # checkout and holds the staging/ and prod/ env files; staging builds from its own checkout in
+  # staging/src.
   #
-  # Both jobs share one concurrency group: they reset the same checkout and staging is one shared
+  # Both jobs share one concurrency group: they build on the same server and staging is one shared
   # stack, so two deploys at once (e.g. two PRs into main) can leave half-recreated containers.
   # A running deploy is never cancelled mid-`docker compose up`; if several queue up behind it, only
   # the newest waiting one runs (GitHub replaces older pending runs in a group). For prod that is
@@ -253,8 +254,15 @@ jobs:
                 exit 1
                 ;;
             esac
-            cd "$DEPLOY_DIR"
             ENV_FILE="$DEPLOY_DIR/staging/.env"
+            # Staging builds from its own checkout, so deploying a PR branch never moves the
+            # checkout production builds from ($DEPLOY_DIR). It is cloned from the same remote on
+            # the first run; the containers and volumes are unaffected (same -p goals-staging).
+            SRC="$DEPLOY_DIR/staging/src"
+            if [ ! -d "$SRC/.git" ]; then
+              git clone "$(git -C "$DEPLOY_DIR" remote get-url origin)" "$SRC"
+            fi
+            cd "$SRC"
             # Inject secrets into staging env file (upsert — remove old line then append)
             # Same upsert for the accounts config, but only for values set in GitHub: an empty value
             # leaves whatever is already in the server .env untouched (optional vars can stay unset).

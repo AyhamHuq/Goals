@@ -5,6 +5,7 @@ import { validate } from '../middleware/validate';
 import { requireMember, memberOf } from '../middleware/requireAuth';
 import { config } from '../config';
 import { isAllowedPushEndpoint } from '../services/pushService';
+import { pushSubscribeLimiter } from '../middleware/rateLimit';
 
 const MAX_SUBSCRIPTIONS_PER_USER = 10;
 
@@ -37,7 +38,7 @@ const subscribeSchema = z.object({
 });
 
 // POST /api/push/subscribe
-router.post('/subscribe', validate(subscribeSchema), async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.post('/subscribe', pushSubscribeLimiter, validate(subscribeSchema), async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { subscription } = req.body as z.infer<typeof subscribeSchema>;
     await pool.query(

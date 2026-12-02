@@ -8,6 +8,7 @@ import {
   requireMember,
   requireSession,
 } from '../middleware/requireAuth';
+import { inviteCodeLimiter } from '../middleware/rateLimit';
 import { sendPushNotification } from '../services/pushService';
 import {
   approveJoinRequest,
@@ -58,6 +59,7 @@ router.post(
 router.get(
   '/lookup/:code',
   requireSession,
+  inviteCodeLimiter,
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const group = await lookupGroup(req.params.code);
@@ -76,6 +78,7 @@ router.get(
 router.post(
   '/join',
   requireSession,
+  inviteCodeLimiter,
   validate(joinSchema),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {

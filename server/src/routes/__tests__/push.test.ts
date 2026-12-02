@@ -7,7 +7,8 @@ jest.mock('../../db/pool', () => ({
 jest.mock('../../auth/currentMember', () => ({ getCurrentMember: jest.fn() }));
 
 import { pool } from '../../db/pool';
-import { mockMember, ME_ID } from '../../test/auth';
+import { config } from '../../config';
+import { mockMember, ME_ID, TEAMMATE_ID } from '../../test/auth';
 
 const mockQuery = pool.query as jest.Mock;
 
@@ -102,6 +103,29 @@ describe('DELETE /api/push/unsubscribe', () => {
     expect(res.status).toBe(200);
     expect(mockQuery.mock.calls[0][0]).toMatch(/user_id = \$2/);
     expect(mockQuery.mock.calls[0][1]).toEqual([subscription.endpoint, ME_ID]);
+  });
+});
+
+describe('POST /api/push/subscribe rate limit (20 per 15 minutes per member)', () => {
+  const realEnv = config.nodeEnv;
+  beforeEach(() => {
+    config.nodeEnv = 'production'; // the limiter is skipped under NODE_ENV=test
+  });
+  afterEach(() => {
+    config.nodeEnv = realEnv;
+  });
+
+  it('answers 429 { error } after 20 requests, but only for that member', async () => {
+    mockQuery.mockResolvedValue({ rows: [] });
+    for (let i = 0; i < 20; i++) {
+      expect((await request(app).post('/api/push/subscribe').send({ subscription })).status).toBe(201);
+    }
+    const blocked = await request(app).post('/api/push/subscribe').send({ subscription });
+    expect(blocked.status).toBe(429);
+    expect(blocked.body).toEqual({ error: 'Too many requests, please try again later' });
+
+    mockMember({ id: TEAMMATE_ID });
+    expect((await request(app).post('/api/push/subscribe').send({ subscription })).status).toBe(201);
   });
 });
 

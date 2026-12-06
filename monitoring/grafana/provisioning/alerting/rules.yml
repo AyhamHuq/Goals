@@ -312,11 +312,11 @@ groups:
               conditions: [{ evaluator: { type: gt, params: [85] } }]
               refId: C
         for: 10m
-        noDataState: OK
+        noDataState: Alerting
         execErrState: Error
         annotations:
           summary: "The root filesystem is over 85% full"
-          description: "Disk usage on / is {{ humanize $values.B.Value }}%. Likely culprits: Docker images and build cache (docker system df), logs, database growth, the monitoring volumes (Prometheus is capped at 5 GB)."
+          description: "Disk usage on / is {{ with $values.B }}{{ humanize .Value }}{{ else }}unknown{{ end }}%. Likely culprits: Docker images and build cache (docker system df), logs, database growth, the monitoring volumes (Prometheus is capped at 5 GB). If this is a no-data alert, the host metrics or the mountpoint=\"/\" selector are missing (Alloy down, or the root filesystem is reported under another mountpoint): it does not mean the disk is fine."
           __dashboardUid__: goals-host
           __panelId__: "9"
         labels:
@@ -351,11 +351,11 @@ groups:
               conditions: [{ evaluator: { type: lt, params: [10] } }]
               refId: C
         for: 10m
-        noDataState: OK
+        noDataState: Alerting
         execErrState: Error
         annotations:
           summary: "Less than 10% of host memory is available"
-          description: "Only {{ humanize $values.B.Value }}% of host memory is available. The Host & containers dashboard shows which container is using it; the kernel may start killing processes."
+          description: "Only {{ with $values.B }}{{ humanize .Value }}{{ else }}unknown{{ end }}% of host memory is available. The Host & containers dashboard shows which container is using it; the kernel may start killing processes. If this is a no-data alert, the host metrics are missing (Alloy or its node_exporter is down): it does not mean memory is fine."
           __dashboardUid__: goals-host
           __panelId__: "8"
         labels:

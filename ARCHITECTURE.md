@@ -1001,7 +1001,7 @@ Adding a log line: `const log = logger.child({ module: 'name' })`, then `log.err
 | Disk filling up | `/` more than 85% used | 10 min |
 | Host memory low | less than 10% of memory available | 10 min |
 
-Traffic-based rules treat "no data" as fine (a quiet night is not an outage); the probe and scrape rules treat it as an alert, so a dead Alloy or Prometheus is noticed too. Staging is on the dashboards but never alerts. Notifications are grouped by alert name, repeat every 4 hours, and carry a link to the dashboard panel that explains them.
+Traffic-based rules (5xx, latency, cron, client errors) treat "no data" as fine: a quiet night is not an outage. The probe, scrape, disk and memory rules treat it as an alert (after the same `for:` period, so an Alloy restart does not page), so a dead Alloy or Prometheus, or a host mountpoint selector that matches nothing, is noticed instead of staying silent; the alert text says so. Staging is on the dashboards but never alerts. Notifications are grouped by alert name, repeat every 4 hours, and carry a link to the dashboard panel that explains them.
 
 ## Deployment Architecture
 

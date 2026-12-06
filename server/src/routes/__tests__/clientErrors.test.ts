@@ -7,6 +7,7 @@ jest.mock('../../auth/currentMember', () => ({ getCurrentMember: jest.fn() }));
 import { config } from '../../config';
 import { getCurrentMember } from '../../auth/currentMember';
 import { clientErrorLog } from '../clientErrors';
+import { registry } from '../../metrics';
 import { mockMember, mockSignedOut, ME_ID } from '../../test/auth';
 
 const warn = jest.spyOn(clientErrorLog, 'warn').mockImplementation(() => undefined);
@@ -22,7 +23,52 @@ const loggedFields = (n = 0) => warn.mock.calls[n][0] as unknown as Record<strin
 
 beforeEach(() => {
   warn.mockClear();
+  registry.resetMetrics();
   mockSignedOut();
+});
+
+type Sample = { value: number; labels: Record<string, string | number>; metricName?: string };
+async function samples(name: string): Promise<Sample[]> {
+  const metric = (await registry.getMetricsAsJSON()).find((m) => m.name === name);
+  return (metric?.values ?? []) as Sample[];
+}
+const reportsOfKind = async (kind: string) =>
+  (await samples('goals_client_errors_total')).find((s) => s.labels.kind === kind)?.value;
+
+describe('goals_client_errors_total', () => {
+  it('counts accepted reports by kind', async () => {
+    await request(app)
+      .post('/api/client-errors')
+      .send({ ...report, kind: 'render' });
+    await request(app)
+      .post('/api/client-errors')
+      .send({ ...report, kind: 'api' });
+    await request(app)
+      .post('/api/client-errors')
+      .send({ ...report, kind: 'api', message: 'b' });
+    expect(await reportsOfKind('render')).toBe(1);
+    expect(await reportsOfKind('api')).toBe(2);
+    expect(await reportsOfKind('error')).toBeUndefined();
+  });
+
+  it('does not count rejected or rate-limited reports', async () => {
+    await request(app)
+      .post('/api/client-errors')
+      .send({ ...report, kind: 'crash' });
+    await request(app)
+      .post('/api/client-errors')
+      .send({ ...report, extra: 1 });
+    expect(await samples('goals_client_errors_total')).toEqual([]);
+  });
+
+  it('labels the request metric with the route pattern, not "unmatched"', async () => {
+    await request(app).post('/api/client-errors?token=secret').send(report);
+    await new Promise((resolve) => setTimeout(resolve, 20)); // the finish event can land late
+    const routes = (await samples('http_request_duration_seconds')).map((s) => s.labels.route);
+    expect(routes).toContain('/api/client-errors');
+    expect(routes).not.toContain('unmatched');
+    expect(JSON.stringify(routes)).not.toContain('secret');
+  });
 });
 
 describe('POST /api/client-errors', () => {

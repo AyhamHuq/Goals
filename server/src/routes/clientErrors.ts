@@ -2,6 +2,7 @@ import express, { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { getCurrentMember } from '../auth/currentMember';
 import { logger } from '../logger';
+import { metrics } from '../metrics';
 import { validate } from '../middleware/validate';
 import { clientErrorLimiter } from '../middleware/rateLimit';
 import { SANE_REQUEST_ID } from '../middleware/requestLogger';
@@ -62,7 +63,7 @@ router.post(
   validate(clientErrorSchema),
   (req: Request, res: Response): void => {
     const report = req.body as z.infer<typeof clientErrorSchema>;
-    // goals_client_errors_total{kind} is incremented here once the metrics module lands (PR2).
+    metrics.clientErrors.inc({ kind: report.kind });
     clientErrorLog.warn(
       {
         ...report,

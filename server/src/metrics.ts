@@ -82,6 +82,12 @@ export const metrics = {
     labelNames: ['job'] as const,
     registers: [registry],
   }),
+  clientErrors: new Counter({
+    name: 'goals_client_errors_total',
+    help: 'Client error reports accepted, by kind',
+    labelNames: ['kind'] as const,
+    registers: [registry],
+  }),
   appInfo: new Gauge({
     name: 'goals_app_info',
     help: 'Always 1; the version label says which build is running',

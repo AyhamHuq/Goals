@@ -222,6 +222,8 @@ cp monitoring/.env.example monitoring/.env   # set GRAFANA_ADMIN_PASSWORD, ALERT
 docker compose -f monitoring/docker-compose.monitoring.yml -f monitoring/docker-compose.monitoring.local.yml up -d
 ```
 
+To try the Product usage dashboard too, set the same `REPORTING_DB_PASSWORD` in the environment of both commands (the server then creates the read-only `grafana_ro` login) and in `monitoring/.env`; the local file also puts Grafana on the prod network, where the database is.
+
 Grafana is then on <http://localhost:3000> (Prometheus on 9090, Loki on 3100), all on loopback only. The local file leaves out the reverse-proxy network, which a laptop does not have. Stop it with `docker compose -f monitoring/docker-compose.monitoring.yml -f monitoring/docker-compose.monitoring.local.yml down -v`. Alloy needs the Docker socket and host mounts (and runs `privileged`), which Docker Desktop provides.
 
 ## Resetting your data

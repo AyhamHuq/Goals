@@ -23,3 +23,26 @@ datasources:
     editable: false
     jsonData:
       maxLines: 1000
+
+  # The prod database, as the read-only grafana_ro login: it can read the `reporting` views
+  # (ids, timestamps and flags) and nothing else; the server creates it on start when
+  # REPORTING_DB_PASSWORD is set. With the password unset Grafana still starts; this datasource
+  # then just fails its health check. Plain connection: the traffic never leaves the private
+  # Docker network of the prod stack.
+  - name: Goals database
+    uid: goals-postgres
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: ${GOALS_PROD_DB}:5432
+    user: grafana_ro
+    editable: false
+    jsonData:
+      database: goals
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: false
+      maxOpenConns: 3
+      maxIdleConns: 2
+      connMaxLifetime: 14400
+    secureJsonData:
+      password: ${REPORTING_DB_PASSWORD}

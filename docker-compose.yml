@@ -49,6 +49,9 @@ services:
       TZ: ${TZ:-America/New_York}
       SEED_USERS: ${SEED_USERS:-Alice,Bob,Charlie,Diana,Eve,Frank}
       ADMIN_USER_ID: ${ADMIN_USER_ID:-}
+      # Password of the read-only grafana_ro login (reporting views only) behind Grafana's
+      # Product usage dashboard. Unset = the login is not created.
+      REPORTING_DB_PASSWORD: ${REPORTING_DB_PASSWORD:-}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-}
       TRUSTED_ORIGINS: ${TRUSTED_ORIGINS:-}

@@ -27,6 +27,9 @@ export const config = {
   vapidPrivateKey: process.env.VAPID_PRIVATE_KEY || '',
   vapidEmail: process.env.VAPID_EMAIL || 'mailto:admin@example.com',
   adminUserId: process.env.ADMIN_USER_ID || '',
+  // Password of the read-only `grafana_ro` Postgres login behind Grafana's Product usage
+  // dashboard. Unset = the login is not created or touched.
+  reportingDbPassword: process.env.REPORTING_DB_PASSWORD || '',
   betterAuthSecret: process.env.BETTER_AUTH_SECRET || '',
   // Public origin of the app, e.g. https://goals.ayhamhuq.com. In development the Vite dev
   // server (which proxies /api to Express) is the origin the browser sees.

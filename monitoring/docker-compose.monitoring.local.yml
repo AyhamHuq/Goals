@@ -13,8 +13,10 @@ services:
       - "127.0.0.1:3000:3000"
     environment:
       GF_SECURITY_COOKIE_SECURE: "false"
+    # default + the prod app network (the Product usage datasource reaches the database on it)
     networks: !override
       - default
+      - goals-prod
   prometheus:
     ports:
       - "127.0.0.1:9090:9090"

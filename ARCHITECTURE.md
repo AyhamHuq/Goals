@@ -250,6 +250,26 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 );
 ```
 
+### Reporting schema (`reporting`, migration 016)
+
+Read-only views for the monitoring stack's **Product usage** dashboard: site-wide usage across all groups, which the in-app Manage group > Insights (one group at a time) cannot show. They are views over the tables above, owned by the migration's user, so the login that reads them needs no access to any table.
+
+| View | Columns |
+|------|---------|
+| `reporting.members` | `id`, `group_id`, `role`, `created_at`, `last_active_at`, `claimed` (a login is linked), `push_reminders_enabled`, `has_push_subscription` |
+| `reporting.groups` | `id`, `created_at`, `member_count` |
+| `reporting.progress_events` | `created_at`, `user_id`, `group_id`, `goal_id` (one row per progress entry) |
+| `reporting.daily_completions` | `completed_date`, `created_at`, `user_id`, `group_id` |
+| `reporting.likes` | `created_at`, `user_id` (who cheered), `group_id` |
+| `reporting.goals` | `id`, `created_at`, `user_id`, `group_id`, `frequency_type`, `goal_type`, `status`, `is_archived` |
+| `reporting.signups` | `created_at`, `email_verified`, `sign_in_method` (`credential` or `google`), `in_a_group` |
+
+Events are one row each, not pre-aggregated, so Grafana buckets them by its own time range. "Active member" matches Insights (a progress entry or a closed-out day), counted by when it happened (`created_at`).
+
+**Privacy rule.** Ids (UUIDs), timestamps, dates, flags and short categorical values only. Deliberately left out: names and display names (members, groups, goals, types), emails, avatar colours, phone numbers, invite codes, goal titles, notes, units, target and progress values, push endpoints and keys, and everything in `auth_session`, `auth_account` and `auth_verification` (the one thing taken from `auth_account` is the provider name, as `sign_in_method`). `signups` has no id, so a login cannot be tied to a member. A new column in these views is a privacy decision: the integration test (`reportingViews.integration.test.ts`) pins each view's exact column list and fails on any other. Because the views read `users`, `goals` and the other tables, a migration that drops or retypes a column they use must drop and recreate the view first.
+
+**The `grafana_ro` role.** With `REPORTING_DB_PASSWORD` set, the server runs `ensureReportingRole()` (`server/src/services/reportingRoleService.ts`) after the migrations on every start: it creates the Postgres login `grafana_ro` (or changes its password if it exists), and grants it `CONNECT` on the database, `USAGE` on `reporting` and `SELECT` on the views, and nothing in `public`. It also sets `default_transaction_read_only = on`, `statement_timeout = 10s`, `idle_in_transaction_session_timeout = 30s` and `CONNECTION LIMIT 5`. The password travels as a bound parameter of `set_config` and is quoted by Postgres (`format('%L')`), so it is never in SQL text built by the server or in a log line. Unset, nothing is created, and an existing role is never dropped. A failure is logged and does not stop the server. Grafana's `goals-postgres` datasource connects as this role over the prod Docker network; it cannot read `users`, `auth_user`, `auth_session`, `progress_entries` or any other table, and cannot write.
+
 ## Migration System
 
 Migrations live in `server/src/db/migrations/` as numbered SQL files (`001_initial.sql`, etc.).
@@ -260,7 +280,7 @@ Migrations live in `server/src/db/migrations/` as numbered SQL files (`001_initi
 - Each migration runs in a transaction — rolls back on error
 - Can also be run standalone: `npm run migrate`
 
-To add a migration: create the next numbered file (for example `016_add_something.sql`) in the migrations directory. It is picked up on next startup. Migrations 001-015 are in the repository; never edit one that has shipped.
+To add a migration: create the next numbered file (for example `016_add_something.sql`) in the migrations directory. It is picked up on next startup. Migrations 001-016 are in the repository; never edit one that has shipped.
 
 ## API Reference
 
@@ -976,9 +996,9 @@ Adding a log line: `const log = logger.child({ module: 'name' })`, then `log.err
 
 - **Alloy** (`monitoring/alloy/config.alloy`) is the only collector. Logs: every container whose Compose project is `goals-*` (`goals-prod` becomes `env="prod"`, `goals-staging` `env="staging"`, the monitoring stack itself `env="monitoring"`) goes to Loki with the labels `env`, `service` (the Compose service: `server`, `client` = nginx, `db`) and, for `server` lines, `level` parsed from the JSON. Request ids, member ids and routes are deliberately **not** labels: they live in the line and are found with LogQL (`| json`). Metrics are pushed to Prometheus by remote write, so Prometheus has no scrape config. Scrape jobs: `goals-server` (`env` = `prod`/`staging`), `host`, `cadvisor` (`env`, `service`, `name` for goals-* containers only) and `blackbox` (`probe` = `site`/`health`, `env="prod"`). A scraped metric whose own label collides with a scrape label is renamed `exported_*`: the cron metrics' `job` is `exported_job`.
 - **Prometheus** keeps 30 days or 5 GB. **Loki** (single binary, TSDB schema v13) keeps 30 days through its compactor.
-- **Grafana** provisions everything from files in `monitoring/grafana/`: datasources (fixed uids `prometheus` and `loki`), dashboards (`dashboards/*.json`, folder Goals) and alerting (`provisioning/alerting/`: rules, one email contact point, one policy).
+- **Grafana** provisions everything from files in `monitoring/grafana/`: datasources (fixed uids `prometheus`, `loki` and `goals-postgres`, the last being the prod database as the read-only `grafana_ro` role, see [Reporting schema](#reporting-schema-reporting-migration-016)), dashboards (`dashboards/*.json`, folder Goals) and alerting (`provisioning/alerting/`: rules, one email contact point, one policy).
 
-**Dashboards** (all have an `env` variable, default `prod`, except Host):
+**Dashboards** (all have an `env` variable, default `prod`, except Host and Product usage, which is prod only):
 
 | Dashboard | Shows |
 |-----------|-------|
@@ -986,6 +1006,7 @@ Adding a log line: `const log = logger.child({ module: 'name' })`, then `log.err
 | Logs | Warnings and errors per service, the server error stream, a `requestId` box that finds a request across nginx, server and client reports, nginx 5xx |
 | Client errors | Reports by kind, top messages and pages, the latest reports (path, kind, message, requestId, memberId) |
 | Host & containers | Host CPU, memory, disk, load; memory, CPU and network per container; uptime probe status, duration and certificate expiry |
+| Product usage | Site-wide, across all groups, from the `reporting` views over the time range: members, active members, groups, goals created, entries, sign-ups, push opt-in; daily active members, entries / completions / cheers, sign-ups and goals per day; members by group (id only), last-active buckets, claimed vs unclaimed profiles |
 
 **Alert rules** (group `Goals prod`, evaluated every minute, email to `ALERT_EMAIL`; only `env="prod"` series, host rules apply to the shared server):
 

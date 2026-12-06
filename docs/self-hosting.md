@@ -176,7 +176,7 @@ An optional, separate Compose project in [`monitoring/`](../monitoring) turns th
 | `alloy`      | The one collector: reads container logs through the Docker socket, scrapes the server, host and containers, probes the public URL | 384 MB |
 | `prometheus` | Stores metrics for 30 days (capped at 5 GB). Alloy pushes to it; it scrapes nothing itself                 | 512 MB       |
 | `loki`       | Stores logs for 30 days on the local filesystem                                                            | 384 MB       |
-| `grafana`    | Four dashboards (Service, Logs, Client errors, Host & containers) and nine alert rules, provisioned from files | 384 MB   |
+| `grafana`    | Five dashboards (Service, Logs, Client errors, Host & containers, Product usage) and nine alert rules, provisioned from files | 384 MB   |
 
 **Cost.** Measured right after start on a 4 GB Hetzner host with prod and staging running: about 195 MB Grafana, 205 MB Alloy, 100 MB Loki and 85 MB Prometheus, roughly 590 MB together (Docker Desktop with a quiet app showed about 355 MB). Prometheus and Loki grow as data accumulates (keep the limits above as the ceiling: 1.6 GB in total), so check `free -m` and `docker stats --no-stream` on the box first. Disk is bounded by retention: at most 5 GB of metrics, plus logs that Docker already caps at 50 MB per service.
 
@@ -206,6 +206,14 @@ An optional, separate Compose project in [`monitoring/`](../monitoring) turns th
    ```
 
    Then sign in at `GRAFANA_ROOT_URL` as `admin` (or `GRAFANA_ADMIN_USER`) and open the **Goals** folder. The datasources, dashboards, alert rules, contact point and notification policy are provisioned from `monitoring/grafana/provisioning/`, so there is nothing to click through. Use **Alerting > Contact points > Goals email > Test** to confirm the email arrives.
+
+**Product usage (optional).** The **Product usage** dashboard shows how the app is used across all groups (members, activity, sign-ups, goals), which Manage group > Insights cannot show because it is per group. It reads the prod database through a read-only login, `grafana_ro`, that can see only the `reporting` views: ids, timestamps and flags, never names, emails, sessions or goal values (see [Reporting schema](../ARCHITECTURE.md#reporting-schema-reporting-migration-016)). To turn it on:
+
+1. Generate a password (`openssl rand -base64 24`) and put the same value in the app's `.env` and in `monitoring/.env` as `REPORTING_DB_PASSWORD`.
+2. Redeploy the app (or `docker compose -p goals-prod -f docker-compose.yml -f docker-compose.prod.yml up -d server`): on start the server creates the login and logs `reporting role ready`.
+3. Recreate Grafana so it reads the password: `docker compose -f monitoring/docker-compose.monitoring.yml up -d grafana`. Check **Connections > Data sources > Goals database > Test**.
+
+With the password unset the rest of the stack works and the dashboard shows errors. To rotate the password, change it in both files, redeploy the app and recreate Grafana. Turning it off means clearing the variable; the role stays in Postgres (drop it yourself with `DROP OWNED BY grafana_ro; DROP ROLE grafana_ro;` if you want it gone).
 
 **Staging.** To also scrape the staging server (shown with `env = staging` on the dashboards; staging never alerts), start the staging stack once and add the second file, or put `COMPOSE_FILE=docker-compose.monitoring.yml:docker-compose.staging-scrape.yml` in `monitoring/.env`:
 

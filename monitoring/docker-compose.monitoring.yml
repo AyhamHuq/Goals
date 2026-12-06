@@ -121,12 +121,19 @@ services:
       GF_SMTP_STARTTLS_POLICY: ${SMTP_STARTTLS_POLICY:-MandatoryStartTLS}
       # Read by the provisioning files (${...} expansion).
       ALERT_EMAIL: ${ALERT_EMAIL:?set ALERT_EMAIL in monitoring/.env (who receives the alert emails)}
+      # Product usage: the Postgres datasource logs in as the read-only grafana_ro role with this
+      # password and reads the reporting views only. Optional: unset, Grafana still starts and
+      # the datasource just fails its health check (the dashboard shows errors).
+      REPORTING_DB_PASSWORD: ${REPORTING_DB_PASSWORD:-}
+      GOALS_PROD_DB: ${GOALS_PROD_DB:-goals-prod-db-1}
     volumes:
       - grafana-data:/var/lib/grafana
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
     networks:
       default: {}
+      # The prod database, for the Product usage datasource (goals-prod-db-1:5432)
+      goals-prod: {}
       web:
         aliases:
           - goals-grafana

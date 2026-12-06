@@ -10,6 +10,7 @@ import { seedDatabase } from './services/seedService';
 import { runHourly } from './services/reminderService';
 import { syncAdminRole } from './services/claimService';
 import { ensureDemoLogins } from './services/demoLoginService';
+import { ensureReportingRole } from './services/reportingRoleService';
 
 const log = logger.child({ module: 'server' });
 const cronLog = logger.child({ module: 'cron' });
@@ -44,6 +45,7 @@ async function start() {
   assertAuthConfig(); // fail fast with a clear message rather than on the first sign-in
   await runMigrations();
   await syncAdminRole();
+  await ensureReportingRole();
 
   const { rows } = await pool.query('SELECT 1 FROM users LIMIT 1');
   if (rows.length === 0) {

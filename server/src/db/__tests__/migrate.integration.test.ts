@@ -525,6 +525,8 @@ describe('runMigrations (integration)', () => {
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
+        // The reporting views (016) read goals.status, so they go while the column does
+        await client.query('DROP SCHEMA reporting CASCADE');
         await client.query('DROP INDEX goals_not_active_idx');
         await client.query('ALTER TABLE goals DROP COLUMN status');
         await client.query('DROP INDEX category_units_pending_idx');
@@ -807,7 +809,7 @@ describe('runMigrations (integration)', () => {
   it('goals table has goal_type column from migration 002', async () => {
     const { rows } = await pool.query<{ column_name: string }>(
       `SELECT column_name FROM information_schema.columns
-       WHERE table_name = 'goals' AND column_name = 'goal_type'`,
+       WHERE table_schema = 'public' AND table_name = 'goals' AND column_name = 'goal_type'`,
     );
     expect(rows).toHaveLength(1);
   });
@@ -815,7 +817,7 @@ describe('runMigrations (integration)', () => {
   it('goals table has start_value column from migration 002', async () => {
     const { rows } = await pool.query<{ column_name: string }>(
       `SELECT column_name FROM information_schema.columns
-       WHERE table_name = 'goals' AND column_name = 'start_value'`,
+       WHERE table_schema = 'public' AND table_name = 'goals' AND column_name = 'start_value'`,
     );
     expect(rows).toHaveLength(1);
   });

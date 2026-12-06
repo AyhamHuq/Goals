@@ -49,20 +49,28 @@ function prettyStream(): DestinationStream | undefined {
   }
 }
 
+/** Level names pino accepts. It throws on any other, which would stop the server from starting. */
+const LEVELS = new Set([...Object.keys(pino.levels.values), 'silent']);
+
 export function createLogger({
   // `?? 'silent'` only matters for tests that mock ../config without logLevel
   level = config.logLevel ?? 'silent',
   destination,
 }: CreateLoggerOptions = {}): Logger {
+  const wanted = level.trim().toLowerCase();
+  const known = LEVELS.has(wanted);
   const options: LoggerOptions = {
-    level,
+    level: known ? wanted : 'info',
     base: { env: config.nodeEnv, service: 'server' },
     timestamp: pino.stdTimeFunctions.isoTime,
     formatters: { level: (label) => ({ level: label }) },
     redact: { paths: REDACT_PATHS, censor: '[Redacted]' },
   };
   const stream = destination ?? (config.nodeEnv === 'development' ? prettyStream() : undefined);
-  return stream ? pino(options, stream) : pino(options);
+  const log = stream ? pino(options, stream) : pino(options);
+  // A typo in LOG_LEVEL should cost a warning, not the app
+  if (!known) log.warn({ logLevel: level }, 'unknown LOG_LEVEL, logging at info');
+  return log;
 }
 
 /**

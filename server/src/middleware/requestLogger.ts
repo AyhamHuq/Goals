@@ -26,7 +26,9 @@ function trackRoutePattern(req: IncomingMessage): void {
     set: (value: { path?: unknown } | undefined) => {
       route = value;
       if (typeof value?.path === 'string') {
-        const base = (req as { baseUrl?: string }).baseUrl ?? '';
+        // Express matches mount paths in any case but keeps the text as typed in req.baseUrl,
+        // so /api/THINGS/1 would otherwise be a route of its own. app.ts mounts in lower case.
+        const base = ((req as { baseUrl?: string }).baseUrl ?? '').toLowerCase();
         routePatterns.set(req, base + value.path);
       }
     },

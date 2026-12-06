@@ -38,6 +38,27 @@ describe('logger', () => {
     expect(lines).toHaveLength(1);
   });
 
+  it('accepts a level in any case', () => {
+    const { log, lines } = capture('WARN');
+    log.info('hidden');
+    log.warn('shown');
+    expect(lines).toHaveLength(1);
+  });
+
+  it('logs at info and says so when the level is unknown, rather than failing to start', () => {
+    const { log, parsed } = capture('verbose');
+    log.debug('hidden');
+    log.info('shown');
+    expect(parsed()).toEqual([
+      expect.objectContaining({
+        level: 'warn',
+        logLevel: 'verbose',
+        msg: expect.stringContaining('LOG_LEVEL'),
+      }),
+      expect.objectContaining({ level: 'info', msg: 'shown' }),
+    ]);
+  });
+
   it('child loggers add their module to every line', () => {
     const { log, parsed } = capture();
     log.child({ module: 'push' }).info('sent');

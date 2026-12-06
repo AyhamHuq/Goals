@@ -135,6 +135,34 @@ describe('request log line', () => {
     expect(JSON.stringify(lines)).not.toContain('private note');
   });
 
+  it('never logs the raw text of a malformed JSON body (body-parser puts it on the error)', async () => {
+    const { app, lines } = build();
+    const res = await request(app)
+      .post('/echo')
+      .set('Content-Type', 'application/json')
+      .send('{"password":"hunter2","note":"private note",');
+    expect(res.status).toBe(400);
+    const errLine = lines.find((l) => l.msg === 'request error');
+    expect(errLine).toMatchObject({ level: 'warn', status: 400 });
+    expect(errLine?.err).toMatchObject({
+      type: 'SyntaxError',
+      status: 400,
+      message: expect.any(String),
+      stack: expect.any(String),
+    });
+    expect(errLine?.err).not.toHaveProperty('body');
+    expect(JSON.stringify(lines)).not.toContain('hunter2');
+    expect(JSON.stringify(lines)).not.toContain('private note');
+  });
+
+  it('logs the route pattern in lower case, whatever case the mount path was typed in', async () => {
+    // Express matches mount paths case-insensitively but keeps the typed text in req.baseUrl
+    const { app, lines } = build();
+    await request(app).get('/api/THINGS/42');
+    await request(app).get('/API/tHiNgS/43');
+    expect(requestLines(lines).map((l) => l.route)).toEqual(['/api/things/:id', '/api/things/:id']);
+  });
+
   it('falls back to the path without the query string when no route matched', async () => {
     const { app, lines } = build();
     await request(app).get('/nope/123?token=secret');

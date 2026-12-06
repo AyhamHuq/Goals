@@ -18,7 +18,7 @@ With Docker Compose, put them in a `.env` file next to `docker-compose.yml` (or 
 | `PORT`          | No            | `3001`                                        | Port the Express server listens on. The client container proxies `/api` to it                                                            |
 | `APP_TIMEZONE`  | No            | `TZ`, else `America/New_York`                 | The group's clock: "today" is counted, and reminders and challenge deadlines fire, in this IANA timezone                                 |
 | `TZ`            | No            | `America/New_York` (Compose)                  | Container timezone. Used as the fallback for `APP_TIMEZONE`                                                                              |
-| `LOG_LEVEL`     | No            | `info` (`silent` when `NODE_ENV=test`)        | Minimum level the server logs: `trace`, `debug`, `info`, `warn`, `error`, `fatal` or `silent`. Set `debug` to also see skipped migrations |
+| `LOG_LEVEL`     | No            | `info` (`silent` when `NODE_ENV=test`)        | Minimum level the server logs: `trace`, `debug`, `info`, `warn`, `error`, `fatal` or `silent`, in any case (anything else logs at `info`, with a warning). Set `debug` to also see skipped migrations |
 | `ADMIN_USER_ID` | No            | -                                             | Profile id (UUID) to give `role = 'admin'` on startup. Normally unnecessary: whoever creates a group is its admin                        |
 | `SEED_USERS`    | No            | `Alice,Bob,Charlie,Diana,Eve,Frank`           | Comma-separated display names created when the database is empty at startup. Only affects the seeded sample data                         |
 

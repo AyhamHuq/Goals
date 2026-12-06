@@ -47,7 +47,11 @@ export function createRateLimiter({
   });
 }
 
+const ONE_MINUTE = 60 * 1000;
 const FIFTEEN_MINUTES = 15 * 60 * 1000;
+
+/** GET /api/health: open and runs a query. An uptime probe needs a few a minute. */
+export const healthLimiter = createRateLimiter({ windowMs: ONE_MINUTE, max: 30 });
 
 /** POST /api/push/subscribe */
 export const pushSubscribeLimiter = createRateLimiter({ windowMs: FIFTEEN_MINUTES, max: 20 });

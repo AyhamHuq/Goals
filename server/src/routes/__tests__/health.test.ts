@@ -3,6 +3,7 @@ import request from 'supertest';
 import { app } from '../../app';
 import { createHealthRouter } from '../health';
 import { createLogger } from '../../logger';
+import { createRateLimiter } from '../../middleware/rateLimit';
 
 jest.mock('../../db/pool', () => ({ pool: { query: jest.fn() } }));
 jest.mock('../../auth/currentMember', () => ({ getCurrentMember: jest.fn() }));
@@ -65,6 +66,24 @@ describe('createHealthRouter timeout', () => {
     const lines: Record<string, unknown>[] = [];
     await request(build(lines)).get('/api/health');
     expect(lines.find((l) => l.level === 'warn')?.msg).toBe('health check failed');
+  });
+});
+
+describe('createHealthRouter rate limit', () => {
+  it('answers 429 over the limit without touching the database', async () => {
+    mockQuery.mockResolvedValue({ rows: [{ '?column?': 1 }] });
+    const a = express();
+    a.use(
+      '/api/health',
+      createHealthRouter({
+        limiter: createRateLimiter({ windowMs: 60_000, max: 2, enabledInTest: true }),
+      }),
+    );
+    expect((await request(a).get('/api/health')).status).toBe(200);
+    expect((await request(a).get('/api/health')).status).toBe(200);
+    const res = await request(a).get('/api/health');
+    expect(res.status).toBe(429);
+    expect(mockQuery).toHaveBeenCalledTimes(2);
   });
 });
 

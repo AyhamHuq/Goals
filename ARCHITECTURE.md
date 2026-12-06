@@ -304,7 +304,7 @@ GET /api/health          (open, no session)
 → 503 { status: 'unavailable' }
 ```
 
-For an outside uptime probe: it goes through the proxy like any API call and runs `SELECT 1`, so a 200 means the proxy, Express and the database all answer. It gives up on the query after 2 seconds (503, with a `health check failed` warning in the log) and returns no version, timestamp or error text. It has no rate limit, like the other open endpoints: it is one cheap query. Metrics are not served here; see [Metrics](#metrics).
+For an outside uptime probe: it goes through the proxy like any API call and runs `SELECT 1`, so a 200 means the proxy, Express and the database all answer. It gives up on the query after 2 seconds (503, with a `health check failed` warning in the log) and returns no version, timestamp or error text. It is rate-limited to 30 requests a minute per client IP (`healthLimiter`), well above what an uptime probe needs, so an open route cannot be used to hammer the database; over the limit it answers 429. Metrics are not served here; see [Metrics](#metrics).
 
 ### Users
 
@@ -695,6 +695,7 @@ Re-claiming a profile deliberately replaces its `auth_user_id`; it doubles as th
 | `POST /api/push/subscribe` | 20 per 15 minutes |
 | `POST /api/claims/:token` | 10 per 15 minutes (slows guessing of claim links) |
 | `GET /api/groups/lookup/:code`, `POST /api/groups/join` | 20 per 15 minutes, shared (slows guessing of invite codes) |
+| `GET /api/health` | 30 per minute (open, so keyed by client IP; the uptime probe uses about 4) |
 
 Over the limit the API answers `429 { error }` with draft-7 `RateLimit` headers. The limiters are skipped under `NODE_ENV=test` except in their own tests.
 

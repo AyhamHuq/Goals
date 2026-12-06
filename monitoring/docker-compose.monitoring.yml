@@ -91,7 +91,7 @@ services:
     networks:
       - default
       - goals-prod
-    mem_limit: 256m
+    mem_limit: 384m
     logging: *default-logging
     restart: unless-stopped
 
@@ -133,6 +133,6 @@ services:
     depends_on:
       - prometheus
       - loki
-    mem_limit: 256m
+    mem_limit: 384m
     logging: *default-logging
     restart: unless-stopped

@@ -173,12 +173,12 @@ An optional, separate Compose project in [`monitoring/`](../monitoring) turns th
 
 | Service      | What it does                                                                                               | Memory limit |
 | ------------ | ---------------------------------------------------------------------------------------------------------- | ------------ |
-| `alloy`      | The one collector: reads container logs through the Docker socket, scrapes the server, host and containers, probes the public URL | 256 MB |
+| `alloy`      | The one collector: reads container logs through the Docker socket, scrapes the server, host and containers, probes the public URL | 384 MB |
 | `prometheus` | Stores metrics for 30 days (capped at 5 GB). Alloy pushes to it; it scrapes nothing itself                 | 512 MB       |
 | `loki`       | Stores logs for 30 days on the local filesystem                                                            | 384 MB       |
-| `grafana`    | Four dashboards (Service, Logs, Client errors, Host & containers) and nine alert rules, provisioned from files | 256 MB   |
+| `grafana`    | Four dashboards (Service, Logs, Client errors, Host & containers) and nine alert rules, provisioned from files | 384 MB   |
 
-**Cost.** Measured idle on Docker Desktop right after start, with a quiet app: about 120 MB Grafana, 110 MB Alloy, 85 MB Loki and 40 MB Prometheus, roughly 355 MB together. Prometheus and Loki grow as data accumulates (keep the limits above as the ceiling: 1.4 GB in total), so check `free -m` and `docker stats --no-stream` on the box first. Disk is bounded by retention: at most 5 GB of metrics, plus logs that Docker already caps at 50 MB per service.
+**Cost.** Measured right after start on a 4 GB Hetzner host with prod and staging running: about 195 MB Grafana, 205 MB Alloy, 100 MB Loki and 85 MB Prometheus, roughly 590 MB together (Docker Desktop with a quiet app showed about 355 MB). Prometheus and Loki grow as data accumulates (keep the limits above as the ceiling: 1.6 GB in total), so check `free -m` and `docker stats --no-stream` on the box first. Disk is bounded by retention: at most 5 GB of metrics, plus logs that Docker already caps at 50 MB per service.
 
 ### Set it up
 

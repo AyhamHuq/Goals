@@ -1,0 +1,12 @@
+// Loaded next to config.alloy only when docker-compose.staging-scrape.yml is in use (it mounts
+// this file and joins Alloy to the staging network). Staging's logs need nothing here.
+
+prometheus.scrape "goals_server_staging" {
+	job_name        = "goals-server"
+	scrape_interval = "15s"
+	targets         = [{
+		"__address__" = sys.env("GOALS_STAGING_SERVER") + ":9464",
+		"env"         = "staging",
+	}]
+	forward_to = [prometheus.remote_write.prometheus.receiver]
+}

@@ -1,6 +1,7 @@
 import { pool } from '../db/pool';
 import { assertAuthConfig, config, getAllowedOrigins } from '../config';
 import { sendEmail } from '../services/emailService';
+import { logger } from '../logger';
 import { resetPasswordEmail, verifyEmailEmail } from '../services/emailTemplates';
 
 const SESSION_LIFETIME_SECONDS = 60 * 60 * 24 * 60; // ~60 days: PWA users rarely re-login
@@ -13,6 +14,8 @@ const PRIVATE_PROXY_RANGES = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '
 // better-auth ships ESM only, while this server compiles to CommonJS. A dynamic import()
 // (preserved by `module: node16`) loads it on every supported Node version, so it is
 // created lazily on first use rather than at import time.
+const authLog = logger.child({ module: 'auth' });
+
 async function createAuth() {
   assertAuthConfig();
   const { betterAuth } = await import('better-auth');
@@ -25,6 +28,14 @@ async function createAuth() {
     secret: config.betterAuthSecret || undefined,
     baseURL: config.betterAuthUrl || undefined,
     trustedOrigins: getAllowedOrigins(),
+    // Better Auth would print its own text lines; send them through our JSON logger instead.
+    // Only Error arguments are kept (as err): other arguments can hold emails or tokens.
+    logger: {
+      log: (level, message, ...args) => {
+        const err = args.find((arg): arg is Error => arg instanceof Error);
+        authLog[level](err ? { err } : {}, message);
+      },
+    },
     // Postgres reserves "user", and "users" is our own profile table.
     user: { modelName: 'auth_user' },
     session: { modelName: 'auth_session', expiresIn: SESSION_LIFETIME_SECONDS },

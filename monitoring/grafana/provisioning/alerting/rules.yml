@@ -1,0 +1,363 @@
+# Alert rules, provisioned from this file (Grafana-managed, evaluated every minute). All of them
+# select env="prod" where the metric has an env label; staging is shown on the dashboards but
+# never alerts. To change a rule, edit it here (title, expr, threshold, for, annotations)
+# and restart Grafana.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: Goals prod
+    folder: Goals
+    interval: 1m
+    rules:
+      - uid: goals-site-down
+        title: "Site probe failing"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: "min by (probe) (probe_success{job=\"blackbox\", env=\"prod\"})"
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              settings: { mode: dropNN }
+              refId: B
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions: [{ evaluator: { type: lt, params: [1] } }]
+              refId: C
+        for: 3m
+        noDataState: Alerting
+        execErrState: Error
+        annotations:
+          summary: "The public site is not answering ({{ $labels.probe }} probe)"
+          description: "The blackbox probe of the {{ $labels.probe }} URL (site = GET /, health = GET /api/health) has failed for 3 minutes, measured from the server itself through the public hostname. Check the proxy, the client and server containers, and the database. If every probe has no data, Alloy or Prometheus is down."
+          __dashboardUid__: goals-host
+          __panelId__: "16"
+        labels:
+          severity: critical
+          env: prod
+      - uid: goals-server-down
+        title: "Server metrics endpoint down"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: "up{job=\"goals-server\", env=\"prod\"}"
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              settings: { mode: dropNN }
+              refId: B
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions: [{ evaluator: { type: lt, params: [1] } }]
+              refId: C
+        for: 2m
+        noDataState: Alerting
+        execErrState: Error
+        annotations:
+          summary: "Prometheus cannot scrape the prod server"
+          description: "Alloy has been unable to scrape the prod server's :9464/metrics for 2 minutes: the server container is down, restarting or hung, or the monitoring stack lost its network. docker compose -p goals-prod ps and logs show which."
+          __dashboardUid__: goals-service
+          __panelId__: "2"
+        labels:
+          severity: critical
+          env: prod
+      - uid: goals-5xx-ratio
+        title: "High 5xx ratio"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: "sum(rate(http_request_duration_seconds_count{env=\"prod\", status_code=~\"5..\"}[10m])) / sum(rate(http_request_duration_seconds_count{env=\"prod\"}[10m])) and sum(rate(http_request_duration_seconds_count{env=\"prod\"}[10m])) > 0.05"
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              settings: { mode: dropNN }
+              refId: B
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions: [{ evaluator: { type: gt, params: [0.05] } }]
+              refId: C
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: "More than 5% of requests are failing with a 5xx"
+          description: "5xx responses were {{ humanizePercentage $values.B.Value }} of requests over the last 10 minutes (only evaluated above 3 requests a minute). The Logs dashboard has the errors with their stacks; the requestId in a 500 response finds the request."
+          __dashboardUid__: goals-service
+          __panelId__: "15"
+        labels:
+          severity: critical
+          env: prod
+      - uid: goals-p95-latency
+        title: "Slow requests (p95)"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{env=\"prod\"}[15m]))) and sum(rate(http_request_duration_seconds_count{env=\"prod\"}[15m])) > 0.05"
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              settings: { mode: dropNN }
+              refId: B
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions: [{ evaluator: { type: gt, params: [1.5] } }]
+              refId: C
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: "p95 request latency is over 1.5 s"
+          description: "The 95th-percentile latency over the last 15 minutes is {{ humanizeDuration $values.B.Value }} (only evaluated above 3 requests a minute). The Service dashboard shows which routes are slow and whether the database pool is saturated."
+          __dashboardUid__: goals-service
+          __panelId__: "13"
+        labels:
+          severity: warning
+          env: prod
+      - uid: goals-cron-failed
+        title: "Scheduled job failed"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: "(sum(increase(goals_cron_runs_total{env=\"prod\", outcome=\"failure\"}[2h])) or vector(0)) + (count(goals_cron_runs_total{env=\"prod\", outcome=\"failure\"} unless goals_cron_runs_total{env=\"prod\", outcome=\"failure\"} offset 2h) or vector(0))"
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              settings: { mode: dropNN }
+              refId: B
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions: [{ evaluator: { type: gt, params: [0] } }]
+              refId: C
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: "A scheduled job failed in the last 2 hours"
+          description: "The hourly reminder job failed in the last 2 hours (failure count {{ humanize $values.B.Value }}). Look for \"hourly job failed\" in the Logs dashboard (server errors)."
+          __dashboardUid__: goals-service
+          __panelId__: "21"
+        labels:
+          severity: critical
+          env: prod
+      - uid: goals-cron-stale
+        title: "Scheduled job has not succeeded"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: "time() - (max(goals_cron_last_success_timestamp_seconds{env=\"prod\"}) or max(process_start_time_seconds{job=\"goals-server\", env=\"prod\"}))"
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              settings: { mode: dropNN }
+              refId: B
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions: [{ evaluator: { type: gt, params: [4500] } }]
+              refId: C
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: "The hourly job has not succeeded for over 75 minutes"
+          description: "No successful run of the hourly reminder job for {{ humanizeDuration $values.B.Value }} (counted from the last success, or from the server start if it has not succeeded since). Reminders and daily rollovers are not happening."
+          __dashboardUid__: goals-service
+          __panelId__: "22"
+        labels:
+          severity: critical
+          env: prod
+      - uid: goals-client-errors
+        title: "Many client error reports"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: "sum(increase(goals_client_errors_total{env=\"prod\"}[15m]))"
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              settings: { mode: dropNN }
+              refId: B
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions: [{ evaluator: { type: gt, params: [20] } }]
+              refId: C
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: "More than 20 browser error reports in 15 minutes"
+          description: "{{ humanize $values.B.Value }} client error reports in the last 15 minutes: people are hitting a crash or failing API calls. The Client errors dashboard shows the kind, page and message."
+          __dashboardUid__: goals-client-errors
+          __panelId__: "2"
+        labels:
+          severity: warning
+          env: prod
+      - uid: goals-disk-full
+        title: "Disk filling up"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: "100 * (1 - node_filesystem_avail_bytes{job=\"host\", mountpoint=\"/\"} / node_filesystem_size_bytes{job=\"host\", mountpoint=\"/\"})"
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              settings: { mode: dropNN }
+              refId: B
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions: [{ evaluator: { type: gt, params: [85] } }]
+              refId: C
+        for: 10m
+        noDataState: Alerting
+        execErrState: Error
+        annotations:
+          summary: "The root filesystem is over 85% full"
+          description: "Disk usage on / is {{ with $values.B }}{{ humanize .Value }}{{ else }}unknown{{ end }}%. Likely culprits: Docker images and build cache (docker system df), logs, database growth, the monitoring volumes (Prometheus is capped at 5 GB). If this is a no-data alert, the host metrics or the mountpoint=\"/\" selector are missing (Alloy down, or the root filesystem is reported under another mountpoint): it does not mean the disk is fine."
+          __dashboardUid__: goals-host
+          __panelId__: "9"
+        labels:
+          severity: warning
+          env: prod
+      - uid: goals-memory-low
+        title: "Host memory low"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: "100 * node_memory_MemAvailable_bytes{job=\"host\"} / node_memory_MemTotal_bytes{job=\"host\"}"
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              settings: { mode: dropNN }
+              refId: B
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions: [{ evaluator: { type: lt, params: [10] } }]
+              refId: C
+        for: 10m
+        noDataState: Alerting
+        execErrState: Error
+        annotations:
+          summary: "Less than 10% of host memory is available"
+          description: "Only {{ with $values.B }}{{ humanize .Value }}{{ else }}unknown{{ end }}% of host memory is available. The Host & containers dashboard shows which container is using it; the kernel may start killing processes. If this is a no-data alert, the host metrics are missing (Alloy or its node_exporter is down): it does not mean memory is fine."
+          __dashboardUid__: goals-host
+          __panelId__: "8"
+        labels:
+          severity: warning
+          env: prod

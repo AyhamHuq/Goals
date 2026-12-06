@@ -3,6 +3,9 @@ import { sendPushNotification } from './pushService';
 import { getUserStreak } from './streakService';
 import { appHour, appToday } from './appClock';
 import { transitionExpiredChallenges } from './challengeService';
+import { logger } from '../logger';
+
+const log = logger.child({ module: 'reminders' });
 
 /** The hour (on the group's clock) the optional "day is about to close" reminder goes out. */
 export const CLOSEOUT_HOUR = 21;
@@ -53,7 +56,7 @@ export async function sendDailyReminders(date: string, hour: number): Promise<vo
           : `Hey ${user.display_name}! Haven't logged anything today yet. Time to check in on your goals.`;
       await sendPushNotification(user.id, 'Goals', body);
     } catch (err) {
-      console.error(`[Reminders] Daily reminder failed for user ${user.id}:`, err);
+      log.error({ err, userId: user.id }, 'daily reminder failed');
     }
   }
 }
@@ -87,7 +90,7 @@ export async function sendCloseoutReminders(date: string): Promise<void> {
           : `${user.display_name}, your day closes soon. Log something before midnight.`;
       await sendPushNotification(user.id, 'Goals', body);
     } catch (err) {
-      console.error(`[Reminders] Close-out reminder failed for user ${user.id}:`, err);
+      log.error({ err, userId: user.id }, 'close-out reminder failed');
     }
   }
 }

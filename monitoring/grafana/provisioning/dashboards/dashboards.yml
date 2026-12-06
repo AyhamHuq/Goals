@@ -1,0 +1,17 @@
+apiVersion: 1
+
+# Dashboards live in monitoring/grafana/dashboards/*.json (mounted at /var/lib/grafana/dashboards)
+# and are loaded into the "Goals" folder. They are managed as code: the UI cannot overwrite them.
+# To change one, edit the copy in Grafana, export its JSON (Export > Export as JSON, with
+# "Export for sharing externally" off) and save that over the file.
+providers:
+  - name: goals
+    orgId: 1
+    folder: Goals
+    folderUid: goals
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 60
+    options:
+      path: /var/lib/grafana/dashboards

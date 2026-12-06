@@ -2,6 +2,9 @@ import axios from 'axios';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import apiClient, { setAuthLostHandler } from '../client';
 
+// These tests are about the auth-lost logic; error reporting has its own file.
+vi.mock('../../utils/errorReporter', () => ({ reportError: vi.fn() }));
+
 const handler = vi.fn();
 let originalAdapter: typeof apiClient.defaults.adapter;
 

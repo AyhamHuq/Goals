@@ -9,6 +9,7 @@ jest.mock('web-push', () => ({
 
 import webpush from 'web-push';
 import { pool } from '../../db/pool';
+import { registry } from '../../metrics';
 import { isAllowedPushEndpoint, sendPushNotification } from '../pushService';
 
 const mockQuery = pool.query as jest.Mock;
@@ -70,5 +71,50 @@ describe('sendPushNotification', () => {
     expect(mockSend.mock.calls[0][0].endpoint).toBe('https://fcm.googleapis.com/fcm/send/ok');
     expect(mockQuery).toHaveBeenCalledWith('DELETE FROM push_subscriptions WHERE id = $1', ['s1']);
     expect(result).toEqual({ sent: 1, failed: 1 });
+  });
+
+  describe('goals_push_sent_total', () => {
+    const SUBS = {
+      rows: [
+        { id: 's1', endpoint: 'https://fcm.googleapis.com/fcm/send/a', p256dh: 'p', auth: 'a' },
+        { id: 's2', endpoint: 'https://fcm.googleapis.com/fcm/send/b', p256dh: 'p', auth: 'a' },
+        { id: 's3', endpoint: 'https://fcm.googleapis.com/fcm/send/c', p256dh: 'p', auth: 'a' },
+      ],
+    };
+    const count = async (outcome: string) => {
+      const metric = (await registry.getMetricsAsJSON()).find((m) => m.name === 'goals_push_sent_total');
+      return metric?.values.find((v) => v.labels.outcome === outcome)?.value;
+    };
+
+    beforeEach(() => registry.resetMetrics());
+
+    it('counts sent, expired (410/404, subscription removed) and failed deliveries', async () => {
+      mockQuery.mockResolvedValueOnce(SUBS).mockResolvedValue({ rows: [] });
+      mockSend
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(Object.assign(new Error('gone'), { statusCode: 410 }))
+        .mockRejectedValueOnce(Object.assign(new Error('server error'), { statusCode: 500 }));
+
+      await sendPushNotification('u1', 'Hi', 'there');
+
+      expect(await count('sent')).toBe(1);
+      expect(await count('expired')).toBe(1);
+      expect(await count('failed')).toBe(1);
+    });
+
+    it('counts a 404 as expired too', async () => {
+      mockQuery
+        .mockResolvedValueOnce({ rows: [SUBS.rows[0]] })
+        .mockResolvedValue({ rows: [] });
+      mockSend.mockRejectedValueOnce(Object.assign(new Error('nf'), { statusCode: 404 }));
+      await sendPushNotification('u1', 'Hi', 'there');
+      expect(await count('expired')).toBe(1);
+    });
+
+    it('counts nothing when push is not configured or the member has no subscriptions', async () => {
+      mockQuery.mockResolvedValueOnce({ rows: [] });
+      await sendPushNotification('u1', 'Hi', 'there');
+      expect(await count('sent')).toBeUndefined();
+    });
   });
 });

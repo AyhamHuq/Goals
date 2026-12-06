@@ -5,6 +5,7 @@ import { validate } from '../middleware/validate';
 import { memberOf } from '../middleware/requireAuth';
 import { goalInMyGroup } from '../services/accessService';
 import { canLogInUnit } from '../services/goalTypeService';
+import { metrics } from '../metrics';
 
 const router = Router();
 
@@ -91,6 +92,7 @@ router.post(
         res.status(409).json({ error: 'goal_not_active' });
         return;
       }
+      metrics.progressEntries.inc();
       res.status(201).json(result.rows[0]);
     } catch (err) {
       next(err);

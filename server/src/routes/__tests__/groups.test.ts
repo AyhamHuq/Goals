@@ -7,6 +7,18 @@ jest.mock('../../db/pool', () => {
 });
 jest.mock('../../auth/currentMember', () => ({ getCurrentMember: jest.fn() }));
 jest.mock('../../services/pushService', () => ({ sendPushNotification: jest.fn() }));
+// Record what the app logs (JSON lines) so a test can assert on a failed background push
+const mockLogLines: string[] = [];
+jest.mock('../../logger', () => {
+  const actual = jest.requireActual('../../logger');
+  return {
+    ...actual,
+    logger: actual.createLogger({
+      level: 'trace',
+      destination: { write: (line: string) => mockLogLines.push(line) },
+    }),
+  };
+});
 
 import { pool } from '../../db/pool';
 import { config } from '../../config';
@@ -174,12 +186,13 @@ describe('POST /api/groups/join', () => {
     mockNoProfile();
     groupWithAdmins(['a1']);
     mockPush.mockRejectedValue(new Error('push service down'));
-    const errorLog = jest.spyOn(console, 'error').mockImplementation(() => {});
     const res = await request(app).post('/api/groups/join').send(body);
     expect(res.status).toBe(201);
     await new Promise((resolve) => setImmediate(resolve));
-    expect(errorLog).toHaveBeenCalled();
-    errorLog.mockRestore();
+    const logged = mockLogLines.map((line) => JSON.parse(line));
+    expect(logged).toContainEqual(
+      expect.objectContaining({ level: 'error', msg: 'join request notification failed', userId: 'a1' }),
+    );
   });
 
   it('answers 404 for an unknown code and sends nothing', async () => {

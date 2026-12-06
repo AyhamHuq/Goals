@@ -11,6 +11,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { SandboxBanner } from './components/SandboxBanner';
 import { registerServiceWorker } from './utils/pushNotifications';
 import { mainAppUrl } from './utils/adminHost';
+import { installGlobalErrorHandlers } from './utils/errorReporter';
 
 // The separate admin site is retired: its hostnames send people to Manage group in the main app
 // (Caddy redirects them too; this covers the time before that is in place).
@@ -28,6 +29,7 @@ if (mainApp) {
     },
   });
 
+  installGlobalErrorHandlers();
   registerServiceWorker();
 
   ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(

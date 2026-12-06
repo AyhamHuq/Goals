@@ -9,6 +9,8 @@ const ENV_KEYS = [
   'DEMO_PASSWORD',
   'RESEND_API_KEY',
   'EMAIL_FROM',
+  'METRICS_PORT',
+  'APP_VERSION',
 ] as const;
 const saved: Record<string, string | undefined> = {};
 
@@ -154,6 +156,36 @@ describe('config.emailEnabled', () => {
     process.env.EMAIL_FROM = 'Family Goals <noreply@ayhamhuq.com>';
     expect(loadConfig().config.emailEnabled).toBe(true);
     expect(loadConfig().config.emailFrom).toBe('Family Goals <noreply@ayhamhuq.com>');
+  });
+});
+
+describe('config.metricsPort', () => {
+  it('defaults to 9464', () => {
+    expect(loadConfig().config.metricsPort).toBe(9464);
+  });
+
+  it('reads METRICS_PORT', () => {
+    process.env.METRICS_PORT = '9999';
+    expect(loadConfig().config.metricsPort).toBe(9999);
+  });
+
+  it.each(['0', '', 'not-a-number'])('is 0 (metrics server off) for METRICS_PORT=%j', (value) => {
+    process.env.METRICS_PORT = value;
+    expect(loadConfig().config.metricsPort).toBe(0);
+  });
+});
+
+describe('config.appVersion', () => {
+  it('is empty when APP_VERSION is unset or blank', () => {
+    expect(loadConfig().config.appVersion).toBe('');
+    process.env.APP_VERSION = '';
+    jest.resetModules();
+    expect(loadConfig().config.appVersion).toBe('');
+  });
+
+  it('reads APP_VERSION', () => {
+    process.env.APP_VERSION = 'abc1234';
+    expect(loadConfig().config.appVersion).toBe('abc1234');
   });
 });
 

@@ -250,6 +250,26 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 );
 ```
 
+### Reporting schema (`reporting`, migration 016)
+
+Read-only views for the monitoring stack's **Product usage** dashboard: site-wide usage across all groups, which the in-app Manage group > Insights (one group at a time) cannot show. They are views over the tables above, owned by the migration's user, so the login that reads them needs no access to any table.
+
+| View | Columns |
+|------|---------|
+| `reporting.members` | `id`, `group_id`, `role`, `created_at`, `last_active_at`, `claimed` (a login is linked), `push_reminders_enabled`, `has_push_subscription` |
+| `reporting.groups` | `id`, `created_at`, `member_count` |
+| `reporting.progress_events` | `created_at`, `user_id`, `group_id`, `goal_id` (one row per progress entry) |
+| `reporting.daily_completions` | `completed_date`, `created_at`, `user_id`, `group_id` |
+| `reporting.likes` | `created_at`, `user_id` (who cheered), `group_id` |
+| `reporting.goals` | `id`, `created_at`, `user_id`, `group_id`, `frequency_type`, `goal_type`, `status`, `is_archived` |
+| `reporting.signups` | `created_at`, `email_verified`, `sign_in_method` (`credential` or `google`), `in_a_group` |
+
+Events are one row each, not pre-aggregated, so Grafana buckets them by its own time range. "Active member" matches Insights (a progress entry or a closed-out day), counted by when it happened (`created_at`).
+
+**Privacy rule.** Ids (UUIDs), timestamps, dates, flags and short categorical values only. Deliberately left out: names and display names (members, groups, goals, types), emails, avatar colours, phone numbers, invite codes, goal titles, notes, units, target and progress values, push endpoints and keys, and everything in `auth_session`, `auth_account` and `auth_verification` (the one thing taken from `auth_account` is the provider name, as `sign_in_method`). `signups` has no id, so a login cannot be tied to a member. A new column in these views is a privacy decision: the integration test (`reportingViews.integration.test.ts`) pins each view's exact column list and fails on any other. Because the views read `users`, `goals` and the other tables, a migration that drops or retypes a column they use must drop and recreate the view first.
+
+**The `grafana_ro` role.** With `REPORTING_DB_PASSWORD` set, the server runs `ensureReportingRole()` (`server/src/services/reportingRoleService.ts`) after the migrations on every start: it creates the Postgres login `grafana_ro` (or changes its password if it exists), and grants it `CONNECT` on the database, `USAGE` on `reporting` and `SELECT` on the views, and nothing in `public`. It also sets `default_transaction_read_only = on`, `statement_timeout = 10s`, `idle_in_transaction_session_timeout = 30s` and `CONNECTION LIMIT 5`. The password travels as a bound parameter of `set_config` and is quoted by Postgres (`format('%L')`), so it is never in SQL text built by the server or in a log line. Unset, nothing is created, and an existing role is never dropped. A failure is logged and does not stop the server. Grafana's `goals-postgres` datasource connects as this role over the prod Docker network; it cannot read `users`, `auth_user`, `auth_session`, `progress_entries` or any other table, and cannot write.
+
 ## Migration System
 
 Migrations live in `server/src/db/migrations/` as numbered SQL files (`001_initial.sql`, etc.).
@@ -260,7 +280,7 @@ Migrations live in `server/src/db/migrations/` as numbered SQL files (`001_initi
 - Each migration runs in a transaction — rolls back on error
 - Can also be run standalone: `npm run migrate`
 
-To add a migration: create the next numbered file (for example `016_add_something.sql`) in the migrations directory. It is picked up on next startup. Migrations 001-015 are in the repository; never edit one that has shipped.
+To add a migration: create the next numbered file (for example `016_add_something.sql`) in the migrations directory. It is picked up on next startup. Migrations 001-016 are in the repository; never edit one that has shipped.
 
 ## API Reference
 
@@ -270,8 +290,8 @@ To add a migration: create the next numbered file (for example `016_add_somethin
 
 | Route | Auth |
 |-------|------|
-| `/health`, `GET /api/push/vapid-public-key`, `/api/sandbox/*` (sandbox mode only) | none |
-| `/api/auth/*` (Better Auth), `GET /api/me`, `GET /api/auth-config` | session optional |
+| `/health`, `GET /api/health`, `GET /api/push/vapid-public-key`, `/api/sandbox/*` (sandbox mode only) | none |
+| `/api/auth/*` (Better Auth), `GET /api/me`, `GET /api/auth-config`, `POST /api/client-errors` | session optional |
 | `POST /api/claims/:token` | session required, profile not required |
 | `POST /api/groups`, `GET /api/groups/lookup/:code`, `POST/DELETE /api/groups/join` | session required, profile not required (`requireSession`) |
 | `GET /api/groups/current` | member (`requireMember`) |
@@ -297,6 +317,14 @@ GET /health
 ```
 
 Used by the Docker healthcheck. In the deployed stack the client container serves the React app for every path that is not `/api/*`, so `/health` on the public hostname is answered by the SPA unless your reverse proxy forwards it to the server.
+
+```
+GET /api/health          (open, no session)
+→ 200 { status: 'ok' }
+→ 503 { status: 'unavailable' }
+```
+
+For an outside uptime probe: it goes through the proxy like any API call and runs `SELECT 1`, so a 200 means the proxy, Express and the database all answer. It gives up on the query after 2 seconds (503, with a `health check failed` warning in the log) and returns no version, timestamp or error text. It is rate-limited to 30 requests a minute per client IP (`healthLimiter`), well above what an uptime probe needs, so an open route cannot be used to hammer the database; over the limit it answers 429. Metrics are not served here; see [Metrics](#metrics).
 
 ### Users
 
@@ -526,6 +554,10 @@ POST /api/claims/:token               # requires a session
 → 200 { member: User }                # login now linked to that profile
 → 401 signed out · 404 unknown token · 410 expired or already used · 409 login already linked to another profile
 POST /api/manage/members/:id/claim-link   # group admin, see "Manage group"
+POST /api/client-errors               # session optional: a crash report from the browser (see Observability)
+{ kind: 'render'|'error'|'unhandledrejection'|'api', message ≤1000, path ≤500, stack? ≤8000,
+  componentStack? ≤4000, requestId?, status? (0-599), appVersion? ≤64 }   # no other fields
+→ 204 · 400 invalid or unknown field · 413 body over 16 kb · 429 more than 30 per 15 min per person (per IP when signed out)
 ```
 ### Groups
 
@@ -687,6 +719,7 @@ Re-claiming a profile deliberately replaces its `auth_user_id`; it doubles as th
 | `POST /api/push/subscribe` | 20 per 15 minutes |
 | `POST /api/claims/:token` | 10 per 15 minutes (slows guessing of claim links) |
 | `GET /api/groups/lookup/:code`, `POST /api/groups/join` | 20 per 15 minutes, shared (slows guessing of invite codes) |
+| `GET /api/health` | 30 per minute (open, so keyed by client IP; the uptime probe uses about 4) |
 
 Over the limit the API answers `429 { error }` with draft-7 `RateLimit` headers. The limiters are skipped under `NODE_ENV=test` except in their own tests.
 
@@ -712,7 +745,7 @@ Over the limit the API answers `429 { error }` with draft-7 `RateLimit` headers.
 - `hooks/useMe.ts` (`useMe()`, query key `['me']`) and `context/UserContext.tsx`: `useUserContext()` still returns `selectedUser`, `users`, `usersLoading`; `selectedUser` is now the signed-in member from `/api/me` and `users` is the (group-scoped) `GET /api/users`. It also exposes `authUser`, `authLoading` and `refreshMe()`. There is no `setSelectedUser` and no `localStorage` user id.
 - `App.tsx` routes by auth state: signed out → `AuthScreen` at `/`; signed in with a profile → `/dashboard` (`RequireUser` guards the app pages); signed in without a profile → `OnboardingScreen`, or `PendingApprovalScreen` when a join request is waiting (see "Groups, invites & join requests"). `/claim/:token` and `/join/:code` work in every state.
 - **Sign out** lives in the desktop sidebar footer (`components/shell/SideNav.tsx`) and the phone profile sheet (`components/shell/ProfileSheet.tsx`, opened from the avatar on Today). Both call `hooks/useSignOut.ts`: Better Auth `signOut`, then drop every cached query and mark `['me']` signed out, then `navigate('/')`.
-- `api/client.ts`: an axios response interceptor reports 401 (and 403 `no_profile`) to the handler UserProvider registers, which flips `['me']` to signed out so the app falls back to sign-in without a reload. `/me`, `/auth-config` and `/claims` are exempt (their 401 and 403 answers are part of normal flow, so there are no loops).
+- `api/client.ts`: an axios response interceptor reports 401 (and 403 `no_profile`) to the handler UserProvider registers, which flips `['me']` to signed out so the app falls back to sign-in without a reload. `/me`, `/auth-config` and `/claims` are exempt (their 401 and 403 answers are part of normal flow, so there are no loops). The same interceptor reports 5xx and no-response failures to `POST /api/client-errors` (see Observability, Client errors).
 - `components/auth/AuthScreen.tsx` (sign in / create account / Google / Try as…), `components/auth/ClaimPage.tsx` (route `/claim/:token`, lazy-loaded). Admins create claim links from `components/manage/people/PeopleSection.tsx`.
 
 ## Goal types & approval
@@ -858,6 +891,139 @@ Body: { subscription: { endpoint, keys: { p256dh, auth } } }
 
 Members mark a day as done ("Close out") via `POST /api/daily-completions` (see [Daily completions](#daily-completions)). That table, not raw progress entries, drives the streak. `notification_log` (schema above) keeps reminders and nudges to one per member per day.
 
+## Observability
+
+### Server logs
+
+Every log line is one JSON object on stdout, written by [pino](https://getpino.io) (`server/src/logger.ts`). Docker collects it, and the base compose file rotates it (see [Compose files](#compose-files)). Locally (`NODE_ENV=development`) the same lines are pretty-printed by `pino-pretty`.
+
+```json
+{"level":"info","time":"2026-12-06T14:03:22.114Z","env":"production","service":"server","reqId":"3f6c2e9a-...","msg":"request completed","method":"GET","route":"/api/dashboard/personal","status":200,"durationMs":14,"memberId":"11111111-1111-4111-8111-111111111111"}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `level` | `trace`, `debug`, `info`, `warn`, `error` or `fatal` as text. `LOG_LEVEL` sets the minimum (default `info`, `silent` under `NODE_ENV=test`) |
+| `time` | ISO 8601 UTC timestamp |
+| `env`, `service` | `NODE_ENV` and the constant `server`, on every line |
+| `module` | Which part of the server wrote the line (`push`, `email`, `cron`, `reminders`, `challenge`, `migrate`, `auth`, ...). Modules use `logger.child({ module })`. Better Auth's own messages come through as `module: "auth"` |
+| `reqId` | The request id, on the request line and on anything logged through `req.log` |
+| `err` | An error passed as `{ err }`: `type`, `message` and `stack` |
+
+**Request line.** `server/src/middleware/requestLogger.ts` (pino-http) writes one line per completed request, mounted first in `app.ts` so `/api/auth/*` and CORS-rejected calls are covered too. It holds `method`, `route` (the matched pattern such as `/api/goals/:id`, not the raw URL; the path without its query string if no route matched), `status`, `durationMs` and `memberId` (the signed-in member's UUID, absent when signed out). Level is `error` for 5xx and `info` for everything else, so the 401s from `/api/me` are not noise. `/health` is not logged: Docker calls it every 15 seconds (`/api/health` is logged like any request). The error handler logs the error itself (with its stack) under the same `reqId`: `error` for 5xx, `warn` for 4xx. It leaves out the `body` that body-parser puts on a malformed-JSON error, which is the raw request text.
+
+**Cron.** The hourly job logs `hourly job started`, then `hourly job finished` with `durationMs`, or `hourly job failed` with `err`. An `unhandledRejection` or `uncaughtException` is logged at `fatal` and the process exits with code 1, so Docker (`restart: unless-stopped`) starts a fresh one.
+
+### Request id
+
+```
+browser ──▶ nginx ($request_id) ──X-Request-Id──▶ Express (req.id) ──▶ log lines, X-Request-Id response header, 5xx body
+```
+
+- nginx generates `$request_id` per request, writes it to its own JSON access log (`request_id`) and sends it to Express as `X-Request-Id`. The `/api/` location always overwrites a client-sent header, so a caller cannot pick the id.
+- Express uses the incoming `X-Request-Id` when it is 1 to 128 characters of `A-Za-z0-9._-`, and otherwise (direct calls, tests, anything odd) generates a UUID. It sets `req.id`, adds the `reqId` field to every line logged through `req.log`, and echoes the id as the `X-Request-Id` response header.
+- A 5xx response outside development is `{ "error": "Internal server error", "requestId": "..." }`. A family member's screenshot of that id finds the request line, the error line and its stack: `docker compose logs --no-log-prefix server | jq 'select(.reqId == "<id>")'`, and the nginx line with `docker compose logs --no-log-prefix client | jq 'select(.request_id == "<id>")'`.
+
+The nginx access log (`client/nginx.conf`, `log_format json_access`) has `time`, `remote_addr`, `method`, `uri`, `status`, `request_id`, `request_time`, `upstream_response_time`, `bytes_sent` and `user_agent`. It logs `$uri`, never the query string, because a query can carry a token (the page a password-reset link lands on, for example). The API paths that carry a secret in the path itself (`/api/auth/reset-password/<token>`, `/api/claims/<token>`, `/api/groups/lookup/<code>`) are logged with a placeholder such as `/api/claims/:token`, and app pages such as `/claim/<token>` are logged as `/index.html`, the file nginx serves for them. Values are strings; `upstream_response_time` is `-` for static files.
+
+### Metrics
+
+`server/src/metrics.ts` keeps a [prom-client](https://github.com/siimon/prom-client) registry (its own, not the global one) and serves it in the Prometheus text format from a **separate HTTP server** on `METRICS_PORT` (default `9464`; `0` turns it off), started from `index.ts` after the app listens. It answers `GET /metrics` and nothing else. The app on port 3001 does not serve `/metrics` at all: nginx only forwards `/api/`, and a separate port means no proxy change can expose it by accident. Compose does not publish the port, so only containers on the Compose network (a Prometheus container) can reach it. Besides the metrics below it exports the standard Node ones (`nodejs_heap_size_*`, `nodejs_gc_*`, `nodejs_eventloop_lag_*`, `process_*`).
+
+| Metric | Type | Labels | Meaning |
+|--------|------|--------|---------|
+| `http_request_duration_seconds` | histogram (5 ms to 5 s) | `method`, `route`, `status_code` | Every request except `/health`; its `_count` is the request count |
+| `goals_db_pool_connections` | gauge | `state` = `total`, `idle`, `waiting` | Postgres pool, read at each scrape. Sustained `waiting` means the pool is too small or queries are slow |
+| `goals_progress_entries_total` | counter | | Progress entries created |
+| `goals_daily_completions_total` | counter | | Days newly closed out (marking an already closed day again does not count) |
+| `goals_auth_signins_total` | counter | `method` = `email`, `social`; `outcome` = `success`, `failure` | Sign-in attempts |
+| `goals_signups_total` | counter | `method` = `email` | Successful email sign-ups |
+| `goals_push_sent_total` | counter | `outcome` = `sent`, `failed`, `expired` | Web Push deliveries; `expired` is a 404/410 from the push service (the subscription is deleted) |
+| `goals_email_sent_total` | counter | `outcome` = `sent`, `failed`, `skipped` | Transactional emails; `skipped` is "email not configured" |
+| `goals_cron_runs_total` | counter | `job` = `hourly`; `outcome` = `success`, `failure` | Scheduled job runs |
+| `goals_cron_duration_seconds` | histogram | `job` | Run time of the job |
+| `goals_cron_last_success_timestamp_seconds` | gauge | `job` | Unix time of the last successful run; alert when it stops advancing |
+| `goals_client_errors_total` | counter | `kind` = `render`, `error`, `unhandledrejection`, `api` | Browser error reports accepted by `POST /api/client-errors` (see Client errors) |
+| `goals_app_info` | gauge | `version` | Always 1. `version` is `APP_VERSION` (a git sha when CI passes one), else `unknown` |
+
+**Cardinality rule.** Label values come from a small fixed set: an enum, an allowlist or a route pattern. Never a user id, an email, a raw path or an error message. A new label needs the same discipline, or Prometheus's memory grows without bound.
+
+**The `route` label** is the matched Express pattern (`/api/goals/:id`), taken from the same record the request logger keeps (`routePatternOf` in `requestLogger.ts`), so a log line and a metric always agree. A request that matches no route is `unmatched`, never its raw path: scanners and 404s cannot create series. That includes a `401` from `requireMember` and a malformed JSON body, which fail before a route is reached. Better Auth's catch-all `/api/auth/*` is mapped to an allowlist of actions (`/api/auth/sign-in/email`, `/api/auth/callback/:provider`, `/api/auth/reset-password/:token`, ...) and anything else is `/api/auth/other`. A request whose client hung up before the response finished is recorded with `status_code="499"`.
+
+**Sign-ins and sign-ups** are counted in the metrics middleware from the Better Auth route and its response status, not by hooking Better Auth, so an upgrade cannot silently break them and `auth.ts` stays untouched. Email sign-in is a 2xx (`success`) or anything else (`failure`, including the 429 of a rate limit). A social sign-in is counted when the provider sends the browser back to `/api/auth/callback/:provider`: a redirect without `error=` is `success`. Starting one (`/api/auth/sign-in/social`) is not counted. Better Auth treats a first social sign-in as a sign-up, but that is indistinguishable here, so it counts as a social sign-in and `goals_signups_total` is email only.
+
+**Adding a metric.** Define it in `metrics.ts` (`registers: [registry]`), add it to the `metrics` object and increment it where the event happens. Tests reset the registry with `registry.resetMetrics()` and read it with `registry.getMetricsAsJSON()`.
+
+### Client errors
+
+A crash in a family member's browser used to vanish: the `ErrorBoundary` showed a message and forgot it. Now the client reports it, and it lands in the server log next to everything else.
+
+```
+browser ──sendBeacon (fetch keepalive fallback)──▶ POST /api/client-errors ──▶ warn line, module "client", source "client"
+```
+
+- **What reports.** `utils/errorReporter.ts` (`reportError`) is called by `ErrorBoundary.componentDidCatch` (`kind: render`, with the component stack), by the `error` and `unhandledrejection` listeners installed in `main.tsx` (cross-origin "Script error." and ResizeObserver loop noise are ignored), and by the axios response interceptor in `api/client.ts` (`kind: api` for 5xx answers and for calls that got no response at all, status 0; 4xx are not reported). An unhandled rejection that is an axios error is left to the interceptor, so it is not reported twice.
+- **Joining server logs.** For `api` reports the client sends the response's `X-Request-Id` as `requestId`, so `docker compose logs --no-log-prefix server | jq 'select(.reqId == "<id>" or .requestId == "<id>")'` shows the failing request, its error and stack, and the browser's side of it.
+- **Client caps.** The same kind, message and path is sent once per page load, and at most 20 reports per page load. `reportError` never throws and never reports its own failures, so it cannot loop. The build may expose a version as `VITE_APP_VERSION`; it is sent as `appVersion` when set and omitted otherwise.
+- **Server.** `routes/clientErrors.ts` is mounted before the app-wide `express.json()` (100 kb), so its own parser bounds the body at 16 kb first (413 above that); it also accepts `text/plain`, which `sendBeacon` uses for a plain string (the client sends a Blob typed `application/json`). The session is optional, because errors on the sign-in page must count; when a profile is signed in the line carries `memberId`, and a failing session lookup just makes the report anonymous. A zod schema rejects unknown fields and anything over its cap with 400, so the log cannot be filled with free-form data. The limiter (`clientErrorLimiter`: 30 per 15 minutes per person, per IP when signed out) answers 429 and does not log the excess.
+- **The log line** (`warn`, message `client error`): `kind`, `message`, `stack`, `path`, `requestId`, `status`, `appVersion`, `componentStack`, `userAgent` (first 200 characters of the header) and `memberId`. `message` and `stack` are whatever the browser produced, so they are the one place text from outside lands in the log: the server escapes it (it is a JSON string) but cannot know what it says.
+- **Privacy.** `path` is the pathname only: the client sends `location.pathname`, and the server cuts any `?query` or `#hash` again, because a query can carry a token (a password-reset link). Some paths carry a secret in the path itself: a claim link's token (`/claim/<token>`, `POST /api/claims/<token>`) and a group's invite code (`/join/<code>`, `/api/groups/lookup/<code>`). Both sides replace those with `:token` or `:code` in `path`, `message` (an `api` report's message names its path), `stack` and `componentStack` (`redactSecrets` in `utils/errorReporter.ts` and `routes/clientErrors.ts`). People are identified by member UUID only. Nothing else leaves the browser: no request or response bodies, no headers other than the user agent, no query strings.
+
+### Privacy rules
+
+Logs are readable by whoever can run `docker compose logs` and are easy to copy elsewhere, so they follow the same rules as any other copy of the data:
+
+- People are identified by member UUID only: never a display name, an email or a login id.
+- No request or response bodies, no headers and no query strings are logged. Handlers log ids and counts, not content (a push line has the recipient's id and the title, not the message).
+- Email addresses are masked (`a***@example.com`) wherever an email-sending path mentions a recipient, including any address Resend echoes in an error.
+- pino redacts `req.headers.cookie`, `req.headers.authorization`, `res.headers["set-cookie"]` and any `email`, `password`, `token` or `endpoint` (a Web Push URL) key at up to three levels of nesting (`REDACT_PATHS` in `logger.ts`). Redaction is a backstop, not permission to log objects: pass the specific fields.
+- In development only, the text of an email without a configured sender and the body of a push without VAPID keys are printed, so reset links can be clicked locally.
+
+Adding a log line: `const log = logger.child({ module: 'name' })`, then `log.error({ err, userId }, 'what failed')`. Put values in fields, not in the message, and use `req.log` in a handler to carry the request id.
+
+### Monitoring stack
+
+`monitoring/` is an optional Compose project (`goals-monitoring`) that collects the logs and metrics above and alerts on them. It is separate from the app: the app's compose files are unchanged, and the stack joins the app stacks' existing networks (`goals-prod_goals-net`, and `goals-staging_goals-net` with `docker-compose.staging-scrape.yml`) as external networks. Setup is in [docs/self-hosting.md](docs/self-hosting.md#monitoring), variables in [docs/configuration.md](docs/configuration.md#monitoring-stack-monitoringenv).
+
+```
+ server (prod, staging) ── stdout JSON ─▶ Docker ──┐ docker.sock (read-only)
+ server :9464/metrics ─── scrape, env label ───────┤
+ host: node_exporter, containers: cAdvisor ────────┼─▶ Alloy ──▶ Loki       (30 d, filesystem) ──┐
+ blackbox probe of GOALS_PUBLIC_URL / and /api/health ┘    └──▶ Prometheus  (30 d / 5 GB)  ──────┴─▶ Grafana ──▶ email (Resend SMTP)
+                                                                                                        ▲
+                                              reverse proxy (ops.example.com → goals-grafana:3000, network `web`)
+```
+
+- **Alloy** (`monitoring/alloy/config.alloy`) is the only collector. Logs: every container whose Compose project is `goals-*` (`goals-prod` becomes `env="prod"`, `goals-staging` `env="staging"`, the monitoring stack itself `env="monitoring"`) goes to Loki with the labels `env`, `service` (the Compose service: `server`, `client` = nginx, `db`) and, for `server` lines, `level` parsed from the JSON. Request ids, member ids and routes are deliberately **not** labels: they live in the line and are found with LogQL (`| json`). Metrics are pushed to Prometheus by remote write, so Prometheus has no scrape config. Scrape jobs: `goals-server` (`env` = `prod`/`staging`), `host`, `cadvisor` (`env`, `service`, `name` for goals-* containers only) and `blackbox` (`probe` = `site`/`health`, `env="prod"`). A scraped metric whose own label collides with a scrape label is renamed `exported_*`: the cron metrics' `job` is `exported_job`.
+- **Prometheus** keeps 30 days or 5 GB. **Loki** (single binary, TSDB schema v13) keeps 30 days through its compactor.
+- **Grafana** provisions everything from files in `monitoring/grafana/`: datasources (fixed uids `prometheus`, `loki` and `goals-postgres`, the last being the prod database as the read-only `grafana_ro` role, see [Reporting schema](#reporting-schema-reporting-migration-016)), dashboards (`dashboards/*.json`, folder Goals) and alerting (`provisioning/alerting/`: rules, one email contact point, one policy).
+
+**Dashboards** (all have an `env` variable, default `prod`, except Host and Product usage, which is prod only):
+
+| Dashboard | Shows |
+|-----------|-------|
+| Service | Server up, version, request rate, 5xx ratio, p50/p95 latency by route, requests by status class, DB pool, event-loop lag, memory, restarts, cron age and runs, push, email and sign-in outcomes |
+| Logs | Warnings and errors per service, the server error stream, a `requestId` box that finds a request across nginx, server and client reports, nginx 5xx |
+| Client errors | Reports by kind, top messages and pages, the latest reports (path, kind, message, requestId, memberId) |
+| Host & containers | Host CPU, memory, disk, load; memory, CPU and network per container; uptime probe status, duration and certificate expiry |
+| Product usage | Site-wide, across all groups, from the `reporting` views over the time range: members, active members, groups, goals created, entries, sign-ups, push opt-in; daily active members, entries / completions / cheers, sign-ups and goals per day; members by group (id only), last-active buckets, claimed vs unclaimed profiles |
+
+**Alert rules** (group `Goals prod`, evaluated every minute, email to `ALERT_EMAIL`; only `env="prod"` series, host rules apply to the shared server):
+
+| Rule | Condition | For |
+|------|-----------|-----|
+| Site probe failing | `probe_success == 0` for `/` or `/api/health` | 3 min (no data also alerts) |
+| Server metrics endpoint down | `up{job="goals-server"} == 0` | 2 min (no data also alerts) |
+| High 5xx ratio | 5xx / all requests over 10 min > 5%, and more than 3 requests a minute | 5 min |
+| Slow requests | p95 over 15 min > 1.5 s, and more than 3 requests a minute | 5 min |
+| Scheduled job failed | any `goals_cron_runs_total{outcome="failure"}` in the last 2 h | at once |
+| Scheduled job has not succeeded | no success for 75 min (the server's start time stands in until its first success) | 5 min |
+| Many client error reports | more than 20 `goals_client_errors_total` in 15 min | at once |
+| Disk filling up | `/` more than 85% used | 10 min |
+| Host memory low | less than 10% of memory available | 10 min |
+
+Traffic-based rules (5xx, latency, cron, client errors) treat "no data" as fine: a quiet night is not an outage. The probe, scrape, disk and memory rules treat it as an alert (after the same `for:` period, so an Alloy restart does not page), so a dead Alloy or Prometheus, or a host mountpoint selector that matches nothing, is noticed instead of staying silent; the alert text says so. Staging is on the dashboards but never alerts. Notifications are grouped by alert name, repeat every 4 hours, and carry a link to the dashboard panel that explains them.
+
 ## Deployment Architecture
 
 The step-by-step guide is [docs/self-hosting.md](docs/self-hosting.md); every environment variable is in [docs/configuration.md](docs/configuration.md).
@@ -872,7 +1038,7 @@ The step-by-step guide is [docs/self-hosting.md](docs/self-hosting.md); every en
 └──────────────┘     └──────────────┘     └──────────────┘
        │
        ├── Serves React build (static files)
-       └── Proxies /api/* → Express server
+       └── Proxies /api/* → Express server (adds X-Request-Id, see Observability)
 
 All services: restart: unless-stopped, healthcheck configured
 Startup order: db healthy → server healthy → client starts
@@ -884,7 +1050,7 @@ The stack sits behind any reverse proxy that terminates HTTPS (required for secu
 
 | File | Purpose |
 |------|---------|
-| `docker-compose.yml` | Base: three services on a private network, healthchecks, environment forwarding. Works on its own locally |
+| `docker-compose.yml` | Base: three services on a private network, healthchecks, environment forwarding, and log rotation (`json-file`, 5 files of 10 MB per service, so each keeps at most 50 MB). Works on its own locally |
 | `docker-compose.prod.yml` | Example override for a deployment: declares the external `web` network the reverse proxy uses and attaches the client to it under a unique alias |
 | `docker-compose.staging.yml` | Example second environment on the same host: its own database, `NODE_ENV=staging`, and its own alias on `web` |
 | `docker-compose.sandbox.yml` | Local development: `goals_sandbox` database, `SANDBOX=true` |
@@ -912,6 +1078,8 @@ The stack sits behind any reverse proxy that terminates HTTPS (required for secu
 - date-fns (date math in frequency calc)
 - web-push (Web Push / VAPID notifications)
 - node-cron (hourly reminder scheduler)
+- pino, pino-http (structured JSON logs and request logging; pino-pretty in development only)
+- prom-client (Prometheus metrics, served on a separate port)
 - better-auth (accounts: email + password, Google OAuth, sessions; ESM-only, loaded via dynamic `import()`)
 - typescript, tsx (dev), ts-jest + jest + supertest (tests)
 

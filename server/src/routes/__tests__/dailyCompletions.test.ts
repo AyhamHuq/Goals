@@ -8,6 +8,7 @@ jest.mock('../../auth/currentMember', () => ({ getCurrentMember: jest.fn() }));
 
 import { pool } from '../../db/pool';
 import { mockMember, ME_ID, MY_GROUP_ID, TEAMMATE_ID } from '../../test/auth';
+import { registry } from '../../metrics';
 
 const mockQuery = pool.query as jest.Mock;
 
@@ -82,6 +83,34 @@ describe('POST /api/daily-completions', () => {
   it('returns 400 when completed_date is missing', async () => {
     const res = await request(app).post('/api/daily-completions').send({});
     expect(res.status).toBe(400);
+  });
+
+  describe('goals_daily_completions_total', () => {
+    const completions = async () =>
+      (await registry.getMetricsAsJSON()).find((m) => m.name === 'goals_daily_completions_total')
+        ?.values[0]?.value;
+
+    beforeEach(() => registry.resetMetrics());
+
+    it('counts a day newly marked as done, and keeps the row the way the client saw it', async () => {
+      mockQuery.mockResolvedValueOnce({
+        rows: [{ id: 'c', user_id: ME_ID, completed_date: TODAY, inserted: true }],
+      });
+      const res = await request(app).post('/api/daily-completions').send({ completed_date: TODAY });
+      expect(res.status).toBe(201);
+      expect(res.body).toEqual({ id: 'c', user_id: ME_ID, completed_date: TODAY });
+      expect(await completions()).toBe(1);
+    });
+
+    it('does not count a day that was already marked (the upsert hit the conflict)', async () => {
+      mockQuery.mockResolvedValueOnce({
+        rows: [{ id: 'c', user_id: ME_ID, completed_date: TODAY, inserted: false }],
+      });
+      const res = await request(app).post('/api/daily-completions').send({ completed_date: TODAY });
+      expect(res.status).toBe(201);
+      expect(res.body).toEqual({ id: 'c', user_id: ME_ID, completed_date: TODAY });
+      expect(await completions()).toBe(0);
+    });
   });
 });
 

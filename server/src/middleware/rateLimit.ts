@@ -47,7 +47,11 @@ export function createRateLimiter({
   });
 }
 
+const ONE_MINUTE = 60 * 1000;
 const FIFTEEN_MINUTES = 15 * 60 * 1000;
+
+/** GET /api/health: open and runs a query. An uptime probe needs a few a minute. */
+export const healthLimiter = createRateLimiter({ windowMs: ONE_MINUTE, max: 30 });
 
 /** POST /api/push/subscribe */
 export const pushSubscribeLimiter = createRateLimiter({ windowMs: FIFTEEN_MINUTES, max: 20 });
@@ -57,3 +61,6 @@ export const claimRedeemLimiter = createRateLimiter({ windowMs: FIFTEEN_MINUTES,
 
 /** Invite-code routes (group lookup and join request): slows guessing of invite codes. One shared budget. */
 export const inviteCodeLimiter = createRateLimiter({ windowMs: FIFTEEN_MINUTES, max: 20 });
+
+/** POST /api/client-errors: crash reports from browsers. Per person, or per IP when signed out. */
+export const clientErrorLimiter = createRateLimiter({ windowMs: FIFTEEN_MINUTES, max: 30 });

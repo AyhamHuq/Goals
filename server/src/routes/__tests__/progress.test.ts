@@ -8,6 +8,7 @@ jest.mock('../../auth/currentMember', () => ({ getCurrentMember: jest.fn() }));
 
 import { pool } from '../../db/pool';
 import { mockMember, ME_ID, MY_GROUP_ID } from '../../test/auth';
+import { registry } from '../../metrics';
 
 const mockQuery = pool.query as jest.Mock;
 
@@ -72,6 +73,20 @@ describe('POST /api/progress', () => {
     expect(sql).toMatch(/g\.status = 'active'/);
     expect(params[0]).toBe(VALID_UUID);
     expect(params[6]).toBe(ME_ID);
+  });
+
+  it('counts goals_progress_entries_total once per entry created, and not for refusals', async () => {
+    registry.resetMetrics();
+    mockQuery.mockResolvedValueOnce(goalRow()).mockResolvedValueOnce({ rows: [sampleEntry] });
+    await request(app).post('/api/progress').send(body);
+    mockQuery.mockResolvedValueOnce(goalRow({ status: 'pending' }));
+    await request(app).post('/api/progress').send(body);
+    mockQuery.mockResolvedValueOnce({ rows: [] });
+    await request(app).post('/api/progress').send(body);
+    const metric = (await registry.getMetricsAsJSON()).find(
+      (m) => m.name === 'goals_progress_entries_total',
+    );
+    expect(metric?.values[0].value).toBe(1);
   });
 
   it('returns 404 when the goal is not mine (inserts nothing)', async () => {

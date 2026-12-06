@@ -1,0 +1,23 @@
+apiVersion: 1
+
+# One contact point (email) and one policy that sends everything to it. ${ALERT_EMAIL} is
+# expanded from the container's environment (set it in monitoring/.env). Mail goes out through
+# the SMTP relay configured by the GF_SMTP_* variables in docker-compose.monitoring.yml.
+contactPoints:
+  - orgId: 1
+    name: Goals email
+    receivers:
+      - uid: goals-email
+        type: email
+        settings:
+          addresses: ${ALERT_EMAIL}
+          singleEmail: true
+        disableResolveMessage: false
+
+policies:
+  - orgId: 1
+    receiver: Goals email
+    group_by: ["alertname"]
+    group_wait: 30s
+    group_interval: 5m
+    repeat_interval: 4h

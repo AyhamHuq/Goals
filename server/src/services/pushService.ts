@@ -1,6 +1,10 @@
 import webpush from 'web-push';
 import { pool } from '../db/pool';
 import { config } from '../config';
+import { logger } from '../logger';
+import { metrics } from '../metrics';
+
+const log = logger.child({ module: 'push' });
 
 export interface PushResult {
   sent: number;
@@ -43,7 +47,11 @@ function initWebPush(): typeof webpush | null {
 export async function sendPushNotification(userId: string, title: string, body: string): Promise<PushResult> {
   const wp = initWebPush();
   if (!wp) {
-    console.log(`[Push stub] userId=${userId} | ${title}: ${body}`);
+    // No VAPID keys: nothing is sent. The body (which can name members) is only logged in development.
+    log.info(
+      { userId, title, ...(config.nodeEnv === 'development' ? { body } : {}) },
+      'push not configured, skipping',
+    );
     return { sent: 0, failed: 0 };
   }
 
@@ -59,6 +67,7 @@ export async function sendPushNotification(userId: string, title: string, body: 
     // Rows stored before the endpoint allowlist existed: drop them rather than POST to them.
     if (!isAllowedPushEndpoint(sub.endpoint)) {
       await pool.query('DELETE FROM push_subscriptions WHERE id = $1', [sub.id]);
+      metrics.pushSent.inc({ outcome: 'failed' });
       failed++;
       continue;
     }
@@ -68,12 +77,16 @@ export async function sendPushNotification(userId: string, title: string, body: 
     };
     try {
       await wp.sendNotification(subscription, JSON.stringify({ title, body }));
+      metrics.pushSent.inc({ outcome: 'sent' });
       sent++;
     } catch (err: any) {
       if (err.statusCode === 410 || err.statusCode === 404) {
+        // The push service says the subscription is gone: drop it
         await pool.query('DELETE FROM push_subscriptions WHERE id = $1', [sub.id]);
+        metrics.pushSent.inc({ outcome: 'expired' });
       } else {
-        console.error(`[Push] Failed for subscription ${sub.id}:`, err.message);
+        log.error({ err, userId, subscriptionId: sub.id }, 'push delivery failed');
+        metrics.pushSent.inc({ outcome: 'failed' });
       }
       failed++;
     }

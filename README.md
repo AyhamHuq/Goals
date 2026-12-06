@@ -48,6 +48,7 @@ Needs Node.js 22.9+, Docker with Compose v2 (running), and a bash shell (on Wind
 | [ARCHITECTURE.md](ARCHITECTURE.md)             | Database schema, API reference, authentication and groups, pacing math |
 | [docs/configuration.md](docs/configuration.md) | Every environment variable, plus Google, email and push setup          |
 | [docs/self-hosting.md](docs/self-hosting.md)   | Deploy with Docker Compose behind a reverse proxy                      |
+| [Monitoring](docs/self-hosting.md#monitoring)  | Optional self-hosted Grafana dashboards and email alerts (logs, metrics, uptime) |
 | [CONTRIBUTING.md](CONTRIBUTING.md)             | How to contribute: branches, tests, pull requests                      |
 | [SECURITY.md](SECURITY.md)                     | How to report a vulnerability                                          |
 

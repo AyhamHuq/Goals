@@ -1,0 +1,5 @@
+# Prometheus here only stores and queries: Alloy does every scrape and pushes the samples to
+# /api/v1/write (--web.enable-remote-write-receiver). There are deliberately no scrape_configs.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s

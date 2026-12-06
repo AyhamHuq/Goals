@@ -153,6 +153,14 @@ The defaults work without edits. These are optional and the app runs fine withou
 - **Email** (forgot-password, email verification): needs both `RESEND_API_KEY` and `EMAIL_FROM`.
   Without them the server logs the link it would have sent to its console.
 - `BETTER_AUTH_SECRET` is not needed while `NODE_ENV=development`.
+- **Logs**: with `NODE_ENV=development` the server prints coloured, human-readable log lines
+  (`pino-pretty`), including one per request with its route, status and duration. Anywhere else
+  they are JSON. Set `LOG_LEVEL=debug` (or `trace`) for more, or `silent` to mute them. Tests are
+  silent unless `LOG_LEVEL` is set.
+- **Metrics**: the server serves Prometheus metrics on `METRICS_PORT` (default 9464, separate from
+  the app port). Running it yourself (`npm run dev`), `curl localhost:9464/metrics` shows them; in
+  Docker the port is not published, so use `docker compose exec server wget -qO- localhost:9464/metrics`.
+  Set `METRICS_PORT=0` to turn it off. `GET /api/health` answers whether the database is reachable.
 
 `.env` follows Docker Compose's rules, so quoting is optional: `SEED_USERS=Ann, Bob` and
 `EMAIL_FROM="Family Goals <noreply@example.com>"` both work. `dev.sh` parses the file itself and never
@@ -203,6 +211,20 @@ TEST_DATABASE_URL=postgres://user:pass@host:5432/my_test npm run test:integratio
 The integration tests **truncate tables**, so a safety check only allows a database whose name ends
 in `_test`, and they read only `TEST_DATABASE_URL`, never `DATABASE_URL`. Pointing them at your dev
 data fails immediately with an explanatory error instead of wiping it.
+
+## Trying the monitoring stack
+
+The optional [monitoring stack](self-hosting.md#monitoring) (Grafana, Prometheus, Loki, Alloy) can run against a local app stack. It finds the app by Compose project name, so start the app as project `goals-prod`, with `NODE_ENV=development` and any `BETTER_AUTH_SECRET`:
+
+```bash
+NODE_ENV=development BETTER_AUTH_SECRET=local docker compose -p goals-prod -f docker-compose.yml up -d --build
+cp monitoring/.env.example monitoring/.env   # set GRAFANA_ADMIN_PASSWORD, ALERT_EMAIL, and GOALS_PUBLIC_URL=http://goals-prod-client-1
+docker compose -f monitoring/docker-compose.monitoring.yml -f monitoring/docker-compose.monitoring.local.yml up -d
+```
+
+To try the Product usage dashboard too, set the same `REPORTING_DB_PASSWORD` in the environment of both commands (the server then creates the read-only `grafana_ro` login) and in `monitoring/.env`; the local file also puts Grafana on the prod network, where the database is.
+
+Grafana is then on <http://localhost:3000> (Prometheus on 9090, Loki on 3100), all on loopback only. The local file leaves out the reverse-proxy network, which a laptop does not have. Stop it with `docker compose -f monitoring/docker-compose.monitoring.yml -f monitoring/docker-compose.monitoring.local.yml down -v`. Alloy needs the Docker socket and host mounts (and runs `privileged`), which Docker Desktop provides.
 
 ## Resetting your data
 

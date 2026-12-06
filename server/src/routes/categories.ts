@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { validate } from '../middleware/validate';
 import { memberOf, requireGroupAdmin } from '../middleware/requireAuth';
 import { sendPushNotification } from '../services/pushService';
+import { logger } from '../logger';
 import {
   approveGoalType,
   approveUnit,
@@ -16,6 +17,7 @@ import {
 } from '../services/goalTypeService';
 
 const router = Router();
+const log = logger.child({ module: 'categories' });
 
 // ── Validation ─────────────────────────────────────────────────────────────
 
@@ -80,7 +82,7 @@ const rejectSchema = optionalBody(z.object({ note: z.string().trim().max(300).op
 function notify(userId: string | null, title: string, body: string): void {
   if (!userId) return;
   sendPushNotification(userId, title, body).catch((err) =>
-    console.error('[Push] Goal type notification failed:', err),
+    log.error({ err, userId }, 'goal type notification failed'),
   );
 }
 

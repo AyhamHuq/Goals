@@ -1,5 +1,19 @@
 export {};
 
+// The module under test logs through ../logger. Swap in a real logger that records every line
+// (JSON text) so tests can assert on what was, and was not, written.
+const mockLogLines: string[] = [];
+jest.mock('../../logger', () => {
+  const actual = jest.requireActual('../../logger');
+  return {
+    ...actual,
+    logger: actual.createLogger({
+      level: 'trace',
+      destination: { write: (line: string) => mockLogLines.push(line) },
+    }),
+  };
+});
+
 const ENV_KEYS = ['NODE_ENV', 'RESEND_API_KEY', 'EMAIL_FROM'] as const;
 const saved: Record<string, string | undefined> = {};
 const fetchMock = jest.fn();
@@ -12,10 +26,9 @@ beforeEach(() => {
   });
   process.env.NODE_ENV = 'test';
   fetchMock.mockReset();
+  mockLogLines.length = 0;
   global.fetch = fetchMock as unknown as typeof fetch;
   jest.resetModules();
-  jest.spyOn(console, 'log').mockImplementation(() => undefined);
-  jest.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 afterEach(() => {
   ENV_KEYS.forEach((k) => {
@@ -40,14 +53,15 @@ const message = {
   text: 'Hi http://localhost:5173/reset-password?token=abc',
 };
 
-const loggedOutput = (spy: unknown) => (spy as jest.Mock).mock.calls.flat().join(' ');
+// Everything the module logged (each line is JSON), joined: assertions look for or rule out substrings
+const loggedOutput = () => mockLogLines.join(' ');
 
 describe('sendEmail', () => {
   it('does nothing but log when email is not configured', async () => {
     const { sendEmail } = load();
     await sendEmail(message);
     expect(fetchMock).not.toHaveBeenCalled();
-    const logged = loggedOutput(console.log);
+    const logged = loggedOutput();
     expect(logged).toContain('Reset your password');
     expect(logged).toContain('a***@example.com');
     expect(logged).not.toContain('a@example.com');
@@ -57,7 +71,7 @@ describe('sendEmail', () => {
     process.env.NODE_ENV = 'production';
     const { sendEmail } = load();
     await sendEmail({ ...message, to: 'alice.smith@example.com' });
-    const logged = loggedOutput(console.log);
+    const logged = loggedOutput();
     expect(logged).toContain('a***@example.com');
     expect(logged).not.toContain('alice.smith');
   });
@@ -70,7 +84,7 @@ describe('sendEmail', () => {
     await sendEmail(message);
     fetchMock.mockRejectedValueOnce(new Error('network down'));
     await sendEmail(message);
-    const logged = loggedOutput(console.error);
+    const logged = loggedOutput();
     expect(logged).toContain('a***@example.com');
     expect(logged).not.toContain('a@example.com');
   });
@@ -84,7 +98,7 @@ describe('sendEmail', () => {
     jest.resetModules();
     fetchMock.mockRejectedValue(new Error('network down'));
     await load().sendEmail(message);
-    const everything = loggedOutput(console.log) + loggedOutput(console.error);
+    const everything = loggedOutput();
     expect(everything).not.toContain('token=abc');
   });
 
@@ -105,13 +119,13 @@ describe('sendEmail', () => {
     process.env.NODE_ENV = 'development';
     const { sendEmail } = load();
     await sendEmail(message);
-    expect(loggedOutput(console.log)).toContain('reset-password?token=abc');
+    expect(loggedOutput()).toContain('reset-password?token=abc');
   });
 
   it('does not print the body outside development', async () => {
     const { sendEmail } = load();
     await sendEmail(message);
-    expect(loggedOutput(console.log)).not.toContain('token=abc');
+    expect(loggedOutput()).not.toContain('token=abc');
   });
 
   it('does nothing when only the API key is set (no sender address)', async () => {
@@ -149,7 +163,20 @@ describe('sendEmail', () => {
     fetchMock.mockResolvedValue({ ok: false, status: 403, text: async () => 'domain not verified' });
     const { sendEmail } = load();
     await expect(sendEmail(message)).resolves.toBeUndefined();
-    expect(loggedOutput(console.error)).toContain('403');
+    expect(loggedOutput()).toContain('403');
+  });
+
+  it('masks an address that Resend echoes back in its error text', async () => {
+    process.env.RESEND_API_KEY = 're_123';
+    process.env.EMAIL_FROM = 'Family Goals <noreply@ayhamhuq.com>';
+    fetchMock.mockResolvedValue({
+      ok: false,
+      status: 422,
+      text: async () => '{"message":"Invalid `to` field: alice.smith@example.com"}',
+    });
+    await load().sendEmail(message);
+    expect(loggedOutput()).toContain('a***@example.com');
+    expect(loggedOutput()).not.toContain('alice.smith');
   });
 
   it('logs but does not throw when the network call fails', async () => {
@@ -158,7 +185,48 @@ describe('sendEmail', () => {
     fetchMock.mockRejectedValue(new Error('network down'));
     const { sendEmail } = load();
     await expect(sendEmail(message)).resolves.toBeUndefined();
-    expect(console.error).toHaveBeenCalled();
+    expect(JSON.parse(mockLogLines[mockLogLines.length - 1])).toMatchObject({ level: 'error', msg: 'failed to send email' });
+  });
+});
+
+describe('goals_email_sent_total', () => {
+  // Modules are reset before each test, so read the same registry the service just used
+  async function count(outcome: string) {
+    const { registry } = jest.requireActual('../../metrics') as typeof import('../../metrics');
+    const metric = (await registry.getMetricsAsJSON()).find((m) => m.name === 'goals_email_sent_total');
+    return metric?.values.find((v) => v.labels.outcome === outcome)?.value;
+  }
+  const configure = () => {
+    process.env.RESEND_API_KEY = 're_123';
+    process.env.EMAIL_FROM = 'Family Goals <noreply@ayhamhuq.com>';
+  };
+
+  it('counts skipped when email is not configured', async () => {
+    await load().sendEmail(message);
+    expect(await count('skipped')).toBe(1);
+    expect(await count('sent')).toBeUndefined();
+  });
+
+  it('counts sent when Resend accepts the email', async () => {
+    configure();
+    fetchMock.mockResolvedValue({ ok: true, status: 200, text: async () => '{}' });
+    await load().sendEmail(message);
+    expect(await count('sent')).toBe(1);
+  });
+
+  it('counts failed when Resend rejects the email', async () => {
+    configure();
+    fetchMock.mockResolvedValue({ ok: false, status: 403, text: async () => 'nope' });
+    await load().sendEmail(message);
+    expect(await count('failed')).toBe(1);
+    expect(await count('sent')).toBeUndefined();
+  });
+
+  it('counts failed when the network call throws', async () => {
+    configure();
+    fetchMock.mockRejectedValue(new Error('network down'));
+    await load().sendEmail(message);
+    expect(await count('failed')).toBe(1);
   });
 });
 

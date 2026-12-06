@@ -166,6 +166,34 @@ describe('POST /api/client-errors', () => {
     expect(JSON.stringify(loggedFields())).not.toContain('secret');
   });
 
+  it('replaces a claim token or invite code with a placeholder in every text field', async () => {
+    const res = await request(app).post('/api/client-errors').send({
+      kind: 'api',
+      message: 'POST /api/claims/abc123secret failed with 500',
+      path: '/Claim/abc123secret?x=1',
+      stack: 'Error: GET /api/groups/lookup/INVITE99 got no response',
+      componentStack: '\n    at JoinPage (/join/INVITE99)',
+    });
+    expect(res.status).toBe(204);
+    expect(loggedFields()).toMatchObject({
+      message: 'POST /api/claims/:token failed with 500',
+      path: '/Claim/:token',
+      stack: 'Error: GET /api/groups/lookup/:code got no response',
+      componentStack: '\n    at JoinPage (/join/:code)',
+    });
+    expect(JSON.stringify(loggedFields())).not.toMatch(/abc123secret|INVITE99/);
+  });
+
+  it('leaves a path without a secret alone', async () => {
+    await request(app)
+      .post('/api/client-errors')
+      .send({ ...report, message: 'POST /api/groups/join failed with 500', path: '/group' });
+    expect(loggedFields()).toMatchObject({
+      message: 'POST /api/groups/join failed with 500',
+      path: '/group',
+    });
+  });
+
   it('truncates the user agent', async () => {
     await request(app).post('/api/client-errors').set('User-Agent', 'x'.repeat(1000)).send(report);
     expect((loggedFields().userAgent as string).length).toBe(200);

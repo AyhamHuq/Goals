@@ -14,6 +14,30 @@ const MAX_BODY = '16kb';
 const MAX_USER_AGENT = 200;
 
 /**
+ * Path segments that are secrets: a claim link's token and a group's invite code, in a page path
+ * (/claim/<token>, /join/<code>) or an API path (/api/claims/<token>, /api/groups/lookup/<code>).
+ * A segment is the URL-safe characters a token or code is made of, so a match ends at the `)` or
+ * quote around a URL in a stack. The client replaces them before sending
+ * (client/src/utils/errorReporter.ts); doing it again here keeps them out of the log whatever a
+ * client sends.
+ */
+const SECRET_SEGMENTS: ReadonlyArray<[RegExp, string]> = [
+  [/\/(claims?)\/[\w.~%-]+/gi, '/$1/:token'],
+  [/\/(join|groups\/lookup)\/[\w.~%-]+/gi, '/$1/:code'],
+];
+
+/** `text` with each secret path segment replaced by a placeholder, wherever it appears. */
+function redactSecrets(text: string): string {
+  return SECRET_SEGMENTS.reduce(
+    (out, [pattern, placeholder]) => out.replace(pattern, placeholder),
+    text,
+  );
+}
+
+/** Free text from the browser, capped, with secrets replaced (an API failure names its path). */
+const errorText = (max: number) => z.string().max(max).transform(redactSecrets);
+
+/**
  * What the browser may tell us. Hard caps on every field and no unknown keys, so the endpoint
  * cannot be used to push free-form data into the logs. `path` is a path only: a query string or
  * hash can carry a token (a password-reset link), so it is cut off here even if the client
@@ -21,16 +45,16 @@ const MAX_USER_AGENT = 200;
  */
 export const clientErrorSchema = z.strictObject({
   kind: z.enum(['render', 'error', 'unhandledrejection', 'api']),
-  message: z.string().max(1000),
-  stack: z.string().max(8000).optional(),
+  message: errorText(1000),
+  stack: errorText(8000).optional(),
   path: z
     .string()
     .max(500)
-    .transform((p) => p.split(/[?#]/)[0]),
+    .transform((p) => redactSecrets(p.split(/[?#]/)[0])),
   requestId: z.string().regex(SANE_REQUEST_ID).optional(),
   status: z.number().int().min(0).max(599).optional(),
   appVersion: z.string().max(64).optional(),
-  componentStack: z.string().max(4000).optional(),
+  componentStack: errorText(4000).optional(),
 });
 
 /**

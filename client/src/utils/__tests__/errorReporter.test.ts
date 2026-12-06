@@ -63,6 +63,65 @@ describe('reportError', () => {
     expect(JSON.stringify(payload)).not.toContain('secret');
   });
 
+  it.each([
+    ['/claim/abc123secret', '/claim/:token'],
+    ['/join/INVITE99', '/join/:code'],
+    ['/Claim/abc123secret/', '/Claim/:token/'],
+  ])('replaces the secret in the page path %s', async (page, expected) => {
+    window.history.replaceState({}, '', page);
+    reportError({ kind: 'render', message: 'boom' });
+    expect((await beaconPayload()).path).toBe(expected);
+  });
+
+  it('replaces a claim token or invite code in an API path and in the message naming it', async () => {
+    reportError({
+      kind: 'api',
+      message: 'POST /api/claims/abc123secret failed with 500',
+      path: '/api/claims/abc123secret',
+    });
+    reportError({
+      kind: 'api',
+      message: 'GET /api/groups/lookup/INVITE99 got no response',
+      path: '/api/groups/lookup/INVITE99',
+    });
+    expect(await beaconPayload(0)).toMatchObject({
+      path: '/api/claims/:token',
+      message: 'POST /api/claims/:token failed with 500',
+    });
+    expect(await beaconPayload(1)).toMatchObject({
+      path: '/api/groups/lookup/:code',
+      message: 'GET /api/groups/lookup/:code got no response',
+    });
+  });
+
+  it('replaces them in the stack and component stack too', async () => {
+    reportError({
+      kind: 'render',
+      message: 'Claim failed for https://goals.example.com/claim/abc123secret',
+      stack: 'Error: Claim failed for https://goals.example.com/claim/abc123secret\n at x',
+      componentStack: '\n    at JoinPage (/join/INVITE99)',
+    });
+    const text = JSON.stringify(await beaconPayload());
+    expect(text).not.toContain('abc123secret');
+    expect(text).not.toContain('INVITE99');
+    expect(text).toContain('/claim/:token');
+    expect(text).toContain('/join/:code');
+  });
+
+  it('leaves paths without a secret alone', async () => {
+    reportError({
+      kind: 'api',
+      message: 'POST /api/groups/join failed with 500',
+      path: '/api/groups/join',
+    });
+    reportError({ kind: 'render', message: 'x', path: '/members/types/goal/42' });
+    expect(await beaconPayload(0)).toMatchObject({
+      path: '/api/groups/join',
+      message: 'POST /api/groups/join failed with 500',
+    });
+    expect((await beaconPayload(1)).path).toBe('/members/types/goal/42');
+  });
+
   it('strips a query string from an explicit path too', async () => {
     reportError({ kind: 'api', message: 'x', path: '/api/goals?token=secret' });
     expect((await beaconPayload()).path).toBe('/api/goals');

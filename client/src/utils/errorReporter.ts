@@ -3,7 +3,8 @@
  * instead of vanishing on a family member's phone (see ARCHITECTURE.md, Observability).
  *
  * Privacy: only the page path (never the query string or hash, which can carry a reset token)
- * and the error text go out. The caps below match the server's limits.
+ * and the error text go out, with any claim token or invite code in them replaced by a
+ * placeholder (see redactSecrets). The caps below match the server's limits.
  *
  * It must never make things worse: reportError never throws, sends each distinct error once per
  * page load, stops after MAX_REPORTS_PER_PAGE, and does not report its own failures.
@@ -16,7 +17,7 @@ export interface ReportInput {
   message: string;
   stack?: string;
   componentStack?: string;
-  /** Defaults to location.pathname. Any query string or hash is dropped. */
+  /** Defaults to location.pathname. Any query string or hash is dropped, and secrets replaced. */
   path?: string;
   /** The X-Request-Id of a failed API response, to find its server log lines. */
   requestId?: string;
@@ -42,8 +43,32 @@ export function resetErrorReporter(): void {
   sent = 0;
 }
 
+/**
+ * Path segments that are secrets: a claim link's token and a group's invite code, in a page path
+ * (/claim/<token>, /join/<code>) or an API path (/api/claims/<token>, /api/groups/lookup/<code>).
+ * A segment is the URL-safe characters a token or code is made of, so a match ends at the `)` or
+ * quote around a URL in a stack. The server replaces the same ones.
+ */
+const SECRET_SEGMENTS: ReadonlyArray<[RegExp, string]> = [
+  [/\/(claims?)\/[\w.~%-]+/gi, '/$1/:token'],
+  [/\/(join|groups\/lookup)\/[\w.~%-]+/gi, '/$1/:code'],
+];
+
+/** `text` with each secret path segment replaced by a placeholder, wherever it appears. */
+function redactSecrets(text: string): string {
+  return SECRET_SEGMENTS.reduce(
+    (out, [pattern, placeholder]) => out.replace(pattern, placeholder),
+    text,
+  );
+}
+
+/** Error text as it goes out: secrets replaced, then cut to the server's cap. */
+function clip(text: unknown, max: number): string {
+  return redactSecrets(String(text)).slice(0, max);
+}
+
 function pathOnly(path: string): string {
-  return path.split(/[?#]/)[0].slice(0, MAX_PATH);
+  return clip(path.split(/[?#]/)[0], MAX_PATH);
 }
 
 /** The build's version if it exposes one (VITE_APP_VERSION), else undefined. */
@@ -55,12 +80,12 @@ function appVersion(): string | undefined {
 function buildPayload(input: ReportInput, path: string): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     kind: input.kind,
-    message: String(input.message ?? '').slice(0, MAX_MESSAGE),
+    message: clip(input.message ?? '', MAX_MESSAGE),
     path,
   };
-  if (input.stack) payload.stack = String(input.stack).slice(0, MAX_STACK);
+  if (input.stack) payload.stack = clip(input.stack, MAX_STACK);
   if (input.componentStack) {
-    payload.componentStack = String(input.componentStack).slice(0, MAX_COMPONENT_STACK);
+    payload.componentStack = clip(input.componentStack, MAX_COMPONENT_STACK);
   }
   if (input.requestId) payload.requestId = input.requestId;
   if (typeof input.status === 'number') payload.status = input.status;

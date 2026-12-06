@@ -35,10 +35,21 @@ function trackRoutePattern(req: IncomingMessage): void {
   });
 }
 
+/**
+ * The matched route pattern (`/api/goals/:id`) once Express has routed the request, else
+ * undefined (no route matched, or the request logger is not mounted). Shared with the metrics
+ * middleware so the log line and the metric label never disagree.
+ */
+export function routePatternOf(req: IncomingMessage): string | undefined {
+  const pattern = routePatterns.get(req);
+  if (!pattern) return undefined;
+  return pattern.length > 1 ? pattern.replace(/\/$/, '') : pattern;
+}
+
 /** The route pattern where known, else the path without its query string (which can carry tokens). */
 function routeOf(req: IncomingMessage): string {
-  const pattern = routePatterns.get(req);
-  if (pattern) return pattern.length > 1 ? pattern.replace(/\/$/, '') : pattern;
+  const pattern = routePatternOf(req);
+  if (pattern) return pattern;
   const url = (req as { originalUrl?: string }).originalUrl ?? req.url ?? '';
   return url.split('?')[0];
 }

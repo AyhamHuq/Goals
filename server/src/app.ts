@@ -2,6 +2,8 @@ import express from 'express';
 import cors, { CorsOptions } from 'cors';
 import { errorHandler } from './middleware/errorHandler';
 import { createRequestLogger } from './middleware/requestLogger';
+import { metricsMiddleware } from './metrics';
+import healthRouter from './routes/health';
 import { config, getAllowedOrigins } from './config';
 import { requireGroupAdmin, requireMember } from './middleware/requireAuth';
 import { getAuth } from './auth/auth';
@@ -33,6 +35,8 @@ app.set('trust proxy', 'loopback, linklocal, uniquelocal');
 // First, so every request gets an id and one log line, including /api/auth/* (Better Auth) and
 // requests CORS rejects.
 app.use(createRequestLogger());
+// Right after it: the route label comes from the pattern the request logger records.
+app.use(metricsMiddleware());
 
 /**
  * Cross-origin callers must be on the allowlist (BETTER_AUTH_URL + TRUSTED_ORIGINS, plus the
@@ -64,6 +68,9 @@ app.use(express.json());
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', sandbox: config.sandbox, timestamp: new Date().toISOString() });
 });
+
+// Open, for an outside uptime probe: answers only whether the database is reachable.
+app.use('/api/health', healthRouter);
 
 // Every /api route needs a signed-in member (requireMember: 401 without a session, 403
 // { error: 'no_profile' } without a profile) except the ones listed under "Open" below.

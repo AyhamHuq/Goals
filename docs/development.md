@@ -157,6 +157,10 @@ The defaults work without edits. These are optional and the app runs fine withou
   (`pino-pretty`), including one per request with its route, status and duration. Anywhere else
   they are JSON. Set `LOG_LEVEL=debug` (or `trace`) for more, or `silent` to mute them. Tests are
   silent unless `LOG_LEVEL` is set.
+- **Metrics**: the server serves Prometheus metrics on `METRICS_PORT` (default 9464, separate from
+  the app port). Running it yourself (`npm run dev`), `curl localhost:9464/metrics` shows them; in
+  Docker the port is not published, so use `docker compose exec server wget -qO- localhost:9464/metrics`.
+  Set `METRICS_PORT=0` to turn it off. `GET /api/health` answers whether the database is reachable.
 
 `.env` follows Docker Compose's rules, so quoting is optional: `SEED_USERS=Ann, Bob` and
 `EMAIL_FROM="Family Goals <noreply@example.com>"` both work. `dev.sh` parses the file itself and never

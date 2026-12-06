@@ -4,6 +4,7 @@ import { pool } from '../db/pool';
 import { validate } from '../middleware/validate';
 import { memberOf } from '../middleware/requireAuth';
 import { resolveReadableUserId } from '../services/accessService';
+import { metrics } from '../metrics';
 
 const router = Router();
 
@@ -25,17 +26,21 @@ router.post('/', validate(createSchema), async (req: Request, res: Response, nex
       return;
     }
 
-    // Upsert — DO UPDATE with no-op keeps the original row, RETURNING always gives back the row
+    // Upsert — DO UPDATE with no-op keeps the original row, RETURNING always gives back the row.
+    // `xmax = 0` is true only for a row this statement inserted (not one the conflict updated),
+    // which is how the metric below counts days newly closed out, not repeat taps.
     const result = await pool.query(
       `INSERT INTO daily_completions (user_id, completed_date)
        VALUES ($1, $2)
        ON CONFLICT (user_id, completed_date)
        DO UPDATE SET created_at = daily_completions.created_at
-       RETURNING *`,
+       RETURNING *, (xmax = 0) AS inserted`,
       [memberOf(req).id, completed_date],
     );
 
-    res.status(201).json(result.rows[0]);
+    const { inserted, ...row } = result.rows[0];
+    if (inserted === true) metrics.dailyCompletions.inc();
+    res.status(201).json(row);
   } catch (err) {
     next(err);
   }

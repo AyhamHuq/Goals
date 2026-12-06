@@ -15,6 +15,11 @@ export const config = {
   nodeEnv,
   // trace, debug, info, warn, error, fatal or silent. Tests stay quiet unless LOG_LEVEL is set.
   logLevel: process.env.LOG_LEVEL || (nodeEnv === 'test' ? 'silent' : 'info'),
+  // Port of the separate Prometheus /metrics server (never the app port). 0 or empty turns it off.
+  metricsPort:
+    process.env.METRICS_PORT === undefined ? 9464 : Number(process.env.METRICS_PORT) || 0,
+  // Shown as goals_app_info{version}: the git sha when CI passes one (APP_VERSION). Empty = unknown.
+  appVersion: process.env.APP_VERSION || '',
   // The group's wall clock: reminders fire in it and "today" means this timezone's date
   timezone: process.env.APP_TIMEZONE || process.env.TZ || 'America/New_York',
   sandbox: process.env.SANDBOX === 'true',

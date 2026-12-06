@@ -1,5 +1,6 @@
 import { config } from '../config';
 import { logger } from '../logger';
+import { metrics } from '../metrics';
 
 const log = logger.child({ module: 'email' });
 
@@ -33,6 +34,7 @@ export async function sendEmail({ to, subject, html, text }: EmailMessage): Prom
   if (!config.emailEnabled) {
     log.info({ subject, to: maskEmail(to) }, 'email not configured, skipping');
     if (config.nodeEnv === 'development') log.info({ text }, 'email body');
+    metrics.emailSent.inc({ outcome: 'skipped' });
     return;
   }
 
@@ -50,8 +52,12 @@ export async function sendEmail({ to, subject, html, text }: EmailMessage): Prom
       // Resend's error text can echo the recipient, so mask any address in it before logging
       const masked = detail.slice(0, 500).replace(/[^\s"'<>,]+@[^\s"'<>,]+/g, maskEmail);
       log.error({ subject, to: maskEmail(to), status: res.status, detail: masked }, 'Resend rejected email');
+      metrics.emailSent.inc({ outcome: 'failed' });
+      return;
     }
+    metrics.emailSent.inc({ outcome: 'sent' });
   } catch (err) {
     log.error({ err, subject, to: maskEmail(to) }, 'failed to send email');
+    metrics.emailSent.inc({ outcome: 'failed' });
   }
 }

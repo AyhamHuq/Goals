@@ -189,6 +189,47 @@ describe('sendEmail', () => {
   });
 });
 
+describe('goals_email_sent_total', () => {
+  // Modules are reset before each test, so read the same registry the service just used
+  async function count(outcome: string) {
+    const { registry } = jest.requireActual('../../metrics') as typeof import('../../metrics');
+    const metric = (await registry.getMetricsAsJSON()).find((m) => m.name === 'goals_email_sent_total');
+    return metric?.values.find((v) => v.labels.outcome === outcome)?.value;
+  }
+  const configure = () => {
+    process.env.RESEND_API_KEY = 're_123';
+    process.env.EMAIL_FROM = 'Family Goals <noreply@ayhamhuq.com>';
+  };
+
+  it('counts skipped when email is not configured', async () => {
+    await load().sendEmail(message);
+    expect(await count('skipped')).toBe(1);
+    expect(await count('sent')).toBeUndefined();
+  });
+
+  it('counts sent when Resend accepts the email', async () => {
+    configure();
+    fetchMock.mockResolvedValue({ ok: true, status: 200, text: async () => '{}' });
+    await load().sendEmail(message);
+    expect(await count('sent')).toBe(1);
+  });
+
+  it('counts failed when Resend rejects the email', async () => {
+    configure();
+    fetchMock.mockResolvedValue({ ok: false, status: 403, text: async () => 'nope' });
+    await load().sendEmail(message);
+    expect(await count('failed')).toBe(1);
+    expect(await count('sent')).toBeUndefined();
+  });
+
+  it('counts failed when the network call throws', async () => {
+    configure();
+    fetchMock.mockRejectedValue(new Error('network down'));
+    await load().sendEmail(message);
+    expect(await count('failed')).toBe(1);
+  });
+});
+
 describe('email templates', () => {
   it('builds a reset-password email containing the link in html and text', () => {
     const { resetPasswordEmail } = loadTemplates();

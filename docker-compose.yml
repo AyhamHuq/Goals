@@ -40,6 +40,9 @@ services:
       PORT: 3001
       NODE_ENV: ${NODE_ENV:-production}
       LOG_LEVEL: ${LOG_LEVEL:-}
+      # Prometheus /metrics: listens inside the Docker network only (the port is never published)
+      METRICS_PORT: ${METRICS_PORT:-9464}
+      APP_VERSION: ${APP_VERSION:-}
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       VAPID_EMAIL: ${VAPID_EMAIL:-mailto:admin@example.com}

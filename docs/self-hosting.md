@@ -149,6 +149,16 @@ docker compose logs --no-log-prefix server | jq -c 'select(.msg == "request comp
 
 Add the same `-f` and `--since 1h` flags as with any `docker compose logs`. Each line carries the member's UUID, never a name or email, and the same request id appears in nginx's log (`request_id`), the server's (`reqId`) and the `requestId` of a 500 response. `LOG_LEVEL` sets the verbosity (see [configuration](configuration.md)). Put `-f docker-compose.yml -f docker-compose.prod.yml` (or your own `-p`) on these commands as for the others above.
 
+## Metrics and uptime checks
+
+The server exposes Prometheus metrics (request latency, database pool, cron runs, push and email outcomes) on port 9464 (`METRICS_PORT`). That port is not published and nginx does not proxy it, so it is reachable only from other containers on the Compose network (a Prometheus container joins the same network and scrapes `server:9464`). To look at it by hand:
+
+```bash
+docker compose exec server wget -qO- localhost:9464/metrics | head
+```
+
+For an outside uptime probe, point it at `GET /api/health` on your public hostname. It needs no login, runs one trivial database query and answers `200 {"status":"ok"}`, or `503 {"status":"unavailable"}` if the database does not answer within 2 seconds, so a green check means the proxy, the server and the database all work. The metric names are listed under [Metrics](../ARCHITECTURE.md#metrics).
+
 ## Continuous deployment example
 
 This repository's own CI (`.github/workflows/ci.yml`) is one way to automate the steps above. After the tests pass, a deploy job connects to the server over SSH, resets that environment's own checkout to the deployed ref (staging and production never share one), writes environment settings into the server's `.env` from GitHub **environment** secrets and variables (separate `staging` and `production` environments, each with its own `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL`), and runs `docker compose up -d --build`. The SSH host, user and key are environment secrets too, the server path is the `DEPLOY_DIR` repository variable, and the production environment only accepts deployments from `main`. Deploys run one at a time, pull requests from forks never deploy, and nothing from a pull request is pasted into the remote script unchecked. You do not need any of this: running the commands above by hand, or from your own pipeline, is equivalent.

@@ -19,6 +19,8 @@ With Docker Compose, put them in a `.env` file next to `docker-compose.yml` (or 
 | `APP_TIMEZONE`  | No            | `TZ`, else `America/New_York`                 | The group's clock: "today" is counted, and reminders and challenge deadlines fire, in this IANA timezone                                 |
 | `TZ`            | No            | `America/New_York` (Compose)                  | Container timezone. Used as the fallback for `APP_TIMEZONE`                                                                              |
 | `LOG_LEVEL`     | No            | `info` (`silent` when `NODE_ENV=test`)        | Minimum level the server logs: `trace`, `debug`, `info`, `warn`, `error`, `fatal` or `silent`, in any case (anything else logs at `info`, with a warning). Set `debug` to also see skipped migrations |
+| `METRICS_PORT`  | No            | `9464`                                        | Port of the Prometheus `/metrics` server, separate from `PORT` and never published by Compose. `0` (or empty) turns it off. See [Metrics](../ARCHITECTURE.md#metrics) |
+| `APP_VERSION`   | No            | `unknown`                                     | Build identifier (a git sha or tag) shown as the `version` label of `goals_app_info`, so a dashboard can tell which build is running       |
 | `ADMIN_USER_ID` | No            | -                                             | Profile id (UUID) to give `role = 'admin'` on startup. Normally unnecessary: whoever creates a group is its admin                        |
 | `SEED_USERS`    | No            | `Alice,Bob,Charlie,Diana,Eve,Frank`           | Comma-separated display names created when the database is empty at startup. Only affects the seeded sample data                         |
 

@@ -5,6 +5,7 @@ import { assertAuthConfig, config } from './config';
 import { runMigrations } from './db/migrate';
 import { pool } from './db/pool';
 import { logger } from './logger';
+import { setAppInfo, startMetricsServer, trackCronRun } from './metrics';
 import { seedDatabase } from './services/seedService';
 import { runHourly } from './services/reminderService';
 import { syncAdminRole } from './services/claimService';
@@ -32,7 +33,7 @@ async function runHourlyJob(): Promise<void> {
   const startedAt = Date.now();
   cronLog.info('hourly job started');
   try {
-    await runHourly(new Date());
+    await trackCronRun('hourly', () => runHourly(new Date()));
     cronLog.info({ durationMs: Date.now() - startedAt }, 'hourly job finished');
   } catch (err) {
     cronLog.error({ err, durationMs: Date.now() - startedAt }, 'hourly job failed');
@@ -62,6 +63,17 @@ async function start() {
     // `env` is already on every line (the logger's base fields)
     log.info({ port: config.port }, `server listening on port ${config.port} [${config.nodeEnv}]`);
   });
+
+  // Prometheus metrics, on their own port (never the app's). A metrics problem must not take the
+  // app down, so a failure to bind is logged and the server carries on without them.
+  setAppInfo(config.appVersion);
+  if (config.metricsPort) {
+    startMetricsServer(config.metricsPort)
+      .then(() => log.info({ port: config.metricsPort }, 'metrics server listening'))
+      .catch((err) => log.error({ err, port: config.metricsPort }, 'metrics server failed to start'));
+  } else {
+    log.info('metrics server disabled (METRICS_PORT is 0)');
+  }
 }
 
 start().catch((err) => {

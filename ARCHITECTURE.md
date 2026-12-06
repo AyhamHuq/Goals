@@ -270,7 +270,7 @@ To add a migration: create the next numbered file (for example `016_add_somethin
 
 | Route | Auth |
 |-------|------|
-| `/health`, `GET /api/push/vapid-public-key`, `/api/sandbox/*` (sandbox mode only) | none |
+| `/health`, `GET /api/health`, `GET /api/push/vapid-public-key`, `/api/sandbox/*` (sandbox mode only) | none |
 | `/api/auth/*` (Better Auth), `GET /api/me`, `GET /api/auth-config` | session optional |
 | `POST /api/claims/:token` | session required, profile not required |
 | `POST /api/groups`, `GET /api/groups/lookup/:code`, `POST/DELETE /api/groups/join` | session required, profile not required (`requireSession`) |
@@ -297,6 +297,14 @@ GET /health
 ```
 
 Used by the Docker healthcheck. In the deployed stack the client container serves the React app for every path that is not `/api/*`, so `/health` on the public hostname is answered by the SPA unless your reverse proxy forwards it to the server.
+
+```
+GET /api/health          (open, no session)
+→ 200 { status: 'ok' }
+→ 503 { status: 'unavailable' }
+```
+
+For an outside uptime probe: it goes through the proxy like any API call and runs `SELECT 1`, so a 200 means the proxy, Express and the database all answer. It gives up on the query after 2 seconds (503, with a `health check failed` warning in the log) and returns no version, timestamp or error text. It has no rate limit, like the other open endpoints: it is one cheap query. Metrics are not served here; see [Metrics](#metrics).
 
 ### Users
 
@@ -877,7 +885,7 @@ Every log line is one JSON object on stdout, written by [pino](https://getpino.i
 | `reqId` | The request id, on the request line and on anything logged through `req.log` |
 | `err` | An error passed as `{ err }`: `type`, `message` and `stack` |
 
-**Request line.** `server/src/middleware/requestLogger.ts` (pino-http) writes one line per completed request, mounted first in `app.ts` so `/api/auth/*` and CORS-rejected calls are covered too. It holds `method`, `route` (the matched pattern such as `/api/goals/:id`, not the raw URL; the path without its query string if no route matched), `status`, `durationMs` and `memberId` (the signed-in member's UUID, absent when signed out). Level is `error` for 5xx and `info` for everything else, so the 401s from `/api/me` are not noise. `/health` is not logged: Docker calls it every 15 seconds. The error handler logs the error itself (with its stack) under the same `reqId`: `error` for 5xx, `warn` for 4xx. It leaves out the `body` that body-parser puts on a malformed-JSON error, which is the raw request text.
+**Request line.** `server/src/middleware/requestLogger.ts` (pino-http) writes one line per completed request, mounted first in `app.ts` so `/api/auth/*` and CORS-rejected calls are covered too. It holds `method`, `route` (the matched pattern such as `/api/goals/:id`, not the raw URL; the path without its query string if no route matched), `status`, `durationMs` and `memberId` (the signed-in member's UUID, absent when signed out). Level is `error` for 5xx and `info` for everything else, so the 401s from `/api/me` are not noise. `/health` is not logged: Docker calls it every 15 seconds (`/api/health` is logged like any request). The error handler logs the error itself (with its stack) under the same `reqId`: `error` for 5xx, `warn` for 4xx. It leaves out the `body` that body-parser puts on a malformed-JSON error, which is the raw request text.
 
 **Cron.** The hourly job logs `hourly job started`, then `hourly job finished` with `durationMs`, or `hourly job failed` with `err`. An `unhandledRejection` or `uncaughtException` is logged at `fatal` and the process exits with code 1, so Docker (`restart: unless-stopped`) starts a fresh one.
 
@@ -892,6 +900,33 @@ browser ──▶ nginx ($request_id) ──X-Request-Id──▶ Express (req.i
 - A 5xx response outside development is `{ "error": "Internal server error", "requestId": "..." }`. A family member's screenshot of that id finds the request line, the error line and its stack: `docker compose logs --no-log-prefix server | jq 'select(.reqId == "<id>")'`, and the nginx line with `docker compose logs --no-log-prefix client | jq 'select(.request_id == "<id>")'`.
 
 The nginx access log (`client/nginx.conf`, `log_format json_access`) has `time`, `remote_addr`, `method`, `uri`, `status`, `request_id`, `request_time`, `upstream_response_time`, `bytes_sent` and `user_agent`. It logs `$uri`, never the query string, because a query can carry a token (the page a password-reset link lands on, for example). The API paths that carry a secret in the path itself (`/api/auth/reset-password/<token>`, `/api/claims/<token>`, `/api/groups/lookup/<code>`) are logged with a placeholder such as `/api/claims/:token`, and app pages such as `/claim/<token>` are logged as `/index.html`, the file nginx serves for them. Values are strings; `upstream_response_time` is `-` for static files.
+
+### Metrics
+
+`server/src/metrics.ts` keeps a [prom-client](https://github.com/siimon/prom-client) registry (its own, not the global one) and serves it in the Prometheus text format from a **separate HTTP server** on `METRICS_PORT` (default `9464`; `0` turns it off), started from `index.ts` after the app listens. It answers `GET /metrics` and nothing else. The app on port 3001 does not serve `/metrics` at all: nginx only forwards `/api/`, and a separate port means no proxy change can expose it by accident. Compose does not publish the port, so only containers on the Compose network (a Prometheus container) can reach it. Besides the metrics below it exports the standard Node ones (`nodejs_heap_size_*`, `nodejs_gc_*`, `nodejs_eventloop_lag_*`, `process_*`).
+
+| Metric | Type | Labels | Meaning |
+|--------|------|--------|---------|
+| `http_request_duration_seconds` | histogram (5 ms to 5 s) | `method`, `route`, `status_code` | Every request except `/health`; its `_count` is the request count |
+| `goals_db_pool_connections` | gauge | `state` = `total`, `idle`, `waiting` | Postgres pool, read at each scrape. Sustained `waiting` means the pool is too small or queries are slow |
+| `goals_progress_entries_total` | counter | | Progress entries created |
+| `goals_daily_completions_total` | counter | | Days newly closed out (marking an already closed day again does not count) |
+| `goals_auth_signins_total` | counter | `method` = `email`, `social`; `outcome` = `success`, `failure` | Sign-in attempts |
+| `goals_signups_total` | counter | `method` = `email` | Successful email sign-ups |
+| `goals_push_sent_total` | counter | `outcome` = `sent`, `failed`, `expired` | Web Push deliveries; `expired` is a 404/410 from the push service (the subscription is deleted) |
+| `goals_email_sent_total` | counter | `outcome` = `sent`, `failed`, `skipped` | Transactional emails; `skipped` is "email not configured" |
+| `goals_cron_runs_total` | counter | `job` = `hourly`; `outcome` = `success`, `failure` | Scheduled job runs |
+| `goals_cron_duration_seconds` | histogram | `job` | Run time of the job |
+| `goals_cron_last_success_timestamp_seconds` | gauge | `job` | Unix time of the last successful run; alert when it stops advancing |
+| `goals_app_info` | gauge | `version` | Always 1. `version` is `APP_VERSION` (a git sha when CI passes one), else `unknown` |
+
+**Cardinality rule.** Label values come from a small fixed set: an enum, an allowlist or a route pattern. Never a user id, an email, a raw path or an error message. A new label needs the same discipline, or Prometheus's memory grows without bound.
+
+**The `route` label** is the matched Express pattern (`/api/goals/:id`), taken from the same record the request logger keeps (`routePatternOf` in `requestLogger.ts`), so a log line and a metric always agree. A request that matches no route is `unmatched`, never its raw path: scanners and 404s cannot create series. That includes a `401` from `requireMember` and a malformed JSON body, which fail before a route is reached. Better Auth's catch-all `/api/auth/*` is mapped to an allowlist of actions (`/api/auth/sign-in/email`, `/api/auth/callback/:provider`, `/api/auth/reset-password/:token`, ...) and anything else is `/api/auth/other`. A request whose client hung up before the response finished is recorded with `status_code="499"`.
+
+**Sign-ins and sign-ups** are counted in the metrics middleware from the Better Auth route and its response status, not by hooking Better Auth, so an upgrade cannot silently break them and `auth.ts` stays untouched. Email sign-in is a 2xx (`success`) or anything else (`failure`, including the 429 of a rate limit). A social sign-in is counted when the provider sends the browser back to `/api/auth/callback/:provider`: a redirect without `error=` is `success`. Starting one (`/api/auth/sign-in/social`) is not counted. Better Auth treats a first social sign-in as a sign-up, but that is indistinguishable here, so it counts as a social sign-in and `goals_signups_total` is email only.
+
+**Adding a metric.** Define it in `metrics.ts` (`registers: [registry]`), add it to the `metrics` object and increment it where the event happens. Tests reset the registry with `registry.resetMetrics()` and read it with `registry.getMetricsAsJSON()`.
 
 ### Privacy rules
 
@@ -960,6 +995,7 @@ The stack sits behind any reverse proxy that terminates HTTPS (required for secu
 - web-push (Web Push / VAPID notifications)
 - node-cron (hourly reminder scheduler)
 - pino, pino-http (structured JSON logs and request logging; pino-pretty in development only)
+- prom-client (Prometheus metrics, served on a separate port)
 - better-auth (accounts: email + password, Google OAuth, sessions; ESM-only, loaded via dynamic `import()`)
 - typescript, tsx (dev), ts-jest + jest + supertest (tests)
 

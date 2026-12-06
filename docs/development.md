@@ -153,6 +153,10 @@ The defaults work without edits. These are optional and the app runs fine withou
 - **Email** (forgot-password, email verification): needs both `RESEND_API_KEY` and `EMAIL_FROM`.
   Without them the server logs the link it would have sent to its console.
 - `BETTER_AUTH_SECRET` is not needed while `NODE_ENV=development`.
+- **Logs**: with `NODE_ENV=development` the server prints coloured, human-readable log lines
+  (`pino-pretty`), including one per request with its route, status and duration. Anywhere else
+  they are JSON. Set `LOG_LEVEL=debug` (or `trace`) for more, or `silent` to mute them. Tests are
+  silent unless `LOG_LEVEL` is set.
 
 `.env` follows Docker Compose's rules, so quoting is optional: `SEED_USERS=Ann, Bob` and
 `EMAIL_FROM="Family Goals <noreply@example.com>"` both work. `dev.sh` parses the file itself and never

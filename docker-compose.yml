@@ -1,3 +1,11 @@
+# Docker keeps every container's stdout forever by default and a busy server fills the disk.
+# Cap each service at 5 files of 10 MB (50 MB), rotated by Docker itself.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 networks:
   goals-net:
     driver: bridge
@@ -22,6 +30,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    logging: *default-logging
     restart: unless-stopped
 
   server:
@@ -30,6 +39,7 @@ services:
       DATABASE_URL: postgres://goals:${DB_PASSWORD:-goals}@db:5432/goals
       PORT: 3001
       NODE_ENV: ${NODE_ENV:-production}
+      LOG_LEVEL: ${LOG_LEVEL:-}
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       VAPID_EMAIL: ${VAPID_EMAIL:-mailto:admin@example.com}
@@ -53,6 +63,7 @@ services:
       interval: 15s
       timeout: 5s
       retries: 5
+    logging: *default-logging
     restart: unless-stopped
 
   client:
@@ -62,4 +73,5 @@ services:
         condition: service_healthy
     networks:
       goals-net: {}
+    logging: *default-logging
     restart: unless-stopped

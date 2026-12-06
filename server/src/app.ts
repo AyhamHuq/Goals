@@ -1,6 +1,7 @@
 import express from 'express';
 import cors, { CorsOptions } from 'cors';
 import { errorHandler } from './middleware/errorHandler';
+import { createRequestLogger } from './middleware/requestLogger';
 import { config, getAllowedOrigins } from './config';
 import { requireGroupAdmin, requireMember } from './middleware/requireAuth';
 import { getAuth } from './auth/auth';
@@ -28,6 +29,10 @@ app.disable('x-powered-by');
 // (Express code does not read req.ip today; Better Auth resolves client IPs itself via
 // advanced.ipAddress in auth/auth.ts, with the same private ranges.)
 app.set('trust proxy', 'loopback, linklocal, uniquelocal');
+
+// First, so every request gets an id and one log line, including /api/auth/* (Better Auth) and
+// requests CORS rejects.
+app.use(createRequestLogger());
 
 /**
  * Cross-origin callers must be on the allowlist (BETTER_AUTH_URL + TRUSTED_ORIGINS, plus the

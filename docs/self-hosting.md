@@ -132,6 +132,23 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --
 
 The server restarts, applies any new migrations and starts serving again. Check progress with `docker compose logs -f server`, and `docker compose ps` shows container health.
 
+## Logs
+
+The server and the client container's nginx each write one JSON object per line to stdout, and Docker keeps the last 50 MB of each service (5 rotated files of 10 MB, set once in `docker-compose.yml`), so logs cannot fill the disk. Filter them with [jq](https://jqlang.org); `--no-log-prefix` drops the `server-1 |` prefix so each line is valid JSON:
+
+```bash
+# Errors and warnings from the server
+docker compose logs --no-log-prefix server | jq -c 'select(.level == "error" or .level == "warn")'
+
+# Everything for one request (a 500 response carries its id as `requestId`, also the X-Request-Id header)
+docker compose logs --no-log-prefix server | jq -c 'select(.reqId == "<request id>")'
+
+# Slow requests (over one second)
+docker compose logs --no-log-prefix server | jq -c 'select(.msg == "request completed" and .durationMs > 1000)'
+```
+
+Add the same `-f` and `--since 1h` flags as with any `docker compose logs`. Each line carries the member's UUID, never a name or email, and the same request id appears in nginx's log (`request_id`), the server's (`reqId`) and the `requestId` of a 500 response. `LOG_LEVEL` sets the verbosity (see [configuration](configuration.md)). Put `-f docker-compose.yml -f docker-compose.prod.yml` (or your own `-p`) on these commands as for the others above.
+
 ## Continuous deployment example
 
 This repository's own CI (`.github/workflows/ci.yml`) is one way to automate the steps above. After the tests pass, a deploy job connects to the server over SSH, resets that environment's own checkout to the deployed ref (staging and production never share one), writes environment settings into the server's `.env` from GitHub **environment** secrets and variables (separate `staging` and `production` environments, each with its own `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL`), and runs `docker compose up -d --build`. The SSH host, user and key are environment secrets too, the server path is the `DEPLOY_DIR` repository variable, and the production environment only accepts deployments from `main`. Deploys run one at a time, pull requests from forks never deploy, and nothing from a pull request is pasted into the remote script unchecked. You do not need any of this: running the commands above by hand, or from your own pipeline, is equivalent.

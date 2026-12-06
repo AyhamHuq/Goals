@@ -10,6 +10,7 @@ import {
 } from '../middleware/requireAuth';
 import { inviteCodeLimiter } from '../middleware/rateLimit';
 import { sendPushNotification } from '../services/pushService';
+import { logger } from '../logger';
 import {
   approveJoinRequest,
   cancelJoinRequest,
@@ -24,6 +25,7 @@ import {
 } from '../services/groupService';
 
 const router = Router();
+const log = logger.child({ module: 'groups' });
 
 const name = z.string().trim().min(1).max(100);
 
@@ -103,7 +105,7 @@ router.post(
           adminId,
           'New join request',
           `${display_name} wants to join ${result.group_name}`,
-        ).catch((err) => console.error('[Push] Join request notification failed:', err));
+        ).catch((err) => log.error({ err, userId: adminId }, 'join request notification failed'));
       }
       res.status(201).json({ request: result.request, group_name: result.group_name });
     } catch (err) {

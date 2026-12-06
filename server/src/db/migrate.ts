@@ -2,6 +2,9 @@ import 'dotenv/config';
 import fs from 'fs';
 import path from 'path';
 import { pool } from './pool';
+import { logger } from '../logger';
+
+const log = logger.child({ module: 'migrate' });
 
 export async function runMigrations(): Promise<void> {
   const client = await pool.connect();
@@ -27,11 +30,11 @@ export async function runMigrations(): Promise<void> {
       );
 
       if (rows.length > 0) {
-        console.log(`Skipping already-applied migration: ${file}`);
+        log.debug({ file }, 'skipping already-applied migration');
         continue;
       }
 
-      console.log(`Applying migration: ${file}`);
+      log.info({ file }, 'applying migration');
       const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf-8');
       await client.query('BEGIN');
       try {
@@ -41,14 +44,14 @@ export async function runMigrations(): Promise<void> {
           [file]
         );
         await client.query('COMMIT');
-        console.log(`Applied: ${file}`);
+        log.info({ file }, 'applied migration');
       } catch (err) {
         await client.query('ROLLBACK');
         throw err;
       }
     }
 
-    console.log('All migrations complete.');
+    log.info('all migrations complete');
   } finally {
     client.release();
   }
@@ -59,7 +62,7 @@ if (require.main === module) {
   runMigrations()
     .then(() => pool.end())
     .catch((err) => {
-      console.error('Migration failed:', err);
+      log.error({ err }, 'migration failed');
       process.exit(1);
     });
 }

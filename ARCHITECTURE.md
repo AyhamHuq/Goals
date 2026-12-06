@@ -858,6 +858,53 @@ Body: { subscription: { endpoint, keys: { p256dh, auth } } }
 
 Members mark a day as done ("Close out") via `POST /api/daily-completions` (see [Daily completions](#daily-completions)). That table, not raw progress entries, drives the streak. `notification_log` (schema above) keeps reminders and nudges to one per member per day.
 
+## Observability
+
+### Server logs
+
+Every log line is one JSON object on stdout, written by [pino](https://getpino.io) (`server/src/logger.ts`). Docker collects it, and the base compose file rotates it (see [Compose files](#compose-files)). Locally (`NODE_ENV=development`) the same lines are pretty-printed by `pino-pretty`.
+
+```json
+{"level":"info","time":"2026-12-06T14:03:22.114Z","env":"production","service":"server","reqId":"3f6c2e9a-...","msg":"request completed","method":"GET","route":"/api/dashboard/personal","status":200,"durationMs":14,"memberId":"11111111-1111-4111-8111-111111111111"}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `level` | `trace`, `debug`, `info`, `warn`, `error` or `fatal` as text. `LOG_LEVEL` sets the minimum (default `info`, `silent` under `NODE_ENV=test`) |
+| `time` | ISO 8601 UTC timestamp |
+| `env`, `service` | `NODE_ENV` and the constant `server`, on every line |
+| `module` | Which part of the server wrote the line (`push`, `email`, `cron`, `reminders`, `challenge`, `migrate`, `auth`, ...). Modules use `logger.child({ module })`. Better Auth's own messages come through as `module: "auth"` |
+| `reqId` | The request id, on the request line and on anything logged through `req.log` |
+| `err` | An error passed as `{ err }`: `type`, `message` and `stack` |
+
+**Request line.** `server/src/middleware/requestLogger.ts` (pino-http) writes one line per completed request, mounted first in `app.ts` so `/api/auth/*` and CORS-rejected calls are covered too. It holds `method`, `route` (the matched pattern such as `/api/goals/:id`, not the raw URL; the path without its query string if no route matched), `status`, `durationMs` and `memberId` (the signed-in member's UUID, absent when signed out). Level is `error` for 5xx and `info` for everything else, so the 401s from `/api/me` are not noise. `/health` is not logged: Docker calls it every 15 seconds. The error handler logs the error itself (with its stack) under the same `reqId`: `error` for 5xx, `warn` for 4xx.
+
+**Cron.** The hourly job logs `hourly job started`, then `hourly job finished` with `durationMs`, or `hourly job failed` with `err`. An `unhandledRejection` or `uncaughtException` is logged at `fatal` and the process exits with code 1, so Docker (`restart: unless-stopped`) starts a fresh one.
+
+### Request id
+
+```
+browser ──▶ nginx ($request_id) ──X-Request-Id──▶ Express (req.id) ──▶ log lines, X-Request-Id response header, 5xx body
+```
+
+- nginx generates `$request_id` per request, writes it to its own JSON access log (`request_id`) and sends it to Express as `X-Request-Id`. The `/api/` location always overwrites a client-sent header, so a caller cannot pick the id.
+- Express uses the incoming `X-Request-Id` when it is 1 to 128 characters of `A-Za-z0-9._-`, and otherwise (direct calls, tests, anything odd) generates a UUID. It sets `req.id`, adds the `reqId` field to every line logged through `req.log`, and echoes the id as the `X-Request-Id` response header.
+- A 5xx response outside development is `{ "error": "Internal server error", "requestId": "..." }`. A family member's screenshot of that id finds the request line, the error line and its stack: `docker compose logs --no-log-prefix server | jq 'select(.reqId == "<id>")'`, and the nginx line with `docker compose logs --no-log-prefix client | jq 'select(.request_id == "<id>")'`.
+
+The nginx access log (`client/nginx.conf`, `log_format json_access`) has `time`, `remote_addr`, `method`, `uri`, `status`, `request_id`, `request_time`, `upstream_response_time`, `bytes_sent` and `user_agent`. It logs `$uri`, never the query string, because a query can carry a token (a password-reset link, for example). Values are strings; `upstream_response_time` is `-` for static files.
+
+### Privacy rules
+
+Logs are readable by whoever can run `docker compose logs` and are easy to copy elsewhere, so they follow the same rules as any other copy of the data:
+
+- People are identified by member UUID only: never a display name, an email or a login id.
+- No request or response bodies, no headers and no query strings are logged. Handlers log ids and counts, not content (a push line has the recipient's id and the title, not the message).
+- Email addresses are masked (`a***@example.com`) wherever an email-sending path mentions a recipient, including any address Resend echoes in an error.
+- pino redacts `req.headers.cookie`, `req.headers.authorization`, `res.headers["set-cookie"]` and any `email`, `password`, `token` or `endpoint` (a Web Push URL) key at up to three levels of nesting (`REDACT_PATHS` in `logger.ts`). Redaction is a backstop, not permission to log objects: pass the specific fields.
+- In development only, the text of an email without a configured sender and the body of a push without VAPID keys are printed, so reset links can be clicked locally.
+
+Adding a log line: `const log = logger.child({ module: 'name' })`, then `log.error({ err, userId }, 'what failed')`. Put values in fields, not in the message, and use `req.log` in a handler to carry the request id.
+
 ## Deployment Architecture
 
 The step-by-step guide is [docs/self-hosting.md](docs/self-hosting.md); every environment variable is in [docs/configuration.md](docs/configuration.md).
@@ -872,7 +919,7 @@ The step-by-step guide is [docs/self-hosting.md](docs/self-hosting.md); every en
 └──────────────┘     └──────────────┘     └──────────────┘
        │
        ├── Serves React build (static files)
-       └── Proxies /api/* → Express server
+       └── Proxies /api/* → Express server (adds X-Request-Id, see Observability)
 
 All services: restart: unless-stopped, healthcheck configured
 Startup order: db healthy → server healthy → client starts
@@ -884,7 +931,7 @@ The stack sits behind any reverse proxy that terminates HTTPS (required for secu
 
 | File | Purpose |
 |------|---------|
-| `docker-compose.yml` | Base: three services on a private network, healthchecks, environment forwarding. Works on its own locally |
+| `docker-compose.yml` | Base: three services on a private network, healthchecks, environment forwarding, and log rotation (`json-file`, 5 files of 10 MB per service, so each keeps at most 50 MB). Works on its own locally |
 | `docker-compose.prod.yml` | Example override for a deployment: declares the external `web` network the reverse proxy uses and attaches the client to it under a unique alias |
 | `docker-compose.staging.yml` | Example second environment on the same host: its own database, `NODE_ENV=staging`, and its own alias on `web` |
 | `docker-compose.sandbox.yml` | Local development: `goals_sandbox` database, `SANDBOX=true` |
@@ -912,6 +959,7 @@ The stack sits behind any reverse proxy that terminates HTTPS (required for secu
 - date-fns (date math in frequency calc)
 - web-push (Web Push / VAPID notifications)
 - node-cron (hourly reminder scheduler)
+- pino, pino-http (structured JSON logs and request logging; pino-pretty in development only)
 - better-auth (accounts: email + password, Google OAuth, sessions; ESM-only, loaded via dynamic `import()`)
 - typescript, tsx (dev), ts-jest + jest + supertest (tests)
 

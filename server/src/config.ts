@@ -13,6 +13,8 @@ export const config = {
   port: Number(process.env.PORT) || 3001,
   databaseUrl: process.env.DATABASE_URL || 'postgres://goals:goals@localhost:5432/goals',
   nodeEnv,
+  // trace, debug, info, warn, error, fatal or silent. Tests stay quiet unless LOG_LEVEL is set.
+  logLevel: process.env.LOG_LEVEL || (nodeEnv === 'test' ? 'silent' : 'info'),
   // The group's wall clock: reminders fire in it and "today" means this timezone's date
   timezone: process.env.APP_TIMEZONE || process.env.TZ || 'America/New_York',
   sandbox: process.env.SANDBOX === 'true',

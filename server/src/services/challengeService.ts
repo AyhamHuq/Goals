@@ -4,6 +4,9 @@ import { addDays, appToday, daysBetween } from './appClock';
 import { adminIdsOf } from './groupAdmins';
 import { averageByUser, groupGoalProgress } from './progressSnapshot';
 import { isUuid } from './accessService';
+import { logger } from '../logger';
+
+const log = logger.child({ module: 'challenge' });
 
 export interface Challenge {
   id: string;
@@ -112,7 +115,7 @@ export async function createChallenge(
       user.id,
       'Gift Card Challenge Started!',
       `A new challenge has started! Log every day for the next ${durationDays} days for a chance to win ${prize}.`,
-    ).catch((err) => console.error('[Challenge] Notification failed:', err));
+    ).catch((err) => log.error({ err, userId: user.id }, 'notification failed'));
   }
 
   return { status: 'ok', challenge };
@@ -242,12 +245,11 @@ export async function pickWinner(
   );
 
   const winnerName: string = winner.rows[0].display_name;
-  const note = (err: unknown) => console.error('[Challenge] Notification failed:', err);
   sendPushNotification(
     winnerId,
     'Congratulations! You Won!',
     "You won the gift card challenge! You'll receive your gift card soon.",
-  ).catch(note);
+  ).catch((err) => log.error({ err, userId: winnerId }, 'notification failed'));
 
   // The other admins of the group know who to send the gift card to
   const [actor, admins] = await Promise.all([
@@ -260,7 +262,7 @@ export async function pickWinner(
       id,
       'Challenge Winner Selected',
       `${by} picked ${winnerName} as the winner. Don't forget to send the gift card!`,
-    ).catch(note);
+    ).catch((err) => log.error({ err, userId: id }, 'notification failed'));
   }
   return { status: 'ok' };
 }
@@ -289,7 +291,7 @@ export async function transitionExpiredChallenges(): Promise<void> {
         id,
         'Challenge Ended!',
         'The gift card challenge has ended! Time to review the standings and pick a winner.',
-      ).catch((err) => console.error('[Challenge] Notification failed:', err));
+      ).catch((err) => log.error({ err, userId: id }, 'notification failed'));
     }
   }
 }

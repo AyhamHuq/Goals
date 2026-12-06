@@ -59,10 +59,8 @@ describe('sendDailyReminders', () => {
       .mockResolvedValueOnce(claimed)
       .mockResolvedValueOnce(claimed);
     mockPush.mockRejectedValueOnce(new Error('push down')).mockResolvedValueOnce({ sent: 1, failed: 0 });
-    const spy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     await sendDailyReminders('2026-12-17', 20);
     expect(mockPush).toHaveBeenCalledTimes(2);
-    spy.mockRestore();
   });
 });
 

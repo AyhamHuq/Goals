@@ -5,8 +5,10 @@ import { validate } from '../middleware/validate';
 import { memberOf } from '../middleware/requireAuth';
 import { goalInMyGroup } from '../services/accessService';
 import { sendPushNotification } from '../services/pushService';
+import { logger } from '../logger';
 
 const router = Router();
+const log = logger.child({ module: 'likes' });
 
 // liker_user_id is accepted (old clients still send it) but ignored: the liker is the member.
 const likeBodySchema = z.object({
@@ -96,7 +98,7 @@ router.post('/', validate(likeBodySchema), async (req: Request, res: Response, n
         goal.user_id,
         `❤️ ${goal.liker_name} liked your progress!`,
         `Keep it up, ${goal.owner_name}! Your ${goal.title} is inspiring.`,
-      ).catch(console.error);
+      ).catch((err) => log.error({ err, userId: goal.user_id }, 'like notification failed'));
     }
 
     const liked_by = await currentLikers(goal_id, date);

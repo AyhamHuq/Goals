@@ -1,6 +1,9 @@
 import webpush from 'web-push';
 import { pool } from '../db/pool';
 import { config } from '../config';
+import { logger } from '../logger';
+
+const log = logger.child({ module: 'push' });
 
 export interface PushResult {
   sent: number;
@@ -43,7 +46,11 @@ function initWebPush(): typeof webpush | null {
 export async function sendPushNotification(userId: string, title: string, body: string): Promise<PushResult> {
   const wp = initWebPush();
   if (!wp) {
-    console.log(`[Push stub] userId=${userId} | ${title}: ${body}`);
+    // No VAPID keys: nothing is sent. The body (which can name members) is only logged in development.
+    log.info(
+      { userId, title, ...(config.nodeEnv === 'development' ? { body } : {}) },
+      'push not configured, skipping',
+    );
     return { sent: 0, failed: 0 };
   }
 
@@ -73,7 +80,7 @@ export async function sendPushNotification(userId: string, title: string, body: 
       if (err.statusCode === 410 || err.statusCode === 404) {
         await pool.query('DELETE FROM push_subscriptions WHERE id = $1', [sub.id]);
       } else {
-        console.error(`[Push] Failed for subscription ${sub.id}:`, err.message);
+        log.error({ err, userId, subscriptionId: sub.id }, 'push delivery failed');
       }
       failed++;
     }

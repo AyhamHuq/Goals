@@ -4,10 +4,40 @@ import { app } from './app';
 import { assertAuthConfig, config } from './config';
 import { runMigrations } from './db/migrate';
 import { pool } from './db/pool';
+import { logger } from './logger';
 import { seedDatabase } from './services/seedService';
 import { runHourly } from './services/reminderService';
 import { syncAdminRole } from './services/claimService';
 import { ensureDemoLogins } from './services/demoLoginService';
+
+const log = logger.child({ module: 'server' });
+const cronLog = logger.child({ module: 'cron' });
+
+// A process in an unknown state is worse than a restart: log what happened, then exit and let
+// Docker (restart: unless-stopped) bring the container back. The logger writes to stdout
+// synchronously, so the line is out before the exit.
+const asError = (reason: unknown): Error =>
+  reason instanceof Error ? reason : new Error(String(reason));
+process.on('unhandledRejection', (reason) => {
+  log.fatal({ err: asError(reason) }, 'unhandled promise rejection');
+  process.exit(1);
+});
+process.on('uncaughtException', (err) => {
+  log.fatal({ err }, 'uncaught exception');
+  process.exit(1);
+});
+
+/** The hourly job with a start line, a finish line (with duration) and a failure line. */
+async function runHourlyJob(): Promise<void> {
+  const startedAt = Date.now();
+  cronLog.info('hourly job started');
+  try {
+    await runHourly(new Date());
+    cronLog.info({ durationMs: Date.now() - startedAt }, 'hourly job finished');
+  } catch (err) {
+    cronLog.error({ err, durationMs: Date.now() - startedAt }, 'hourly job failed');
+  }
+}
 
 async function start() {
   assertAuthConfig(); // fail fast with a clear message rather than on the first sign-in
@@ -16,9 +46,9 @@ async function start() {
 
   const { rows } = await pool.query('SELECT 1 FROM users LIMIT 1');
   if (rows.length === 0) {
-    console.log('No users found — seeding database...');
+    log.info('no users found, seeding database');
     await seedDatabase();
-    console.log('Database seeded.');
+    log.info('database seeded');
   }
 
   // Profiles that predate quick sign-in (an existing sandbox or dev database) get logins too
@@ -26,24 +56,15 @@ async function start() {
 
   // Every hour at :00 on the group's clock: members' daily reminders, the 9 PM close-out nudge
   // and (at midnight) challenges that just ended
-  cron.schedule(
-    '0 * * * *',
-    async () => {
-      try {
-        await runHourly(new Date());
-      } catch (err) {
-        console.error('[Cron] Hourly job failed:', err);
-      }
-    },
-    { timezone: config.timezone },
-  );
+  cron.schedule('0 * * * *', runHourlyJob, { timezone: config.timezone });
 
   app.listen(config.port, () => {
-    console.log(`Server running on port ${config.port} [${config.nodeEnv}]`);
+    // `env` is already on every line (the logger's base fields)
+    log.info({ port: config.port }, `server listening on port ${config.port} [${config.nodeEnv}]`);
   });
 }
 
 start().catch((err) => {
-  console.error('Failed to start server:', err);
+  log.fatal({ err }, 'failed to start server');
   process.exit(1);
 });

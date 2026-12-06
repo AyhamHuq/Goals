@@ -157,7 +157,74 @@ The server exposes Prometheus metrics (request latency, database pool, cron runs
 docker compose exec server wget -qO- localhost:9464/metrics | head
 ```
 
-For an outside uptime probe, point it at `GET /api/health` on your public hostname. It needs no login, runs one trivial database query and answers `200 {"status":"ok"}`, or `503 {"status":"unavailable"}` if the database does not answer within 2 seconds, so a green check means the proxy, the server and the database all work. The metric names are listed under [Metrics](../ARCHITECTURE.md#metrics).
+For an outside uptime probe, point it at `GET /api/health` on your public hostname. It needs no login, runs one trivial database query and answers `200 {"status":"ok"}`, or `503 {"status":"unavailable"}` if the database does not answer within 2 seconds, so a green check means the proxy, the server and the database all work. The metric names are listed under [Metrics](../ARCHITECTURE.md#metrics). The optional [Monitoring](#monitoring) stack below scrapes them, probes that URL and reads the logs, so you do not have to wire a Prometheus up yourself.
+
+## Monitoring
+
+An optional, separate Compose project in [`monitoring/`](../monitoring) turns the logs and metrics above into dashboards and email alerts, all on your own server (nothing is sent to a hosted service). It is not needed to run the app, and the app's deploys never touch it.
+
+```
+ prod and staging server ── JSON logs (Docker) ──┐
+ prod server :9464/metrics ──── scrape ──────────┤
+ host and containers (node_exporter, cAdvisor) ──┼─▶ Alloy ─▶ Loki ───────┐
+ the public URL (blackbox probe) ────────────────┘      └───▶ Prometheus ─┴─▶ Grafana ◀── your proxy (ops.example.com)
+                                                                              └──▶ alert email (Resend SMTP)
+```
+
+| Service      | What it does                                                                                               | Memory limit |
+| ------------ | ---------------------------------------------------------------------------------------------------------- | ------------ |
+| `alloy`      | The one collector: reads container logs through the Docker socket, scrapes the server, host and containers, probes the public URL | 256 MB |
+| `prometheus` | Stores metrics for 30 days (capped at 5 GB). Alloy pushes to it; it scrapes nothing itself                 | 512 MB       |
+| `loki`       | Stores logs for 30 days on the local filesystem                                                            | 384 MB       |
+| `grafana`    | Four dashboards (Service, Logs, Client errors, Host & containers) and nine alert rules, provisioned from files | 256 MB   |
+
+**Cost.** Measured idle on Docker Desktop right after start, with a quiet app: about 120 MB Grafana, 110 MB Alloy, 85 MB Loki and 40 MB Prometheus, roughly 355 MB together. Prometheus and Loki grow as data accumulates (keep the limits above as the ceiling: 1.4 GB in total), so check `free -m` and `docker stats --no-stream` on the box first. Disk is bounded by retention: at most 5 GB of metrics, plus logs that Docker already caps at 50 MB per service.
+
+### Set it up
+
+1. **Start the app stacks once.** The monitoring project joins the prod stack's existing network by name, so `docker compose -p goals-prod -f docker-compose.yml -f docker-compose.prod.yml up -d` must have run (Compose names the network `goals-prod_goals-net` and the server container `goals-prod-server-1`). Nothing in the app's compose files changes. The `web` network must exist too (see [Connect the reverse proxy](#2-connect-the-reverse-proxy)).
+2. **Create its environment file.** From the checkout the app deploys from:
+
+   ```bash
+   cp monitoring/.env.example monitoring/.env
+   ```
+
+   Set `GRAFANA_ADMIN_PASSWORD`, `GOALS_PUBLIC_URL` (your public https origin), `GRAFANA_ROOT_URL` (for example `https://ops.example.com`), `ALERT_EMAIL`, `ALERT_EMAIL_FROM` and `RESEND_API_KEY`. See [configuration](configuration.md#monitoring-stack-monitoringenv) for each. The deploy's `git reset --hard` leaves this file alone (it is untracked and git-ignored), so a deploy never overwrites it.
+3. **Point a hostname at Grafana.** Add a DNS record for `ops.example.com`, and have your proxy forward it to `goals-grafana:3000` on the `web` network (Grafana joins it with that alias). With Caddy:
+
+   ```
+   ops.example.com {
+       reverse_proxy goals-grafana:3000
+   }
+   ```
+
+   Grafana publishes no port on the host and has its own login (sign-up and anonymous access are off).
+4. **Start it.**
+
+   ```bash
+   docker compose -f monitoring/docker-compose.monitoring.yml up -d
+   ```
+
+   Then sign in at `GRAFANA_ROOT_URL` as `admin` (or `GRAFANA_ADMIN_USER`) and open the **Goals** folder. The datasources, dashboards, alert rules, contact point and notification policy are provisioned from `monitoring/grafana/provisioning/`, so there is nothing to click through. Use **Alerting > Contact points > Goals email > Test** to confirm the email arrives.
+
+**Staging.** To also scrape the staging server (shown with `env = staging` on the dashboards; staging never alerts), start the staging stack once and add the second file, or put `COMPOSE_FILE=docker-compose.monitoring.yml:docker-compose.staging-scrape.yml` in `monitoring/.env`:
+
+```bash
+docker compose -f monitoring/docker-compose.monitoring.yml -f monitoring/docker-compose.staging-scrape.yml up -d
+```
+
+It is a separate file because Compose will not start a service that joins an external network that does not exist yet. Staging's logs are collected either way: Alloy reads the logs of every container whose Compose project starts with `goals-`.
+
+**If your stacks are named differently** (another `-p`, another container name), set `GOALS_PROD_NETWORK`, `GOALS_PROD_SERVER` and the staging equivalents in `monitoring/.env`.
+
+### What to know
+
+- **The Docker socket.** Alloy mounts `/var/run/docker.sock` read-only to discover containers and read their logs. Read-only here only means Alloy cannot replace the file: the Docker API behind it can still start containers and read their environment, which is effectively root on the host. Alloy also runs `privileged` with the host's PID and cgroup namespaces (cAdvisor and node_exporter need them). Treat it as trusted, pinned code: its image version is fixed in the compose file, and it listens on no published port. Grafana, Prometheus and Loki have no such access.
+- **Privacy.** Logs and metrics follow the [privacy rules](../ARCHITECTURE.md#privacy-rules): member UUIDs only, no bodies or emails. Anyone who can sign in to Grafana can read all of it, so keep the admin password strong and do not create accounts you do not need.
+- **Retention.** Prometheus keeps 30 days or 5 GB, Loki keeps 30 days (`monitoring/loki/config.yaml`); older data is deleted automatically. Both are disposable: losing the volumes loses history, not configuration. The Grafana volume holds only users and preferences.
+- **Changing things.** Dashboards, rules and datasources are files in `monitoring/`: edit, commit and `git pull` on the server. Dashboards reload within a minute; rules, datasources and the contact point need `docker compose -f monitoring/docker-compose.monitoring.yml restart grafana`; Alloy, Loki and Prometheus config need a restart of that service.
+- **Upgrading.** Image versions are pinned in `monitoring/docker-compose.monitoring.yml`. Change a tag, then `docker compose -f monitoring/docker-compose.monitoring.yml up -d`. Read the release notes first for Grafana and Loki majors.
+- **Turning it off.** `docker compose -f monitoring/docker-compose.monitoring.yml down` stops it (`down -v` also deletes the data). The app is unaffected either way.
 
 ## Continuous deployment example
 

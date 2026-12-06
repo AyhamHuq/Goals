@@ -1,0 +1,25 @@
+apiVersion: 1
+
+# The uids are fixed on purpose: the dashboards and alert rules refer to them, so they must not
+# change between restarts or machines.
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      # Alloy scrapes every 15 s; this makes $__rate_interval at least 4x that.
+      timeInterval: 15s
+      httpMethod: POST
+
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: false
+    jsonData:
+      maxLines: 1000

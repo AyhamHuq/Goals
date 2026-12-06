@@ -1,0 +1,257 @@
+// Grafana Alloy: the one collector. It reads container logs (-> Loki) and scrapes or probes
+// everything else (-> Prometheus, by remote write). Prometheus itself scrapes nothing.
+//
+// Environment (set in docker-compose.monitoring.yml, from monitoring/.env):
+//   GOALS_PUBLIC_URL    public origin of the app, probed from here (no trailing slash)
+//   GOALS_PROD_SERVER   container name of the prod server on the shared network
+// docker-compose.staging-scrape.yml adds staging.alloy next to this file for env="staging".
+
+logging {
+	level  = "warn"
+	format = "logfmt"
+}
+
+// ── Sinks ────────────────────────────────────────────────────────────────────────────────────
+
+prometheus.remote_write "prometheus" {
+	endpoint {
+		url = "http://prometheus:9090/api/v1/write"
+	}
+}
+
+loki.write "loki" {
+	endpoint {
+		url = "http://loki:3100/loki/api/v1/push"
+	}
+}
+
+// ── Logs: every container of a Compose project named goals-* ─────────────────────────────────
+// goals-prod -> env="prod", goals-staging -> env="staging", goals-monitoring -> env="monitoring".
+// Labels stay few and low-cardinality (env, service, level): request ids, member ids and routes
+// live in the log line and are searched with LogQL (| json), never indexed.
+
+discovery.docker "containers" {
+	host             = "unix:///var/run/docker.sock"
+	refresh_interval = "10s"
+}
+
+discovery.relabel "goals" {
+	targets = discovery.docker.containers.targets
+
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+		regex         = "goals-(.+)"
+		target_label  = "env"
+		replacement   = "$1"
+	}
+
+	// Not a goals-* project (or not a Compose container): no env label, so drop it.
+	rule {
+		source_labels = ["env"]
+		regex         = ".+"
+		action        = "keep"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+		target_label  = "service"
+	}
+}
+
+loki.source.docker "goals" {
+	host       = "unix:///var/run/docker.sock"
+	targets    = discovery.relabel.goals.output
+	forward_to = [loki.process.goals.receiver]
+}
+
+loki.process "goals" {
+	forward_to = [loki.write.loki.receiver]
+
+	// The server writes one JSON object per line (pino). Promote only its level to a label, so
+	// "all errors" is a cheap stream selector. nginx and Postgres lines carry no level.
+	stage.match {
+		selector = "{service=\"server\"}"
+
+		stage.json {
+			expressions = {level = "level"}
+		}
+
+		stage.labels {
+			values = {level = ""}
+		}
+	}
+}
+
+// ── Metrics: the app server ──────────────────────────────────────────────────────────────────
+// Addressed by container name on the prod stack's network. A down or missing server makes
+// up{job="goals-server",env="prod"} 0, which is what the alert rule watches.
+
+prometheus.scrape "goals_server_prod" {
+	job_name        = "goals-server"
+	scrape_interval = "15s"
+	targets         = [{
+		"__address__" = sys.env("GOALS_PROD_SERVER") + ":9464",
+		"env"         = "prod",
+	}]
+	forward_to = [prometheus.remote_write.prometheus.receiver]
+}
+
+// ── Metrics: the host ────────────────────────────────────────────────────────────────────────
+// node_exporter inside Alloy. With pid: host its /proc is the host's, /host/root is the host's
+// filesystem (for disk usage). Host network traffic is not collected: the container has its own
+// network namespace, so node_exporter would only see Alloy's own interface (see the container
+// network panels, from cAdvisor).
+
+prometheus.exporter.unix "host" {
+	rootfs_path = "/host/root"
+
+	set_collectors = ["cpu", "filesystem", "loadavg", "meminfo", "uname"]
+
+	filesystem {
+		fs_types_exclude     = "^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tmpfs|tracefs)$"
+		mount_points_exclude = "^/(dev|proc|run/credentials/.+|sys|var/lib/docker/.+)($|/)"
+	}
+}
+
+// The exporters name their own job ("integrations/unix", ...) and instance (a container id).
+// Fixed names keep every query and alert independent of which container Alloy runs in.
+discovery.relabel "host" {
+	targets = prometheus.exporter.unix.host.targets
+
+	rule {
+		target_label = "job"
+		replacement  = "host"
+	}
+
+	rule {
+		target_label = "instance"
+		replacement  = "host"
+	}
+}
+
+prometheus.scrape "host" {
+	job_name        = "host"
+	scrape_interval = "15s"
+	targets         = discovery.relabel.host.output
+	forward_to      = [prometheus.remote_write.prometheus.receiver]
+}
+
+// ── Metrics: containers ──────────────────────────────────────────────────────────────────────
+// cAdvisor inside Alloy. Only CPU, memory and network of goals-* containers are kept, labelled
+// env and service like the logs.
+
+prometheus.exporter.cadvisor "containers" {
+	docker_host                  = "unix:///var/run/docker.sock"
+	docker_only                  = true
+	store_container_labels       = false
+	allowlisted_container_labels = ["com.docker.compose.project", "com.docker.compose.service"]
+	enabled_metrics              = ["cpu", "memory", "network"]
+	storage_duration             = "2m"
+}
+
+discovery.relabel "containers" {
+	targets = prometheus.exporter.cadvisor.containers.targets
+
+	rule {
+		target_label = "job"
+		replacement  = "cadvisor"
+	}
+
+	rule {
+		target_label = "instance"
+		replacement  = "cadvisor"
+	}
+}
+
+prometheus.scrape "containers" {
+	job_name        = "cadvisor"
+	scrape_interval = "15s"
+	targets         = discovery.relabel.containers.output
+	forward_to      = [prometheus.relabel.containers.receiver]
+}
+
+prometheus.relabel "containers" {
+	forward_to = [prometheus.remote_write.prometheus.receiver]
+
+	// The few series the dashboards use.
+	rule {
+		source_labels = ["__name__"]
+		regex         = "container_(cpu_usage_seconds_total|memory_working_set_bytes|spec_memory_limit_bytes|network_(receive|transmit)_bytes_total|last_seen)"
+		action        = "keep"
+	}
+
+	// Only goals-* Compose projects (this also drops anything else that runs on the host).
+	rule {
+		source_labels = ["container_label_com_docker_compose_project"]
+		regex         = "goals-.+"
+		action        = "keep"
+	}
+
+	rule {
+		source_labels = ["container_label_com_docker_compose_project"]
+		regex         = "goals-(.+)"
+		target_label  = "env"
+		replacement   = "$1"
+	}
+
+	rule {
+		source_labels = ["container_label_com_docker_compose_service"]
+		target_label  = "service"
+	}
+
+	rule {
+		regex  = "container_label_.*|id|image"
+		action = "labeldrop"
+	}
+}
+
+// ── Probes: the public site, from the server itself ──────────────────────────────────────────
+// Exercises DNS, TLS, the reverse proxy, nginx, the server and (for /api/health) the database.
+
+prometheus.exporter.blackbox "site" {
+	config = "{ modules: { http_2xx: { prober: http, timeout: 10s, http: { preferred_ip_protocol: ip4, follow_redirects: true } } } }"
+
+	target {
+		name    = "site"
+		address = sys.env("GOALS_PUBLIC_URL") + "/"
+		module  = "http_2xx"
+		labels  = {"env" = "prod"}
+	}
+
+	target {
+		name    = "health"
+		address = sys.env("GOALS_PUBLIC_URL") + "/api/health"
+		module  = "http_2xx"
+		labels  = {"env" = "prod"}
+	}
+}
+
+// One job, with the probe's name ("site" or "health") as the `probe` label.
+discovery.relabel "blackbox" {
+	targets = prometheus.exporter.blackbox.site.targets
+
+	rule {
+		source_labels = ["job"]
+		regex         = "integrations/blackbox/(.+)"
+		target_label  = "probe"
+		replacement   = "$1"
+	}
+
+	rule {
+		target_label = "job"
+		replacement  = "blackbox"
+	}
+
+	rule {
+		source_labels = ["probe"]
+		target_label  = "instance"
+	}
+}
+
+prometheus.scrape "blackbox" {
+	job_name        = "blackbox"
+	scrape_interval = "30s"
+	scrape_timeout  = "15s"
+	targets         = discovery.relabel.blackbox.output
+	forward_to      = [prometheus.remote_write.prometheus.receiver]
+}

@@ -961,6 +961,48 @@ Logs are readable by whoever can run `docker compose logs` and are easy to copy 
 
 Adding a log line: `const log = logger.child({ module: 'name' })`, then `log.error({ err, userId }, 'what failed')`. Put values in fields, not in the message, and use `req.log` in a handler to carry the request id.
 
+### Monitoring stack
+
+`monitoring/` is an optional Compose project (`goals-monitoring`) that collects the logs and metrics above and alerts on them. It is separate from the app: the app's compose files are unchanged, and the stack joins the app stacks' existing networks (`goals-prod_goals-net`, and `goals-staging_goals-net` with `docker-compose.staging-scrape.yml`) as external networks. Setup is in [docs/self-hosting.md](docs/self-hosting.md#monitoring), variables in [docs/configuration.md](docs/configuration.md#monitoring-stack-monitoringenv).
+
+```
+ server (prod, staging) ── stdout JSON ─▶ Docker ──┐ docker.sock (read-only)
+ server :9464/metrics ─── scrape, env label ───────┤
+ host: node_exporter, containers: cAdvisor ────────┼─▶ Alloy ──▶ Loki       (30 d, filesystem) ──┐
+ blackbox probe of GOALS_PUBLIC_URL / and /api/health ┘    └──▶ Prometheus  (30 d / 5 GB)  ──────┴─▶ Grafana ──▶ email (Resend SMTP)
+                                                                                                        ▲
+                                              reverse proxy (ops.example.com → goals-grafana:3000, network `web`)
+```
+
+- **Alloy** (`monitoring/alloy/config.alloy`) is the only collector. Logs: every container whose Compose project is `goals-*` (`goals-prod` becomes `env="prod"`, `goals-staging` `env="staging"`, the monitoring stack itself `env="monitoring"`) goes to Loki with the labels `env`, `service` (the Compose service: `server`, `client` = nginx, `db`) and, for `server` lines, `level` parsed from the JSON. Request ids, member ids and routes are deliberately **not** labels: they live in the line and are found with LogQL (`| json`). Metrics are pushed to Prometheus by remote write, so Prometheus has no scrape config. Scrape jobs: `goals-server` (`env` = `prod`/`staging`), `host`, `cadvisor` (`env`, `service`, `name` for goals-* containers only) and `blackbox` (`probe` = `site`/`health`, `env="prod"`). A scraped metric whose own label collides with a scrape label is renamed `exported_*`: the cron metrics' `job` is `exported_job`.
+- **Prometheus** keeps 30 days or 5 GB. **Loki** (single binary, TSDB schema v13) keeps 30 days through its compactor.
+- **Grafana** provisions everything from files in `monitoring/grafana/`: datasources (fixed uids `prometheus` and `loki`), dashboards (`dashboards/*.json`, folder Goals) and alerting (`provisioning/alerting/`: rules, one email contact point, one policy).
+
+**Dashboards** (all have an `env` variable, default `prod`, except Host):
+
+| Dashboard | Shows |
+|-----------|-------|
+| Service | Server up, version, request rate, 5xx ratio, p50/p95 latency by route, requests by status class, DB pool, event-loop lag, memory, restarts, cron age and runs, push, email and sign-in outcomes |
+| Logs | Warnings and errors per service, the server error stream, a `requestId` box that finds a request across nginx, server and client reports, nginx 5xx |
+| Client errors | Reports by kind, top messages and pages, the latest reports (path, kind, message, requestId, memberId) |
+| Host & containers | Host CPU, memory, disk, load; memory, CPU and network per container; uptime probe status, duration and certificate expiry |
+
+**Alert rules** (group `Goals prod`, evaluated every minute, email to `ALERT_EMAIL`; only `env="prod"` series, host rules apply to the shared server):
+
+| Rule | Condition | For |
+|------|-----------|-----|
+| Site probe failing | `probe_success == 0` for `/` or `/api/health` | 3 min (no data also alerts) |
+| Server metrics endpoint down | `up{job="goals-server"} == 0` | 2 min (no data also alerts) |
+| High 5xx ratio | 5xx / all requests over 10 min > 5%, and more than 3 requests a minute | 5 min |
+| Slow requests | p95 over 15 min > 1.5 s, and more than 3 requests a minute | 5 min |
+| Scheduled job failed | any `goals_cron_runs_total{outcome="failure"}` in the last 2 h | at once |
+| Scheduled job has not succeeded | no success for 75 min (the server's start time stands in until its first success) | 5 min |
+| Many client error reports | more than 20 `goals_client_errors_total` in 15 min | at once |
+| Disk filling up | `/` more than 85% used | 10 min |
+| Host memory low | less than 10% of memory available | 10 min |
+
+Traffic-based rules treat "no data" as fine (a quiet night is not an outage); the probe and scrape rules treat it as an alert, so a dead Alloy or Prometheus is noticed too. Staging is on the dashboards but never alerts. Notifications are grouped by alert name, repeat every 4 hours, and carry a link to the dashboard panel that explains them.
+
 ## Deployment Architecture
 
 The step-by-step guide is [docs/self-hosting.md](docs/self-hosting.md); every environment variable is in [docs/configuration.md](docs/configuration.md).

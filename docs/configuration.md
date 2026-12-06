@@ -66,6 +66,27 @@ These turn on one-tap **Try as…** sign-in with throwaway `<name>@demo.local` a
 | `SANDBOX`       | No       | -               | `true` for a sandbox stack (`docker-compose.sandbox.yml`, `./dev.sh`): enables `POST /api/sandbox/reset` (empties every data table, logins included, and re-seeds) and quick sign-in. The UI shows an amber banner |
 | `DEMO_PASSWORD` | No       | `demo-password` | Shared password of the `<name>@demo.local` quick-sign-in accounts. Every visitor to a sandbox sees it, so never reuse a real password                                                                              |
 
+### Monitoring stack (`monitoring/.env`)
+
+Read by `monitoring/docker-compose.monitoring.yml`, not by the app: the file lives in `monitoring/` next to it (copy [`monitoring/.env.example`](../monitoring/.env.example)) and is git-ignored. Setup is under [Monitoring](self-hosting.md#monitoring). "Required" means Compose refuses to start without it.
+
+| Name                      | Required | Default                           | What it does                                                                                                                                                                  |
+| ------------------------- | -------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GRAFANA_ADMIN_PASSWORD`  | Yes      | -                                 | Password of the Grafana admin account. Grafana is reachable from the internet once your proxy forwards the ops hostname to it, so make it long and random                    |
+| `GOALS_PUBLIC_URL`        | Yes      | -                                 | Public origin of the app (https, no trailing slash). The uptime probe fetches `/` and `/api/health` from the server itself through it                                        |
+| `ALERT_EMAIL`             | Yes      | -                                 | Who gets alert emails (comma-separated for several)                                                                                                                           |
+| `ALERT_EMAIL_FROM`        | No       | `alerts@localhost`                | From address of alert emails, an address only. Must be on a domain verified in Resend, or the relay rejects the mail                                                         |
+| `RESEND_API_KEY`          | No       | -                                 | Password for the SMTP relay (Resend: an API key allowed to send). Unset, everything runs but alert emails are not delivered                                                   |
+| `GRAFANA_ROOT_URL`        | No       | `http://localhost:3000`           | Grafana's public URL, for example `https://ops.example.com`. Used in links inside alert emails                                                                               |
+| `GRAFANA_ADMIN_USER`      | No       | `admin`                           | Admin account name                                                                                                                                                            |
+| `GRAFANA_COOKIE_SECURE`   | No       | `true`                            | Mark Grafana's cookies Secure. Set `false` only to try the stack over plain http                                                                                              |
+| `SMTP_HOST`, `SMTP_USER`, `SMTP_STARTTLS_POLICY` | No | `smtp.resend.com:587`, `resend`, `MandatoryStartTLS` | Use another SMTP relay. `RESEND_API_KEY` is then its password                                                              |
+| `GOALS_PROD_NETWORK`      | No       | `goals-prod_goals-net`            | The prod stack's Compose network, which Alloy joins. Compose names it `<project>_goals-net`                                                                                   |
+| `GOALS_PROD_SERVER`       | No       | `goals-prod-server-1`             | Container name of the prod server on that network (`<project>-server-1`); Alloy scrapes `<name>:9464`                                                                         |
+| `WEB_NETWORK`             | No       | `web`                             | The reverse-proxy network Grafana joins as `goals-grafana`                                                                                                                    |
+| `GOALS_STAGING_NETWORK`, `GOALS_STAGING_SERVER` | No | `goals-staging_goals-net`, `goals-staging-server-1` | Same for staging; only used with `monitoring/docker-compose.staging-scrape.yml`                                                       |
+| `COMPOSE_FILE`            | No       | -                                 | Set to `docker-compose.monitoring.yml:docker-compose.staging-scrape.yml` to include staging without a second `-f`                                                            |
+
 ### Local development and testing
 
 | Name                    | Required | Default                                            | What it does                                                                                                                                                                                               |

@@ -1,0 +1,138 @@
+# Monitoring stack: Prometheus (metrics), Loki (logs), Alloy (collector), Grafana (dashboards and
+# alerts). A separate Compose project from the app, so the app's deploys never touch it.
+#
+#   cp monitoring/.env.example monitoring/.env     # then fill it in
+#   docker compose -f monitoring/docker-compose.monitoring.yml up -d
+#
+# See docs/self-hosting.md ("Monitoring") for the full setup.
+name: goals-monitoring
+
+# Same rotation as the app's docker-compose.yml: 5 files of 10 MB per service.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+networks:
+  # The prod app's own network. Alloy joins it to scrape the server's :9464/metrics and to probe
+  # the client. It must exist, i.e. the prod stack must have been started once.
+  goals-prod:
+    external: true
+    name: ${GOALS_PROD_NETWORK:-goals-prod_goals-net}
+  # The reverse-proxy network, so the host's proxy can reach Grafana as goals-grafana:3000.
+  web:
+    external: true
+    name: ${WEB_NETWORK:-web}
+
+volumes:
+  prometheus-data:
+  loki-data:
+  alloy-data:
+  grafana-data:
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # Alloy pushes everything (its own scrapes included) to /api/v1/write; Prometheus scrapes nothing.
+      - --web.enable-remote-write-receiver
+      - --storage.tsdb.retention.time=30d
+      - --storage.tsdb.retention.size=5GB
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    mem_limit: 512m
+    logging: *default-logging
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:3.7.11
+    command: ["-config.file=/etc/loki/config.yaml"]
+    volumes:
+      - ./loki/config.yaml:/etc/loki/config.yaml:ro
+      - loki-data:/loki
+    mem_limit: 384m
+    logging: *default-logging
+    restart: unless-stopped
+
+  alloy:
+    image: grafana/alloy:v1.22.0
+    # A directory, so docker-compose.staging-scrape.yml can add staging.alloy next to config.alloy.
+    command:
+      - run
+      - /etc/alloy
+      - --storage.path=/var/lib/alloy/data
+      - --server.http.listen-addr=0.0.0.0:12345
+    environment:
+      GOALS_PUBLIC_URL: ${GOALS_PUBLIC_URL:?set GOALS_PUBLIC_URL in monitoring/.env (the public https origin of the app)}
+      GOALS_PROD_SERVER: ${GOALS_PROD_SERVER:-goals-prod-server-1}
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - alloy-data:/var/lib/alloy/data
+      # Read-only, but the Docker API behind it can still do anything (see docs/self-hosting.md).
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Host metrics (node_exporter inside Alloy): the host's filesystem, for disk usage.
+      - /:/host/root:ro
+      # Per-container metrics (cAdvisor inside Alloy), the mounts its documentation lists.
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /dev/disk:/dev/disk:ro
+      # Docker 29 keeps images in containerd by default; cAdvisor asks it about each container.
+      - /run/containerd:/run/containerd:ro
+    # node_exporter and cAdvisor read the host's process table, mounts and cgroups, which needs
+    # all three. Alloy is the one container here that is not locked down: it is trusted, like the
+    # Docker socket above.
+    privileged: true
+    pid: host
+    cgroup: host
+    networks:
+      - default
+      - goals-prod
+    mem_limit: 256m
+    logging: *default-logging
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:12.4.16
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in monitoring/.env}
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:3000}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SECURITY_COOKIE_SECURE: ${GRAFANA_COOKIE_SECURE:-true}
+      GF_SECURITY_COOKIE_SAMESITE: lax
+      # Nothing leaves the server: no usage reports, no update or news checks.
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      # Alert email over Resend's SMTP relay. With the key unset Grafana still starts; it just
+      # cannot send mail (the "Goals email" contact point then shows an error).
+      GF_SMTP_ENABLED: "true"
+      GF_SMTP_HOST: ${SMTP_HOST:-smtp.resend.com:587}
+      GF_SMTP_USER: ${SMTP_USER:-resend}
+      GF_SMTP_PASSWORD: ${RESEND_API_KEY:-}
+      GF_SMTP_FROM_ADDRESS: ${ALERT_EMAIL_FROM:-alerts@localhost}
+      GF_SMTP_FROM_NAME: Goals alerts
+      GF_SMTP_STARTTLS_POLICY: ${SMTP_STARTTLS_POLICY:-MandatoryStartTLS}
+      # Read by the provisioning files (${...} expansion).
+      ALERT_EMAIL: ${ALERT_EMAIL:?set ALERT_EMAIL in monitoring/.env (who receives the alert emails)}
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    networks:
+      default: {}
+      web:
+        aliases:
+          - goals-grafana
+    depends_on:
+      - prometheus
+      - loki
+    mem_limit: 256m
+    logging: *default-logging
+    restart: unless-stopped

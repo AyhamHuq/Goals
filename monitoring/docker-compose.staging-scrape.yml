@@ -1,0 +1,25 @@
+# Optional: also scrape the staging stack's server (env="staging"). Add it to the start command:
+#
+#   docker compose -f monitoring/docker-compose.monitoring.yml \
+#                  -f monitoring/docker-compose.staging-scrape.yml up -d
+#
+# or set COMPOSE_FILE=docker-compose.monitoring.yml:docker-compose.staging-scrape.yml in
+# monitoring/.env and use plain `docker compose`.
+#
+# Kept apart because Compose refuses to start a service that joins an external network that does
+# not exist: with this file, the staging stack (project goals-staging) must have been started once.
+# Staging's logs need none of this; Alloy reads every goals-* container's logs through the Docker
+# socket either way.
+services:
+  alloy:
+    environment:
+      GOALS_STAGING_SERVER: ${GOALS_STAGING_SERVER:-goals-staging-server-1}
+    volumes:
+      - ./alloy/staging.alloy:/etc/alloy/staging.alloy:ro
+    networks:
+      - goals-staging
+
+networks:
+  goals-staging:
+    external: true
+    name: ${GOALS_STAGING_NETWORK:-goals-staging_goals-net}

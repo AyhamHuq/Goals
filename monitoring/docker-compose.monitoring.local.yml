@@ -1,0 +1,23 @@
+# For trying the stack on a laptop against a local app stack (see docs/development.md):
+#
+#   docker compose -p goals-prod -f docker-compose.yml up -d --build      # the app, as project goals-prod
+#   docker compose -f monitoring/docker-compose.monitoring.yml \
+#                  -f monitoring/docker-compose.monitoring.local.yml up -d
+#
+# Publishes Grafana (http://localhost:3000), Prometheus (:9090) and Loki (:3100) on loopback only,
+# and does not join the reverse-proxy network `web`, which a laptop does not have. Cookies are
+# not Secure, since localhost is plain HTTP. Never use this file on the server.
+services:
+  grafana:
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_COOKIE_SECURE: "false"
+    networks: !override
+      - default
+  prometheus:
+    ports:
+      - "127.0.0.1:9090:9090"
+  loki:
+    ports:
+      - "127.0.0.1:3100:3100"

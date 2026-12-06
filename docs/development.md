@@ -212,6 +212,18 @@ The integration tests **truncate tables**, so a safety check only allows a datab
 in `_test`, and they read only `TEST_DATABASE_URL`, never `DATABASE_URL`. Pointing them at your dev
 data fails immediately with an explanatory error instead of wiping it.
 
+## Trying the monitoring stack
+
+The optional [monitoring stack](self-hosting.md#monitoring) (Grafana, Prometheus, Loki, Alloy) can run against a local app stack. It finds the app by Compose project name, so start the app as project `goals-prod`, with `NODE_ENV=development` and any `BETTER_AUTH_SECRET`:
+
+```bash
+NODE_ENV=development BETTER_AUTH_SECRET=local docker compose -p goals-prod -f docker-compose.yml up -d --build
+cp monitoring/.env.example monitoring/.env   # set GRAFANA_ADMIN_PASSWORD, ALERT_EMAIL, and GOALS_PUBLIC_URL=http://goals-prod-client-1
+docker compose -f monitoring/docker-compose.monitoring.yml -f monitoring/docker-compose.monitoring.local.yml up -d
+```
+
+Grafana is then on <http://localhost:3000> (Prometheus on 9090, Loki on 3100), all on loopback only. The local file leaves out the reverse-proxy network, which a laptop does not have. Stop it with `docker compose -f monitoring/docker-compose.monitoring.yml -f monitoring/docker-compose.monitoring.local.yml down -v`. Alloy needs the Docker socket and host mounts (and runs `privileged`), which Docker Desktop provides.
+
 ## Resetting your data
 
 - `./dev.sh reset` wipes the whole local database volume and starts fresh (migrate, seed).

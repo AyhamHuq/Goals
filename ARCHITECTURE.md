@@ -271,7 +271,7 @@ To add a migration: create the next numbered file (for example `016_add_somethin
 | Route | Auth |
 |-------|------|
 | `/health`, `GET /api/health`, `GET /api/push/vapid-public-key`, `/api/sandbox/*` (sandbox mode only) | none |
-| `/api/auth/*` (Better Auth), `GET /api/me`, `GET /api/auth-config` | session optional |
+| `/api/auth/*` (Better Auth), `GET /api/me`, `GET /api/auth-config`, `POST /api/client-errors` | session optional |
 | `POST /api/claims/:token` | session required, profile not required |
 | `POST /api/groups`, `GET /api/groups/lookup/:code`, `POST/DELETE /api/groups/join` | session required, profile not required (`requireSession`) |
 | `GET /api/groups/current` | member (`requireMember`) |
@@ -534,6 +534,10 @@ POST /api/claims/:token               # requires a session
 → 200 { member: User }                # login now linked to that profile
 → 401 signed out · 404 unknown token · 410 expired or already used · 409 login already linked to another profile
 POST /api/manage/members/:id/claim-link   # group admin, see "Manage group"
+POST /api/client-errors               # session optional: a crash report from the browser (see Observability)
+{ kind: 'render'|'error'|'unhandledrejection'|'api', message ≤1000, path ≤500, stack? ≤8000,
+  componentStack? ≤4000, requestId?, status? (0-599), appVersion? ≤64 }   # no other fields
+→ 204 · 400 invalid or unknown field · 413 body over 16 kb · 429 more than 30 per 15 min per person (per IP when signed out)
 ```
 ### Groups
 
@@ -721,7 +725,7 @@ Over the limit the API answers `429 { error }` with draft-7 `RateLimit` headers.
 - `hooks/useMe.ts` (`useMe()`, query key `['me']`) and `context/UserContext.tsx`: `useUserContext()` still returns `selectedUser`, `users`, `usersLoading`; `selectedUser` is now the signed-in member from `/api/me` and `users` is the (group-scoped) `GET /api/users`. It also exposes `authUser`, `authLoading` and `refreshMe()`. There is no `setSelectedUser` and no `localStorage` user id.
 - `App.tsx` routes by auth state: signed out → `AuthScreen` at `/`; signed in with a profile → `/dashboard` (`RequireUser` guards the app pages); signed in without a profile → `OnboardingScreen`, or `PendingApprovalScreen` when a join request is waiting (see "Groups, invites & join requests"). `/claim/:token` and `/join/:code` work in every state.
 - **Sign out** lives in the desktop sidebar footer (`components/shell/SideNav.tsx`) and the phone profile sheet (`components/shell/ProfileSheet.tsx`, opened from the avatar on Today). Both call `hooks/useSignOut.ts`: Better Auth `signOut`, then drop every cached query and mark `['me']` signed out, then `navigate('/')`.
-- `api/client.ts`: an axios response interceptor reports 401 (and 403 `no_profile`) to the handler UserProvider registers, which flips `['me']` to signed out so the app falls back to sign-in without a reload. `/me`, `/auth-config` and `/claims` are exempt (their 401 and 403 answers are part of normal flow, so there are no loops).
+- `api/client.ts`: an axios response interceptor reports 401 (and 403 `no_profile`) to the handler UserProvider registers, which flips `['me']` to signed out so the app falls back to sign-in without a reload. `/me`, `/auth-config` and `/claims` are exempt (their 401 and 403 answers are part of normal flow, so there are no loops). The same interceptor reports 5xx and no-response failures to `POST /api/client-errors` (see Observability, Client errors).
 - `components/auth/AuthScreen.tsx` (sign in / create account / Google / Try as…), `components/auth/ClaimPage.tsx` (route `/claim/:token`, lazy-loaded). Admins create claim links from `components/manage/people/PeopleSection.tsx`.
 
 ## Goal types & approval
@@ -919,6 +923,7 @@ The nginx access log (`client/nginx.conf`, `log_format json_access`) has `time`,
 | `goals_cron_runs_total` | counter | `job` = `hourly`; `outcome` = `success`, `failure` | Scheduled job runs |
 | `goals_cron_duration_seconds` | histogram | `job` | Run time of the job |
 | `goals_cron_last_success_timestamp_seconds` | gauge | `job` | Unix time of the last successful run; alert when it stops advancing |
+| `goals_client_errors_total` | counter | `kind` = `render`, `error`, `unhandledrejection`, `api` | Browser error reports accepted by `POST /api/client-errors` (see Client errors) |
 | `goals_app_info` | gauge | `version` | Always 1. `version` is `APP_VERSION` (a git sha when CI passes one), else `unknown` |
 
 **Cardinality rule.** Label values come from a small fixed set: an enum, an allowlist or a route pattern. Never a user id, an email, a raw path or an error message. A new label needs the same discipline, or Prometheus's memory grows without bound.
@@ -928,6 +933,21 @@ The nginx access log (`client/nginx.conf`, `log_format json_access`) has `time`,
 **Sign-ins and sign-ups** are counted in the metrics middleware from the Better Auth route and its response status, not by hooking Better Auth, so an upgrade cannot silently break them and `auth.ts` stays untouched. Email sign-in is a 2xx (`success`) or anything else (`failure`, including the 429 of a rate limit). A social sign-in is counted when the provider sends the browser back to `/api/auth/callback/:provider`: a redirect without `error=` is `success`. Starting one (`/api/auth/sign-in/social`) is not counted. Better Auth treats a first social sign-in as a sign-up, but that is indistinguishable here, so it counts as a social sign-in and `goals_signups_total` is email only.
 
 **Adding a metric.** Define it in `metrics.ts` (`registers: [registry]`), add it to the `metrics` object and increment it where the event happens. Tests reset the registry with `registry.resetMetrics()` and read it with `registry.getMetricsAsJSON()`.
+
+### Client errors
+
+A crash in a family member's browser used to vanish: the `ErrorBoundary` showed a message and forgot it. Now the client reports it, and it lands in the server log next to everything else.
+
+```
+browser ──sendBeacon (fetch keepalive fallback)──▶ POST /api/client-errors ──▶ warn line, module "client", source "client"
+```
+
+- **What reports.** `utils/errorReporter.ts` (`reportError`) is called by `ErrorBoundary.componentDidCatch` (`kind: render`, with the component stack), by the `error` and `unhandledrejection` listeners installed in `main.tsx` (cross-origin "Script error." and ResizeObserver loop noise are ignored), and by the axios response interceptor in `api/client.ts` (`kind: api` for 5xx answers and for calls that got no response at all, status 0; 4xx are not reported). An unhandled rejection that is an axios error is left to the interceptor, so it is not reported twice.
+- **Joining server logs.** For `api` reports the client sends the response's `X-Request-Id` as `requestId`, so `docker compose logs --no-log-prefix server | jq 'select(.reqId == "<id>" or .requestId == "<id>")'` shows the failing request, its error and stack, and the browser's side of it.
+- **Client caps.** The same kind, message and path is sent once per page load, and at most 20 reports per page load. `reportError` never throws and never reports its own failures, so it cannot loop. The build may expose a version as `VITE_APP_VERSION`; it is sent as `appVersion` when set and omitted otherwise.
+- **Server.** `routes/clientErrors.ts` is mounted before the app-wide `express.json()` (100 kb), so its own parser bounds the body at 16 kb first (413 above that); it also accepts `text/plain`, which `sendBeacon` uses for a plain string (the client sends a Blob typed `application/json`). The session is optional, because errors on the sign-in page must count; when a profile is signed in the line carries `memberId`, and a failing session lookup just makes the report anonymous. A zod schema rejects unknown fields and anything over its cap with 400, so the log cannot be filled with free-form data. The limiter (`clientErrorLimiter`: 30 per 15 minutes per person, per IP when signed out) answers 429 and does not log the excess.
+- **The log line** (`warn`, message `client error`): `kind`, `message`, `stack`, `path`, `requestId`, `status`, `appVersion`, `componentStack`, `userAgent` (first 200 characters of the header) and `memberId`. `message` and `stack` are whatever the browser produced, so they are the one place text from outside lands in the log: the server escapes it (it is a JSON string) but cannot know what it says.
+- **Privacy.** `path` is the pathname only: the client sends `location.pathname`, and the server cuts any `?query` or `#hash` again, because a query can carry a token (a password-reset link). People are identified by member UUID only. Nothing else leaves the browser: no request or response bodies, no headers other than the user agent, no query strings.
 
 ### Privacy rules
 

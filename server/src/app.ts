@@ -21,6 +21,7 @@ import meRouter from './routes/me';
 import claimsRouter from './routes/claims';
 import groupsRouter from './routes/groups';
 import manageRouter from './routes/manage';
+import clientErrorsRouter from './routes/clientErrors';
 
 export const app = express();
 
@@ -63,6 +64,10 @@ app.all('/api/auth/*', async (req, res, next) => {
   }
 });
 
+// Browser crash reports: session optional, with its own tighter body limit (16 kb). Mounted
+// before the app-wide express.json() (100 kb default), which would otherwise parse the body first.
+app.use('/api/client-errors', clientErrorsRouter);
+
 app.use(express.json());
 
 app.get('/health', (_req, res) => {
@@ -84,7 +89,7 @@ app.use('/api/daily-completions', requireMember, dailyCompletionsRouter);
 app.use('/api/likes', requireMember, likesRouter);
 app.use('/api/manage', requireGroupAdmin, manageRouter); // the admin panel: group admins only
 
-// Open: /api/auth/* (Better Auth, above), /api/me and /api/auth-config (session-optional),
+// Open: /api/auth/* (Better Auth, above), /api/client-errors (above, session optional), /api/me and /api/auth-config (session-optional),
 // /api/claims (needs a session, not a profile), /api/sandbox
 // (sandbox mode only), /api/groups (per-route auth: some routes are for people without a profile), and /api/push (public vapid-public-key; the rest applies requireMember itself).
 app.use('/api/sandbox', sandboxRouter);

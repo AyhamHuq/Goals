@@ -61,3 +61,6 @@ export const claimRedeemLimiter = createRateLimiter({ windowMs: FIFTEEN_MINUTES,
 
 /** Invite-code routes (group lookup and join request): slows guessing of invite codes. One shared budget. */
 export const inviteCodeLimiter = createRateLimiter({ windowMs: FIFTEEN_MINUTES, max: 20 });
+
+/** POST /api/client-errors: crash reports from browsers. Per person, or per IP when signed out. */
+export const clientErrorLimiter = createRateLimiter({ windowMs: FIFTEEN_MINUTES, max: 30 });

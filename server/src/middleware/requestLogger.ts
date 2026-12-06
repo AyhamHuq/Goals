@@ -7,7 +7,7 @@ import { logger } from '../logger';
 export const REQUEST_ID_HEADER = 'X-Request-Id';
 
 /** An id we are willing to echo into logs and response headers: short, no spaces, quotes or slashes. */
-const SANE_REQUEST_ID = /^[A-Za-z0-9._-]{1,128}$/;
+export const SANE_REQUEST_ID = /^[A-Za-z0-9._-]{1,128}$/;
 
 /** Path of the matched route, e.g. `/api/users/:id`. Recorded while Express routes the request. */
 const routePatterns = new WeakMap<IncomingMessage, string>();

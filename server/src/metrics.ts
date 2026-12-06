@@ -2,7 +2,7 @@ import http from 'http';
 import type { RequestHandler, Request } from 'express';
 import { collectDefaultMetrics, Counter, Gauge, Histogram, Registry } from 'prom-client';
 import { logger } from './logger';
-import { routePatternOf } from './middleware/requestLogger';
+import { isDockerHealthcheck, routePatternOf } from './middleware/requestLogger';
 
 const log = logger.child({ module: 'metrics' });
 
@@ -237,7 +237,7 @@ const CLIENT_CLOSED = 499;
  */
 export function metricsMiddleware(): RequestHandler {
   return (req, res, next) => {
-    if ((req.url ?? '').split('?')[0] === '/health') {
+    if (isDockerHealthcheck(req)) {
       next();
       return;
     }

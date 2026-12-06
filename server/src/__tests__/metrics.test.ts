@@ -119,6 +119,16 @@ describe('metricsMiddleware: HTTP histogram', () => {
     expect(all.some((s) => String(s.labels.route).includes('abc-123'))).toBe(false);
   });
 
+  it('labels a mount path typed in any case with the one lower-case pattern', async () => {
+    const app = build();
+    await request(app).get('/api/THINGS/1');
+    await request(app).get('/api/tHiNgS/2');
+    await settle();
+    expect(await countOf('http_request_duration_seconds', { route: '/api/things/:id' })).toBe(2);
+    const routes = (await samples('http_request_duration_seconds')).map((s) => s.labels.route);
+    expect(new Set(routes)).toEqual(new Set(['/api/things/:id']));
+  });
+
   it('records the status code of an error response', async () => {
     await request(build()).get('/api/things/1/boom');
     await settle();

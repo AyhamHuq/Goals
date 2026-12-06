@@ -58,6 +58,14 @@ function pathOf(req: IncomingMessage): string {
   return (req.url ?? '').split('?')[0];
 }
 
+/**
+ * Docker's healthcheck (GET /health every 15 s): neither logged nor measured. Shared with the
+ * metrics middleware so the log and the request histogram skip the same requests.
+ */
+export function isDockerHealthcheck(req: IncomingMessage): boolean {
+  return pathOf(req) === '/health';
+}
+
 function requestFields(req: IncomingMessage, res: ServerResponse, responseTime: number) {
   const memberId = (req as { member?: { id?: unknown } }).member?.id;
   return {
@@ -92,7 +100,7 @@ export function createRequestLogger(log: Logger = logger) {
       trackRoutePattern(req);
       return id;
     },
-    autoLogging: { ignore: (req) => pathOf(req) === '/health' },
+    autoLogging: { ignore: isDockerHealthcheck },
     customLogLevel: (_req, res, err) => (err || res.statusCode >= 500 ? 'error' : 'info'),
     customSuccessMessage: (_req, res) =>
       res.writableEnded ? 'request completed' : 'request aborted',

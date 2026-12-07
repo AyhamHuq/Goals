@@ -11,7 +11,7 @@ const touchUser = vi.fn();
 vi.mock('../../api/auth', () => ({ getMe: () => getMe() }));
 vi.mock('../../api/users', () => ({
   getUsers: () => getUsers(),
-  touchUser: (id: string) => touchUser(id),
+  touchUser: (id: string, timezone?: string) => touchUser(id, timezone),
 }));
 
 import { UserProvider, useUserContext } from '../UserContext';
@@ -73,8 +73,22 @@ describe('UserProvider', () => {
     getMe.mockResolvedValue({ authUser, member: alice });
     getUsers.mockResolvedValue([alice]);
     renderProvider();
-    await waitFor(() => expect(touchUser).toHaveBeenCalledWith('u1'));
+    await waitFor(() => expect(touchUser).toHaveBeenCalledWith('u1', expect.any(String)));
     expect(touchUser).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports the browser's time zone with the touch", async () => {
+    const spy = vi
+      .spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+      .mockReturnValue({ timeZone: 'Asia/Kolkata' } as Intl.ResolvedDateTimeFormatOptions);
+    try {
+      getMe.mockResolvedValue({ authUser, member: alice });
+      getUsers.mockResolvedValue([alice]);
+      renderProvider();
+      await waitFor(() => expect(touchUser).toHaveBeenCalledWith('u1', 'Asia/Kolkata'));
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('has no selectedUser and fetches no member list when signed out', async () => {

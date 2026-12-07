@@ -364,6 +364,8 @@ GET /api/users
 
 PATCH /api/users/:id/touch
 → 200 User  (updates last_active_at = NOW(); :id must be me, otherwise 404)
+   Body (optional): { timezone?: string }  the browser's IANA zone. Saved to users.timezone only when it is valid and
+   differs from the stored value; a missing or unknown zone is ignored and never fails the touch.
 ```
 
 ### Categories
@@ -904,6 +906,8 @@ Because the server POSTs to whatever endpoint a browser registered, `isAllowedPu
 
 `runHourly(now)` runs from `node-cron` every hour at `:00` on the group clock (`server/src/index.ts`). It sends each member's daily reminder, the optional 9 PM close-out nudge and, at midnight, ends challenges that ran out. The rules are described under [Manage group](#manage-group-the-admin-panel). In short, `sendDailyReminders` picks members with `push_reminders_enabled`, a `reminder_hour` matching the hour, a push subscription and no close-out today. Each send first claims its `notification_log` row, so overlapping runs never send twice.
 
+A second job, `runPlanner(now)`, runs every 15 minutes (`*/15 * * * *`, no zone: each member's own clock decides what is due). It drives the scheduled triggers described under [Personalized notifications](#personalized-notifications); with no triggers registered yet it does nothing. The hourly job above is unchanged and moves onto triggers in a later stage.
+
 ### User Preferences API
 
 `PATCH /api/users/:id/preferences` — update `push_reminders_enabled`, `reminder_hour`.
@@ -940,7 +944,7 @@ event hook (log, like, nudge...) ┴→ facts → composer(kind, facts) → Mess
 | `categories.ts` | The category list, `DEFAULT_CHANNELS`, `KIND_CATEGORY`, `effectiveChannels(overrides)`, `parseChannelOverrides(raw)` and `countsTowardCap`. |
 | `dispatcher.ts` | `deliver(userId, msg)`. For now it forwards pushes to `sendPushNotification`. *(planned)* The full version runs in order: (1) skip if the category or channel is off, or reminders are paused; (2) hold the message in quiet hours (`status 'queued'`, `deliver_after` = the end of quiet hours); (3) skip once over `daily_cap`; (4) claim `dedupe_key`; (5) send the rich payload or the email; (6) record the outcome. |
 | `triggers/index.ts` | The planner's list of `Trigger`s. Each trigger has its own file in `triggers/`. |
-| `planner.ts` *(planned)* | Runs every 15 minutes (`trackCronRun('notifications')`). It loads each member as a `PlannerUser` on their own clock and runs every trigger whose `due()` is true. It also flushes queued rows whose `deliver_after` has passed. |
+| `planner.ts` | `runPlanner(now)`, run every 15 minutes from `index.ts` (`*/15 * * * *`, wrapped in `trackCronRun('notifications')`). One query loads every member with a group; each becomes a `PlannerUser` on their own clock (`users.timezone`, else `APP_TIMEZONE`). Every trigger in `triggers/index.ts` whose `due(user, now)` is true is built and each returned `Message` goes to `deliver()`. A failing trigger or delivery is logged (`module: notifications`) and the rest carry on; only failing to load the members fails the run. *(planned)* It will also flush queued rows whose `deliver_after` has passed. |
 | `pace.ts`, `facts.ts`, `composer.ts`, `usualHour.ts` *(planned)* | `pace.ts` is the server port of the client's pace math. `facts.ts` builds `GoalFacts`. `composer.ts` holds pure templates `(kind, facts) → {title, body, url, actions}` in one voice. `usualHour.ts` learns `usual_log_hour` nightly. |
 
 ### Categories
@@ -1019,7 +1023,7 @@ POST /api/goals/carry-over              Body: { goals: [{ from_goal_id, target_v
 
 ### Time zones
 
-Each member's notifications run on their own clock: `users.timezone`, or `APP_TIMEZONE` while it is unset. `appClock.ts` takes an optional zone: `appToday(now, tz)` and `appHour(now, tz)`. It also has `isValidTimeZone(tz)`, and `nextLocalHour(now, tz, hour)` for the next time that zone's clock reads `hour`:00, such as when quiet hours end; it handles :30/:45 offsets and DST. "Logged today" for a trigger means a `progress_entries.created_at` (or a close-out) on the member's local date. Goal months (`period_key`), the streak day and the dashboard's "today" stay on `APP_TIMEZONE`, so a notification never quotes a number the app doesn't show.
+Each member's notifications run on their own clock: `users.timezone`, or `APP_TIMEZONE` while it is unset. The client sends `Intl.DateTimeFormat().resolvedOptions().timeZone` with `PATCH /api/users/:id/touch` (once per page load, from `UserContext`); the server saves it when `isValidTimeZone` passes and it differs from the stored value, so a member who travels or moves follows their phone. The planner (every 15 minutes, because some zones are on a :30 or :45 offset) reads each member's `localDate` and `localHour` through `appToday`/`appHour` with that zone. `appClock.ts` takes an optional zone: `appToday(now, tz)` and `appHour(now, tz)`. It also has `isValidTimeZone(tz)`, and `nextLocalHour(now, tz, hour)` for the next time that zone's clock reads `hour`:00, such as when quiet hours end; it handles :30/:45 offsets and DST. "Logged today" for a trigger means a `progress_entries.created_at` (or a close-out) on the member's local date. Goal months (`period_key`), the streak day and the dashboard's "today" stay on `APP_TIMEZONE`, so a notification never quotes a number the app doesn't show.
 
 ### Group defaults
 
@@ -1046,7 +1050,7 @@ Every log line is one JSON object on stdout, written by [pino](https://getpino.i
 
 **Request line.** `server/src/middleware/requestLogger.ts` (pino-http) writes one line per completed request, mounted first in `app.ts` so `/api/auth/*` and CORS-rejected calls are covered too. It holds `method`, `route` (the matched pattern such as `/api/goals/:id`, not the raw URL; the path without its query string if no route matched), `status`, `durationMs` and `memberId` (the signed-in member's UUID, absent when signed out). Level is `error` for 5xx and `info` for everything else, so the 401s from `/api/me` are not noise. `/health` is not logged: Docker calls it every 15 seconds (`/api/health` is logged like any request). The error handler logs the error itself (with its stack) under the same `reqId`: `error` for 5xx, `warn` for 4xx. It leaves out the `body` that body-parser puts on a malformed-JSON error, which is the raw request text.
 
-**Cron.** The hourly job logs `hourly job started`, then `hourly job finished` with `durationMs`, or `hourly job failed` with `err`. An `unhandledRejection` or `uncaughtException` is logged at `fatal` and the process exits with code 1, so Docker (`restart: unless-stopped`) starts a fresh one.
+**Cron.** The hourly job logs `hourly job started`, then `hourly job finished` with `durationMs`, or `hourly job failed` with `err`. The notifications planner (every 15 minutes) logs the same three lines as `notifications job started`, `finished` and `failed`; per-member trigger and delivery failures are logged separately under `module: notifications`. An `unhandledRejection` or `uncaughtException` is logged at `fatal` and the process exits with code 1, so Docker (`restart: unless-stopped`) starts a fresh one.
 
 ### Request id
 
@@ -1074,7 +1078,7 @@ The nginx access log (`client/nginx.conf`, `log_format json_access`) has `time`,
 | `goals_signups_total` | counter | `method` = `email` | Successful email sign-ups |
 | `goals_push_sent_total` | counter | `outcome` = `sent`, `failed`, `expired` | Web Push deliveries; `expired` is a 404/410 from the push service (the subscription is deleted) |
 | `goals_email_sent_total` | counter | `outcome` = `sent`, `failed`, `skipped` | Transactional emails; `skipped` is "email not configured" |
-| `goals_cron_runs_total` | counter | `job` = `hourly`; `outcome` = `success`, `failure` | Scheduled job runs |
+| `goals_cron_runs_total` | counter | `job` = `hourly`, `notifications`; `outcome` = `success`, `failure` | Scheduled job runs |
 | `goals_cron_duration_seconds` | histogram | `job` | Run time of the job |
 | `goals_cron_last_success_timestamp_seconds` | gauge | `job` | Unix time of the last successful run; alert when it stops advancing |
 | `goals_client_errors_total` | counter | `kind` = `render`, `error`, `unhandledrejection`, `api` | Browser error reports accepted by `POST /api/client-errors` (see Client errors) |

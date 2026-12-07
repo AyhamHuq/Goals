@@ -127,7 +127,10 @@ export function registerPoolMetrics(pool: PoolCounts): void {
 
 // ── Cron ─────────────────────────────────────────────────────────────────────────────────────
 
-/** Runs a scheduled job, recording its outcome, duration and last success time. Rethrows failures. */
+/**
+ * Runs a scheduled job, recording its outcome, duration and last success time. Rethrows failures.
+ * `job` is a fixed, short list (a label value per job, never per member): 'hourly', 'notifications'.
+ */
 export async function trackCronRun(job: string, run: () => Promise<void>): Promise<void> {
   const startedAt = process.hrtime.bigint();
   const seconds = () => Number(process.hrtime.bigint() - startedAt) / 1e9;

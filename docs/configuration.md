@@ -16,7 +16,7 @@ With Docker Compose, put them in a `.env` file next to `docker-compose.yml` (or 
 | `DATABASE_URL`  | Local only    | `postgres://goals:goals@localhost:5432/goals` | PostgreSQL connection string. Docker Compose builds it for you from `DB_PASSWORD`                                                        |
 | `DB_PASSWORD`   | Yes (Compose) | `goals`                                       | Password of the `goals` Postgres user created by the Compose `db` service. Change it for any real deployment                             |
 | `PORT`          | No            | `3001`                                        | Port the Express server listens on. The client container proxies `/api` to it                                                            |
-| `APP_TIMEZONE`  | No            | `TZ`, else `America/New_York`                 | The group's clock: "today" is counted, and reminders and challenge deadlines fire, in this IANA timezone. Also the fallback clock for members whose browser has not reported a zone yet |
+| `APP_TIMEZONE`  | No            | `TZ`, else `America/New_York`                 | The group's clock: "today" is counted, and reminders and challenge deadlines fire, in this IANA timezone. Also the fallback clock for members without a saved zone: notifications use each member's own zone (`users.timezone`) first |
 | `TZ`            | No            | `America/New_York` (Compose)                  | Container timezone. Used as the fallback for `APP_TIMEZONE`                                                                              |
 | `LOG_LEVEL`     | No            | `info` (`silent` when `NODE_ENV=test`)        | Minimum level the server logs: `trace`, `debug`, `info`, `warn`, `error`, `fatal` or `silent`, in any case (anything else logs at `info`, with a warning). Set `debug` to also see skipped migrations |
 | `METRICS_PORT`  | No            | `9464`                                        | Port of the Prometheus `/metrics` server, separate from `PORT` and never published by Compose. `0` turns it off (under Compose an empty value means the default). See [Metrics](../ARCHITECTURE.md#metrics) |
@@ -47,6 +47,7 @@ Email adds **Forgot password?** (a reset link valid for one hour) and a verifica
 | ---------------- | -------- | ------- | ----------------------------------------------------------------------------------------------- |
 | `RESEND_API_KEY` | No       | -       | [Resend](https://resend.com) API key. Email is on only when this **and** `EMAIL_FROM` are set   |
 | `EMAIL_FROM`     | No       | -       | Sender address on a domain verified in Resend, for example `Family Goals <noreply@example.com>` |
+| `UNSUBSCRIBE_SECRET` | No   | `BETTER_AUTH_SECRET` | Signs the one-click unsubscribe link in every notification email (the weekly recap, planning and welcome-back emails). Leave it unset to reuse the auth secret. Changing it makes links in emails already sent stop working |
 
 ### Push notifications (VAPID)
 

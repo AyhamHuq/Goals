@@ -9,11 +9,87 @@ import { isUuid } from '../services/accessService';
 import { appToday, isValidTimeZone, nextLocalHour } from '../services/appClock';
 import { deliver, zoneOf } from '../services/notifications/dispatcher';
 import { USER_CATEGORIES, effectiveChannels, parseChannelOverrides } from '../services/notifications/categories';
+import { CATEGORY_LABEL, verifyUnsubscribe } from '../services/notifications/unsubscribe';
+import { escapeHtml } from '../services/emailTemplates';
 import type { Category, ChannelOverrides } from '../services/notifications/types';
 
 const router = Router();
 
-// Everything here is about my own notifications, so it needs a signed-in member.
+// ── Unsubscribe: the link in every notification email. Public, so it sits above requireMember ──
+
+/** The link's token is the credential, so each address gets a small budget against guessing. */
+const unsubscribeLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 30 });
+
+function page(res: Response, status: number, heading: string, message: string, form?: string): void {
+  res
+    .status(status)
+    .set({
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer', // the token is in the URL
+      'X-Robots-Tag': 'noindex',
+    })
+    .type('html')
+    .send(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(heading)}</title>
+<style>
+body{margin:0;padding:24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;background:#F4F3FF;color:#1A1A2E}
+main{max-width:420px;margin:48px auto;background:#fff;border-radius:16px;padding:32px}
+p.app{margin:0 0 16px;font-size:14px;font-weight:700;color:#6C5CE7}
+h1{margin:0 0 12px;font-size:22px;line-height:1.3}
+p{margin:0 0 20px;line-height:1.5}
+button,a.button{display:inline-block;background:#6C5CE7;color:#fff;border:0;border-radius:12px;padding:14px 28px;font:inherit;font-weight:700;text-decoration:none;cursor:pointer}
+a{color:#6C5CE7}
+@media (prefers-color-scheme:dark){body{background:#14131F;color:#EDEBFF}main{background:#1E1D2D}}
+</style></head>
+<body><main><p class="app">Family Goals</p><h1>${escapeHtml(heading)}</h1><p>${escapeHtml(message)}</p>${form ?? ''}</main></body></html>`);
+}
+
+const badLink = (res: Response) =>
+  page(res, 400, 'This link does not work', 'The link may be incomplete or out of date. You can change what you get in Goals under My notifications.');
+
+// GET shows a confirm button and changes nothing: mail apps and link scanners prefetch links
+router.get('/unsubscribe', unsubscribeLimiter, (req: Request, res: Response) => {
+  const parsed = verifyUnsubscribe(String(req.query.token ?? ''));
+  if (!parsed) return badLink(res);
+  const label = CATEGORY_LABEL[parsed.category] ?? 'these';
+  page(
+    res,
+    200,
+    `Turn off ${label} emails?`,
+    'You will stop getting this email. Notifications in the app stay as they are.',
+    `<form method="post" action="/api/notifications/unsubscribe?token=${encodeURIComponent(String(req.query.token))}"><input type="hidden" name="List-Unsubscribe" value="One-Click"><button type="submit">Turn off this email</button></form>`,
+  );
+});
+
+// POST does it: the one-click request mail apps send (RFC 8058, body List-Unsubscribe=One-Click) and
+// the confirm page's button. Sets that category's email switch off and leaves its push switch alone.
+router.post('/unsubscribe', unsubscribeLimiter, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const parsed = verifyUnsubscribe(String(req.query.token ?? ''));
+    if (!parsed) return badLink(res);
+    await pool.query(
+      `UPDATE users SET notification_channels = jsonb_set(
+         COALESCE(notification_channels, '{}'::jsonb),
+         ARRAY[$2::text],
+         CASE WHEN jsonb_typeof(notification_channels -> $2::text) = 'object' THEN notification_channels -> $2::text ELSE '{}'::jsonb END
+           || '{"email": false}'::jsonb,
+         true)
+       WHERE id = $1`,
+      [parsed.userId, parsed.category],
+    );
+    page(
+      res,
+      200,
+      'Email turned off',
+      `You will not get ${CATEGORY_LABEL[parsed.category] ?? 'this'} emails. You can change this any time in Goals under My notifications.`,
+    );
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Everything below is about my own notifications, so it needs a signed-in member.
 router.use(requireMember);
 
 /** A body that may be left out altogether (the service worker's snooze request sends none). */

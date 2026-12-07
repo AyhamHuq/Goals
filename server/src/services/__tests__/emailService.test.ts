@@ -157,6 +157,18 @@ describe('sendEmail', () => {
     });
   });
 
+  it('sends the one-click List-Unsubscribe headers when the email has an unsubscribe link', async () => {
+    process.env.RESEND_API_KEY = 're_123';
+    process.env.EMAIL_FROM = 'Family Goals <noreply@ayhamhuq.com>';
+    fetchMock.mockResolvedValue({ ok: true, status: 200, text: async () => '{}' });
+    await load().sendEmail({ ...message, listUnsubscribeUrl: 'https://goals.example.com/api/notifications/unsubscribe?token=t' });
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).headers).toEqual({
+      'List-Unsubscribe': '<https://goals.example.com/api/notifications/unsubscribe?token=t>',
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    });
+  });
+
   it('logs but does not throw when the API returns an error', async () => {
     process.env.RESEND_API_KEY = 're_123';
     process.env.EMAIL_FROM = 'Family Goals <noreply@ayhamhuq.com>';

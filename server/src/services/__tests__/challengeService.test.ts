@@ -84,7 +84,7 @@ describe('createChallenge', () => {
         kind: 'challenge_started',
         channel: 'push',
         dedupeKey: `challenge_started:${CHALLENGE_ID}`,
-        title: 'Gift Card Challenge Started!',
+        title: 'Gift card challenge started',
       }),
     );
   });
@@ -163,7 +163,7 @@ describe('pickWinner', () => {
       expect.objectContaining({
         kind: 'challenge_winner',
         dedupeKey: `challenge_winner:${CHALLENGE_ID}`,
-        title: expect.stringContaining('Won'),
+        title: 'You won the gift card challenge',
       }),
     );
     expect(mockPush).toHaveBeenCalledWith(
@@ -171,7 +171,8 @@ describe('pickWinner', () => {
       expect.objectContaining({
         kind: 'challenge_winner',
         dedupeKey: `challenge_winner:${CHALLENGE_ID}:admin`,
-        title: 'Challenge Winner Selected',
+        title: 'Challenge winner picked',
+        url: '/members/challenges',
         body: expect.stringContaining('Omar picked Layla'),
       }),
     );
@@ -209,7 +210,8 @@ describe('transitionExpiredChallenges', () => {
       expect.objectContaining({
         kind: 'challenge_judging',
         dedupeKey: `challenge_judging:${CHALLENGE_ID}`,
-        title: 'Challenge Ended!',
+        title: 'The gift card challenge has ended',
+        url: '/members/challenges',
       }),
     );
   });

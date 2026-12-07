@@ -4,7 +4,8 @@ import { pool } from '../db/pool';
 import { validate } from '../middleware/validate';
 import { memberOf } from '../middleware/requireAuth';
 import { goalInMyGroup } from '../services/accessService';
-import { deliver, eventMessage } from '../services/notifications/dispatcher';
+import { deliver } from '../services/notifications/dispatcher';
+import { composedEvent } from '../services/notifications/events';
 import { logger } from '../logger';
 
 const router = Router();
@@ -96,11 +97,10 @@ router.post('/', validate(likeBodySchema), async (req: Request, res: Response, n
     if (isNew) {
       deliver(
         goal.user_id,
-        eventMessage(
+        composedEvent(
           'like',
           `like:${goal_id}:${me.id}:${date}`,
-          `❤️ ${goal.liker_name} liked your progress!`,
-          `Keep it up, ${goal.owner_name}! Your ${goal.title} is inspiring.`,
+          { likerName: goal.liker_name, goalTitle: goal.title },
           { goalId: goal_id },
         ),
       ).catch((err) => log.error({ err, userId: goal.user_id }, 'like notification failed'));

@@ -3,6 +3,7 @@ import { Outlet, useLocation, useSearchParams } from 'react-router-dom';
 import { Box } from '@mui/material';
 import GoalFormDialog from './goals/GoalFormDialog';
 import NotificationSettings from './NotificationSettings';
+import NotificationOptIn from './notifications/NotificationOptIn';
 import SideNav from './shell/SideNav';
 import BottomTabs, { BOTTOM_TABS_HEIGHT } from './shell/BottomTabs';
 import ProfileSheet from './shell/ProfileSheet';
@@ -73,11 +74,8 @@ export default function Layout() {
             userId={selectedUser.id}
             periodKey={periodKey}
           />
-          <NotificationSettings
-            open={notificationsOpen}
-            onClose={() => setNotificationsOpen(false)}
-            user={selectedUser}
-          />
+          <NotificationSettings open={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
+          <NotificationOptIn />
           {!isDesktop && (
             <ProfileSheet
               open={profileOpen}

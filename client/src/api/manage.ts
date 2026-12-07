@@ -157,18 +157,38 @@ export interface ManageSettings {
   reminder_default_enabled: boolean;
   reminder_default_hour: number;
   closeout_reminder_enabled: boolean;
+  /** Hour (0-23) of the "before a day closes" nudge; read-only here */
   closeout_hour: number;
+  /** Defaults copied onto new members */
+  default_smart_timing: boolean;
+  default_quiet_start: number;
+  default_quiet_end: number;
+  /** "Share finishes with the group" and the Sunday recap email: they apply to everyone at once */
+  share_finishes_enabled: boolean;
+  weekly_recap_enabled: boolean;
 }
+
+export type ManageSettingsChange = Partial<Omit<ManageSettings, 'closeout_hour'>>;
 
 export async function getManageSettings(): Promise<ManageSettings> {
   const res = await apiClient.get('/manage/settings');
   return res.data;
 }
 
-export async function updateManageSettings(
-  settings: Partial<Pick<ManageSettings, 'reminder_default_enabled' | 'reminder_default_hour' | 'closeout_reminder_enabled'>>,
-): Promise<ManageSettings> {
+export async function updateManageSettings(settings: ManageSettingsChange): Promise<ManageSettings> {
   const res = await apiClient.patch('/manage/settings', settings);
+  return res.data;
+}
+
+/** How the group's "on pace" check-ins did over the last 7 days. */
+export interface NotificationStats {
+  checkins_sent_7d: number;
+  /** Share (0-100) that led to a log within 2 hours; null when none were sent */
+  led_to_log_2h_pct: number | null;
+}
+
+export async function getNotificationStats(): Promise<NotificationStats> {
+  const res = await apiClient.get('/manage/notifications/stats');
   return res.data;
 }
 

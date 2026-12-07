@@ -17,12 +17,14 @@ interface ProgressLogDialogProps {
   open: boolean;
   onClose: () => void;
   goal: GoalWithProgress & { id: string };
+  /** The amount the sheet opens with (a notification's or Welcome back's suggestion); default: the goal's usual preset */
+  initialAmount?: number;
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /** Log sheet: a big amount, preset chips, an optional note and one clear action. */
-export default function ProgressLogDialog({ open, onClose, goal }: ProgressLogDialogProps) {
+export default function ProgressLogDialog({ open, onClose, goal, initialAmount }: ProgressLogDialogProps) {
   const { showToast } = useToast();
   const { selectedDay } = usePeriodContext();
   const isMeasurement = goal.goal_type === 'measurement';
@@ -30,7 +32,10 @@ export default function ProgressLogDialog({ open, onClose, goal }: ProgressLogDi
   const availableUnits = convertibleUnits(goal.unit, categoryUnits);
   const presets = quickAmounts(goal);
 
-  const initialValue = () => (isMeasurement ? String(goal.current_value) : presets[1] !== undefined ? String(presets[1]) : '');
+  const initialValue = () => {
+    if (initialAmount !== undefined) return String(initialAmount);
+    return isMeasurement ? String(goal.current_value) : presets[1] !== undefined ? String(presets[1]) : '';
+  };
 
   const [value, setValue] = useState<string>(initialValue);
   const [note, setNote] = useState('');

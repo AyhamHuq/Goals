@@ -101,7 +101,7 @@ export default function SideNav({ onOpenNotifications }: { onOpenNotifications: 
         </NavItem>
         <ButtonBase onClick={onOpenNotifications} sx={{ ...itemSx, justifyContent: 'flex-start', fontFamily: FONTS.body }}>
           <BellIcon size={20} />
-          <Box component="span">My reminders</Box>
+          <Box component="span">My notifications</Box>
         </ButtonBase>
       </Box>
 

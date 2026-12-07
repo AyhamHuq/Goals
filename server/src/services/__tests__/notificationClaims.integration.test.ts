@@ -7,7 +7,10 @@ jest.mock('../../db/pool', () => {
   return { pool: createTestPool() };
 });
 const mockPush = jest.fn().mockResolvedValue({ sent: 1, failed: 0 });
-jest.mock('../pushService', () => ({ sendPushNotification: (...args: unknown[]) => mockPush(...args) }));
+jest.mock('../pushService', () => ({
+  sendPushNotification: (...args: unknown[]) => mockPush(...args),
+  sendPushPayload: (...args: unknown[]) => mockPush(...args),
+}));
 
 import { pool } from '../../db/pool';
 import { runMigrations } from '../../db/migrate';
@@ -29,8 +32,10 @@ beforeAll(async () => {
   const add = async (name: string) =>
     (
       await pool.query<{ id: string }>(
-        `INSERT INTO users (group_id, display_name, push_reminders_enabled, reminder_hour)
-         VALUES ($1, $2, TRUE, 20) RETURNING id`,
+        // No quiet hours and room under the daily limit, so the nudge (which goes through deliver())
+        // is sent whatever time of day the test runs
+        `INSERT INTO users (group_id, display_name, push_reminders_enabled, reminder_hour, quiet_start, quiet_end, daily_cap)
+         VALUES ($1, $2, TRUE, 20, 0, 0, 3) RETURNING id`,
         [groupId, name],
       )
     ).rows[0].id;

@@ -6,7 +6,10 @@ jest.mock('../../db/pool', () => {
   return { pool: { query, connect: jest.fn(async () => ({ query, release: jest.fn() })) } };
 });
 jest.mock('../../auth/currentMember', () => ({ getCurrentMember: jest.fn() }));
-jest.mock('../../services/pushService', () => ({ sendPushNotification: jest.fn() }));
+jest.mock('../../services/notifications/dispatcher', () => ({
+  ...jest.requireActual('../../services/notifications/dispatcher'),
+  deliver: jest.fn(),
+}));
 // Record what the app logs (JSON lines) so a test can assert on a failed background push
 const mockLogLines: string[] = [];
 jest.mock('../../logger', () => {
@@ -22,11 +25,11 @@ jest.mock('../../logger', () => {
 
 import { pool } from '../../db/pool';
 import { config } from '../../config';
-import { sendPushNotification } from '../../services/pushService';
+import { deliver } from '../../services/notifications/dispatcher';
 import { mockMember, mockNoProfile, mockSignedOut, ME_ID, MY_GROUP_ID, TEAMMATE_ID } from '../../test/auth';
 
 const mockQuery = pool.query as jest.Mock;
-const mockPush = sendPushNotification as jest.Mock;
+const mockPush = deliver as jest.Mock;
 
 const REQUEST_ID = '44444444-4444-4444-8444-444444444444';
 const OTHER_PROFILE_ID = '55555555-5555-4555-8555-555555555555';
@@ -54,7 +57,7 @@ beforeEach(() => {
   mockQuery.mockReset();
   mockQuery.mockResolvedValue({ rows: [] });
   mockPush.mockReset();
-  mockPush.mockResolvedValue({ sent: 1, failed: 0 });
+  mockPush.mockResolvedValue({ outcome: 'sent' });
 });
 
 describe('authentication', () => {
@@ -178,8 +181,17 @@ describe('POST /api/groups/join', () => {
     expect(res.body.request.status).toBe('pending');
 
     expect(mockPush).toHaveBeenCalledTimes(2);
-    expect(mockPush).toHaveBeenCalledWith('a1', expect.any(String), 'Sam wants to join The Smiths');
-    expect(mockPush).toHaveBeenCalledWith('a2', expect.any(String), 'Sam wants to join The Smiths');
+    for (const adminId of ['a1', 'a2']) {
+      expect(mockPush).toHaveBeenCalledWith(
+        adminId,
+        expect.objectContaining({
+          kind: 'join_request',
+          channel: 'push',
+          dedupeKey: 'join_request:r1',
+          body: 'Sam wants to join The Smiths',
+        }),
+      );
+    }
   });
 
   it('does not fail the request when a push notification fails', async () => {

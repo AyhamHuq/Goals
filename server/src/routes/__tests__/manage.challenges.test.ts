@@ -3,7 +3,10 @@ import { app } from '../../app';
 
 jest.mock('../../db/pool', () => ({ pool: { query: jest.fn(), connect: jest.fn() } }));
 jest.mock('../../auth/currentMember', () => ({ getCurrentMember: jest.fn() }));
-jest.mock('../../services/pushService', () => ({ sendPushNotification: jest.fn().mockResolvedValue({ sent: 0, failed: 0 }) }));
+jest.mock('../../services/pushService', () => ({
+  sendPushNotification: jest.fn().mockResolvedValue({ sent: 0, failed: 0 }),
+  sendPushPayload: jest.fn().mockResolvedValue({ sent: 0, failed: 0 }),
+}));
 jest.mock('../../services/challengeService', () => ({
   ...jest.requireActual('../../services/challengeService'),
   createChallenge: jest.fn(),

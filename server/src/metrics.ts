@@ -63,6 +63,12 @@ export const metrics = {
     labelNames: ['outcome'] as const,
     registers: [registry],
   }),
+  notifications: new Counter({
+    name: 'goals_notifications_total',
+    help: 'Notifications by category, channel and delivery outcome (sent, queued, skipped_pref, skipped_cap, duplicate, no_target, failed)',
+    labelNames: ['category', 'channel', 'outcome'] as const,
+    registers: [registry],
+  }),
   cronRuns: new Counter({
     name: 'goals_cron_runs_total',
     help: 'Scheduled job runs by job and outcome (success, failure)',
@@ -127,7 +133,10 @@ export function registerPoolMetrics(pool: PoolCounts): void {
 
 // ── Cron ─────────────────────────────────────────────────────────────────────────────────────
 
-/** Runs a scheduled job, recording its outcome, duration and last success time. Rethrows failures. */
+/**
+ * Runs a scheduled job, recording its outcome, duration and last success time. Rethrows failures.
+ * `job` is a fixed, short list (a label value per job, never per member): 'hourly', 'notifications'.
+ */
 export async function trackCronRun(job: string, run: () => Promise<void>): Promise<void> {
   const startedAt = process.hrtime.bigint();
   const seconds = () => Number(process.hrtime.bigint() - startedAt) / 1e9;

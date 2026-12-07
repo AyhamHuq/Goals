@@ -280,7 +280,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 );
 ```
 
-### Reporting schema (`reporting`, migration 016)
+### Reporting schema (`reporting`, migrations 016 and 018)
 
 Read-only views for the monitoring stack's **Product usage** dashboard: site-wide usage across all groups, which the in-app Manage group > Insights (one group at a time) cannot show. They are views over the tables above, owned by the migration's user, so the login that reads them needs no access to any table.
 
@@ -293,6 +293,7 @@ Read-only views for the monitoring stack's **Product usage** dashboard: site-wid
 | `reporting.likes` | `created_at`, `user_id` (who cheered), `group_id` |
 | `reporting.goals` | `id`, `created_at`, `user_id`, `group_id`, `frequency_type`, `goal_type`, `status`, `is_archived` |
 | `reporting.signups` | `created_at`, `email_verified`, `sign_in_method` (`credential` or `google`), `in_a_group` |
+| `reporting.notifications` (018) | `created_at` (when it was sent or queued), `day` (the member's local date, `sent_for`), `user_id`, `group_id`, `notification_type`, `category`, `channel` (`push` or `email`), `status` (`queued`, `sent`, `skipped`, `failed`), `opened` (the member tapped it). One row per `notification_log` row; never its title, body, URL, payload, goal, email address or the admin who sent a nudge |
 
 Events are one row each, not pre-aggregated, so Grafana buckets them by its own time range. "Active member" matches Insights (a progress entry or a closed-out day), counted by when it happened (`created_at`).
 
@@ -471,6 +472,9 @@ POST /api/progress
 Body: { goal_id, value, logged_for (YYYY-MM-DD), note?, logged_unit?, logged_value? }
 → 201 ProgressEntry  (404 unless it is my goal)
 → 409 { error: 'goal_not_active' } when the goal is waiting for approval or was refused (it cannot be logged)
+→ After the entry is saved, and without delaying the response, the progress hook runs (see
+  "Wins, family finishes and the weekly recap" under Personalized notifications): it clears the lapse pause and may send a
+  milestone or "finished early" push. A hook failure is logged and never fails the request.
 → 400 when logged_unit is not the goal's unit and cannot be converted within the type (both units must be approved
   units of the goal's type with a rate)
 
@@ -976,6 +980,21 @@ All of these are pure except `facts.ts` and `usualHour.ts`, which read the datab
 | `challenge_started`, `challenge_winner`, `challenge_judging` | duration and prize; audience `winner` or `admin`; none | Gift card challenge started |
 | `test` | none | Notifications are on |
 
+### Wins, family finishes and the weekly recap
+
+**Progress hook** (`progressHook.ts`, called from `POST /api/progress` after the insert, fire and forget: a failure is logged as `progress notification hook failed` and the request still answers 201). Only a new entry triggers it, not an edit or a delete.
+
+1. Any log, even a correction, runs `UPDATE users SET reminders_paused_at = NULL WHERE id = $1 AND reminders_paused_at IS NOT NULL`: the pause the lapse journey sets at day 14 ends, so check-ins resume.
+2. A log of more than zero looks at the goal (the member's own, active, unarchived, and in the current month on the group clock; a backfill into an earlier month earns nothing). Its percentage before the entry (the same sum or latest reading, without that entry, as of today) and after it are worked out with `calcProgress`. The highest of 50, 80 and 100 that the log crossed is sent, one message at most, through `deliver()` to the member's `milestone` category:
+   - 50 or 80: `milestone`, dedupe `milestone:<goalId>:<50|80>`.
+   - 100 with days left in the month: `finished_early` (offers a stretch goal), dedupe `finished_early:<goalId>`, instead of the 100 milestone. It is in the `planning` category.
+   - 100 on the last day of the month: `milestone`, dedupe `milestone:<goalId>:100`.
+3. A correction (0 or negative) never sends. An entry dated in the future adds nothing to today's figure, so it never sends. Because the dedupe key is per goal, logging a threshold away and back sends nothing twice. `sentFor` is the member's local date.
+
+**Family finishes** (`triggers/familyFinishes.ts`): due in the 19:00 hour of the member's clock. It needs `groups.share_finishes_enabled`, then `familyFinishes(groupId, appToday(now), userId)` from `facts.ts`; nobody finished means no message. One push per member per day (`family_finishes:<local date>`, category `family`) naming only who finished, plus the member's own focus goal when one is behind. Never who has not.
+
+**Weekly recap** (`triggers/weeklyRecap.ts`, reads in `triggers/recapQueries.ts`): due on the member's Sunday in the 18:00 hour of their clock, an email (`weekly_recap`, category `recap`, dedupe `weekly_recap:<Sunday>`) built with `recapEmail(...)` over Monday to Sunday: `daysLogged` (days with an entry or a close-out), `streak`, the month's `goals`, a `bestDay` when one day clearly had the most logs (at least two, no tie), and `family` sentences (who finished a goal this week, who cheered the member on). It is skipped, before the heavier reads, when `groups.weekly_recap_enabled` is off, the member's recap email switch is off, the member is paused by the lapse journey, this Sunday's key already exists in `notification_log`, or the member logged nothing that week (a quiet week gets the welcome-back journey, not a tally). The planner runs it up to four times in the hour; the dedupe key makes it send once.
+
 ### Categories
 
 A member chooses Push and/or Email per category in My notifications. Their choices are stored as overrides in `users.notification_channels`, for example `{"recap": {"push": true}}`, on top of these defaults:
@@ -999,6 +1018,8 @@ A member chooses Push and/or Email per category in My notifications. Their choic
 |---|---|
 | Once a day | `<kind>:<YYYY-MM-DD>`, e.g. `pace_checkin:2026-12-06` (old rows: `reminder_daily:…`, `nudge:…`) |
 | Milestone | `milestone:<goalId>:<50\|80\|100>` |
+| Finished early | `finished_early:<goalId>` |
+| Family finishes | `family_finishes:<YYYY-MM-DD>` (the once-a-day pattern) |
 | Lapse journey step | `lapse:<first quiet day>:d3\|d7\|d14` |
 | Planning journey step | `planning:<YYYY-MM>:joined1\|joined3\|month_end\|no_goals\|email` |
 | Weekly recap | `weekly_recap:<Sunday's date>` |
@@ -1179,7 +1200,7 @@ Adding a log line: `const log = logger.child({ module: 'name' })`, then `log.err
 | Logs | Warnings and errors per service, the server error stream, a `requestId` box that finds a request across nginx, server and client reports, nginx 5xx |
 | Client errors | Reports by kind, top messages and pages, the latest reports (path, kind, message, requestId, memberId) |
 | Host & containers | Host CPU, memory, disk, load; memory, CPU and network per container; uptime probe status, duration and certificate expiry |
-| Product usage | Site-wide, across all groups, from the `reporting` views over the time range: members, active members, groups, goals created, entries, sign-ups, push opt-in; daily active members, entries / completions / cheers, sign-ups and goals per day; members by group (id only), last-active buckets, claimed vs unclaimed profiles |
+| Product usage | Site-wide, across all groups, from the `reporting` views over the time range: members, active members, groups, goals created, entries, sign-ups, push opt-in; daily active members, entries / completions / cheers, sign-ups and goals per day; members by group (id only), last-active buckets, claimed vs unclaimed profiles; notifications sent per day by category, and outcome and opens by category (`reporting.notifications`) |
 
 **Alert rules** (group `Goals prod`, evaluated every minute, email to `ALERT_EMAIL`; only `env="prod"` series, host rules apply to the shared server):
 

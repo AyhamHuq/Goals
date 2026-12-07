@@ -119,7 +119,7 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 );
 CREATE INDEX IF NOT EXISTS idx_push_sub_user ON push_subscriptions(user_id);
 
--- 005: one row per member per closed-out day; this drives the streak
+-- 005: one row per member per closed-out day; a closed-out day counts toward the streak
 CREATE TABLE IF NOT EXISTS daily_completions (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id         UUID NOT NULL REFERENCES users(id),
@@ -526,7 +526,7 @@ Body: { push_reminders_enabled?: boolean, reminder_hour?: 0-23 }
 
 ### Daily completions
 
-Closing out a day ("Close out Tuesday") is what keeps a streak alive. See [Streak Tracking](#streak-tracking).
+Closing out a day ("Close out Tuesday") keeps a streak alive, as does logging progress on that day. See [Streak Tracking](#streak-tracking).
 
 ```
 POST /api/daily-completions
@@ -888,9 +888,9 @@ Edge cases handled:
 
 `server/src/services/streakService.ts` exports `getUserStreak(userId, referenceDate?)`.
 
-Computed on-the-fly from `progress_entries` — no cached column needed. Uses a SQL query for distinct `logged_for` dates across all of the user's goals, then walks backward counting consecutive days.
+**One log of anything keeps the streak.** A day counts when the member has either a `progress_entries.logged_for` on any of their goals (archived goals included) or a `daily_completions.completed_date` (a close-out). Closing out is not required. The two sources are merged with a SQL `UNION`, so a day with both counts once. Dates up to the reference day are walked backward, counting consecutive days. Computed on the fly, so no cached column is needed. (Before the notifications release only close-outs counted, so some members' streaks went up when this shipped.)
 
-**Grace period:** if a user logged yesterday but not yet today, the streak is still alive. It only resets when the last logged day is 2+ days ago. The streak is included in the `PersonalDashboardResponse` as `streak: number` and displayed as a flame chip in the stats bar.
+**Grace period:** if a user was active yesterday but not yet today, the streak is still alive. It only resets when the last active day is 2+ days ago. The streak is included in the `PersonalDashboardResponse` as `streak: number` and displayed as a flame chip in the stats bar.
 
 ## Push Notification / Reminder Service
 
@@ -919,7 +919,7 @@ Body: { subscription: { endpoint, keys: { p256dh, auth } } }
 
 ### Daily completions and the notification log
 
-Members mark a day as done ("Close out") via `POST /api/daily-completions` (see [Daily completions](#daily-completions)). That table, not raw progress entries, drives the streak. `notification_log` (schema above) records every notification; its `dedupe_key` keeps each one to a single send (see [Personalized notifications](#personalized-notifications)).
+Members mark a day as done ("Close out") via `POST /api/daily-completions` (see [Daily completions](#daily-completions)). A close-out counts toward the streak, but so does any progress entry, so closing out is optional for keeping it (see [Streak Tracking](#streak-tracking)). `notification_log` (schema above) records every notification; its `dedupe_key` keeps each one to a single send (see [Personalized notifications](#personalized-notifications)).
 
 ## Personalized notifications
 

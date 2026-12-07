@@ -2,20 +2,21 @@ import React, { useState } from 'react';
 import { Alert, Box, Button, CircularProgress, Switch, Typography } from '@mui/material';
 import { useUserContext } from '../../../context/UserContext';
 import { useToast } from '../../Toast';
-import { useManageMembers, useManageSettings, useNudgeMember, useUpdateManageSettings } from '../../../hooks/useManage';
-import type { ManageMember, ManageSettings } from '../../../api/manage';
-import { CARD_SX, COLORS, SECTION_LABEL_SX } from '../../../theme/tokens';
+import { useManageMembers, useManageSettings, useNotificationStats, useNudgeMember, useUpdateManageSettings } from '../../../hooks/useManage';
+import type { ManageMember, ManageSettings, ManageSettingsChange } from '../../../api/manage';
+import { CARD_SX, COLORS, FONTS, SECTION_LABEL_SX } from '../../../theme/tokens';
 import { InitialAvatar } from '../../shared/ui';
+import QuietHoursField from '../../shared/QuietHoursField';
 import { useIsDesktop } from '../../shell/shell';
-import { errorMessage } from '../errorMessage';
+import { errorMessage, nudgeFailureMessage } from '../errorMessage';
 import { formatHour, plural } from '../format';
 import HourChoice from '../HourChoice';
 
-function Defaults({ settings, desktop }: { settings: ManageSettings; desktop: boolean }) {
+/** Saves one setting and shows the server's refusal, if any. */
+function useSaveSetting() {
   const update = useUpdateManageSettings();
   const [error, setError] = useState<string | null>(null);
-
-  const save = async (change: Parameters<typeof update.mutateAsync>[0]) => {
+  const save = async (change: ManageSettingsChange) => {
     setError(null);
     try {
       await update.mutateAsync(change);
@@ -23,44 +24,149 @@ function Defaults({ settings, desktop }: { settings: ManageSettings; desktop: bo
       setError(errorMessage(err, 'Could not save that setting.'));
     }
   };
+  return { save, saving: update.isPending, error };
+}
+
+function SwitchRow({
+  id,
+  name,
+  hint,
+  checked,
+  disabled,
+  onChange,
+}: {
+  id: string;
+  name: string;
+  hint: string;
+  checked: boolean;
+  disabled: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+      <Box sx={{ flex: 1 }}>
+        <Typography id={id} sx={{ fontSize: 15, fontWeight: 600 }}>{name}</Typography>
+        <Typography sx={{ fontSize: 13, color: COLORS.muted }}>{hint}</Typography>
+      </Box>
+      <Switch
+        checked={checked}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.checked)}
+        inputProps={{ role: 'switch', 'aria-labelledby': id }}
+      />
+    </Box>
+  );
+}
+
+function cardSx(desktop: boolean) {
+  return { ...CARD_SX, borderRadius: desktop ? '22px' : '18px', p: desktop ? 2.5 : 1.75, display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 } as const;
+}
+
+/** Check-ins sent in the last 7 days, and how many led to a log within 2 hours. */
+function Stats({ desktop }: { desktop: boolean }) {
+  const stats = useNotificationStats();
+  // The numbers are a nicety: without them the rest of the page still works
+  if (!stats.data) return null;
+  const { checkins_sent_7d: sent, led_to_log_2h_pct: pct } = stats.data;
+  const figure = { fontFamily: FONTS.display, fontSize: 26, fontWeight: 600 } as const;
+  return (
+    <Box component="section" aria-label="Last 7 days" sx={{ ...cardSx(desktop), display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5 }}>
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+        <Typography sx={figure}>{sent}</Typography>
+        <Typography sx={{ fontSize: 12, color: COLORS.muted }}>check-ins sent, last 7 days</Typography>
+      </Box>
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+        <Typography sx={{ ...figure, color: pct === null ? COLORS.muted : COLORS.pace.on }}>{pct === null ? '–' : `${pct}%`}</Typography>
+        <Typography sx={{ fontSize: 12, color: COLORS.muted }}>led to a log within 2 hours</Typography>
+      </Box>
+    </Box>
+  );
+}
+
+function Defaults({ settings, desktop }: { settings: ManageSettings; desktop: boolean }) {
+  const { save, saving, error } = useSaveSetting();
+  const sectionLabel = desktop ? { fontSize: 18, fontWeight: 600 } : { ...SECTION_LABEL_SX, mx: 0.5 };
 
   return (
-    <Box component="section" aria-label="Group defaults" sx={{ ...CARD_SX, borderRadius: desktop ? '22px' : '18px', p: desktop ? 2.5 : 1.75, display: 'flex', flexDirection: 'column', gap: 2, flex: desktop ? '1 1 360px' : undefined, minWidth: 0 }}>
-      {desktop && <Typography component="h2" sx={{ fontSize: 18, fontWeight: 600 }}>Group defaults</Typography>}
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-        <Box sx={{ flex: 1 }}>
-          <Typography id="default-reminder-label" sx={{ fontSize: 15, fontWeight: 600 }}>Daily reminder for new members</Typography>
-          <Typography sx={{ fontSize: 13, color: COLORS.muted }}>Members can change their own time</Typography>
+    <>
+      <Box component="section" aria-label="Defaults for new members" sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+        <Typography component="h2" sx={sectionLabel}>Defaults for new members</Typography>
+        <Box sx={cardSx(desktop)}>
+          <SwitchRow
+            id="default-reminder-label"
+            name="Daily reminder for new members"
+            hint="Members can change their own time"
+            checked={settings.reminder_default_enabled}
+            disabled={saving}
+            onChange={(checked) => void save({ reminder_default_enabled: checked })}
+          />
+          <HourChoice
+            value={settings.reminder_default_hour}
+            disabled={!settings.reminder_default_enabled || saving}
+            onChange={(hour) => void save({ reminder_default_hour: hour })}
+            ariaLabel="Default reminder time"
+          />
+          <Box sx={{ pt: 2, borderTop: `1px solid ${COLORS.divider}` }}>
+            <SwitchRow
+              id="default-smart-label"
+              name="Smart timing"
+              hint={`${formatHour(settings.reminder_default_hour)} until we learn each person's time`}
+              checked={settings.default_smart_timing}
+              disabled={saving}
+              onChange={(checked) => void save({ default_smart_timing: checked })}
+            />
+          </Box>
+          <Box sx={{ pt: 2, borderTop: `1px solid ${COLORS.divider}` }}>
+            <QuietHoursField
+              start={settings.default_quiet_start}
+              end={settings.default_quiet_end}
+              disabled={saving}
+              onChangeStart={(hour) => void save({ default_quiet_start: hour })}
+              onChangeEnd={(hour) => void save({ default_quiet_end: hour })}
+            />
+          </Box>
         </Box>
-        <Switch
-          checked={settings.reminder_default_enabled}
-          disabled={update.isPending}
-          onChange={(e) => void save({ reminder_default_enabled: e.target.checked })}
-          inputProps={{ role: 'switch', 'aria-labelledby': 'default-reminder-label' }}
-        />
       </Box>
-      <HourChoice
-        value={settings.reminder_default_hour}
-        disabled={!settings.reminder_default_enabled || update.isPending}
-        onChange={(hour) => void save({ reminder_default_hour: hour })}
-        ariaLabel="Default reminder time"
-      />
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, pt: 2, borderTop: `1px solid ${COLORS.divider}` }}>
-        <Box sx={{ flex: 1 }}>
-          <Typography id="closeout-label" sx={{ fontSize: 15, fontWeight: 600 }}>Remind before a day closes</Typography>
-          <Typography sx={{ fontSize: 13, color: COLORS.muted }}>
-            One nudge if nothing&apos;s logged by {formatHour(settings.closeout_hour)}
-          </Typography>
+
+      <Box component="section" aria-label="For the whole group" sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+        <Typography component="h2" sx={sectionLabel}>For the whole group</Typography>
+        <Box sx={cardSx(desktop)}>
+          <SwitchRow
+            id="share-finishes-label"
+            name="Share finishes with the group"
+            hint="A note when someone completes a goal"
+            checked={settings.share_finishes_enabled}
+            disabled={saving}
+            onChange={(checked) => void save({ share_finishes_enabled: checked })}
+          />
+          <Box sx={{ pt: 2, borderTop: `1px solid ${COLORS.divider}` }}>
+            <SwitchRow
+              id="weekly-recap-label"
+              name="Weekly recap email"
+              hint="Sundays, 6 PM, with family highlights"
+              checked={settings.weekly_recap_enabled}
+              disabled={saving}
+              onChange={(checked) => void save({ weekly_recap_enabled: checked })}
+            />
+          </Box>
+          <Box sx={{ pt: 2, borderTop: `1px solid ${COLORS.divider}` }}>
+            <SwitchRow
+              id="closeout-label"
+              name="Remind before a day closes"
+              hint={`One nudge if nothing's logged by ${formatHour(settings.closeout_hour)}`}
+              checked={settings.closeout_reminder_enabled}
+              disabled={saving}
+              onChange={(checked) => void save({ closeout_reminder_enabled: checked })}
+            />
+          </Box>
         </Box>
-        <Switch
-          checked={settings.closeout_reminder_enabled}
-          disabled={update.isPending}
-          onChange={(e) => void save({ closeout_reminder_enabled: e.target.checked })}
-          inputProps={{ role: 'switch', 'aria-labelledby': 'closeout-label' }}
-        />
       </Box>
+
+      <Typography sx={{ mx: 0.5, fontSize: 12, lineHeight: 1.45, color: COLORS.muted }}>
+        Members can change everything except the group switches in My notifications. Nudges you send count toward their daily limit.
+      </Typography>
       {error && <Alert severity="error" role="alert">{error}</Alert>}
-    </Box>
+    </>
   );
 }
 
@@ -85,16 +191,7 @@ function NudgeButton({ member, label }: { member: ManageMember; label: string })
           await nudge.mutateAsync(member.id);
           showToast({ message: `Nudged ${member.display_name}` });
         } catch (err) {
-          const code = errorMessage(err, '');
-          showToast({
-            severity: 'error',
-            message:
-              code === 'no_devices'
-                ? `${member.display_name} hasn't turned notifications on`
-                : code === 'already_nudged'
-                  ? `${member.display_name} was already nudged today`
-                  : 'Could not send the nudge',
-          });
+          showToast({ severity: 'error', message: nudgeFailureMessage(member.display_name, err) });
         }
       }}
     >
@@ -103,7 +200,7 @@ function NudgeButton({ member, label }: { member: ManageMember; label: string })
   );
 }
 
-/** Manage group → Reminders: the group's defaults, and who has reminders on. */
+/** Manage group → Reminders: how check-ins are doing, the group's defaults and switches, and who has reminders on. */
 export default function RemindersSection() {
   const meId = useUserContext().selectedUser?.id;
   const desktop = useIsDesktop();
@@ -148,7 +245,10 @@ export default function RemindersSection() {
 
   return (
     <Box sx={{ display: 'flex', flexWrap: 'wrap', flexDirection: desktop ? 'row' : 'column', gap: desktop ? 3 : 2.25, alignItems: desktop ? 'flex-start' : 'stretch' }}>
-      <Defaults settings={settings.data} desktop={desktop} />
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: desktop ? 3 : 2.25, flex: desktop ? '1 1 360px' : undefined, minWidth: 0 }}>
+        <Stats desktop={desktop} />
+        <Defaults settings={settings.data} desktop={desktop} />
+      </Box>
       {listCard}
     </Box>
   );

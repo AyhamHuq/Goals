@@ -26,12 +26,13 @@ const ResetPasswordPage = lazy(() => import('./components/auth/ResetPasswordPage
 function Home() {
   const { authLoading, authUser, selectedUser, pendingRequest, refreshMe } = useUserContext();
   // e.g. { notice: 'Password updated...' } handed over by the reset-password page
-  const location = useLocation() as { state: { notice?: string } | null };
+  const location = useLocation() as { search: string; state: { notice?: string } | null };
   if (authLoading) return <PageLoader />;
   if (!authUser) {
     return <AuthScreen notice={location.state?.notice} onSuccess={refreshMe} />;
   }
-  if (selectedUser) return <Navigate to="/dashboard" replace />;
+  // Keep the query string: a notification opens "/?log=<goalId>&amount=<n>", which Today reads
+  if (selectedUser) return <Navigate to={{ pathname: '/dashboard', search: location.search }} replace />;
   if (pendingRequest) return <PendingApprovalScreen />;
   // An invite link opened earlier in this tab (before signing in) pre-fills the join step
   return <OnboardingScreen initialCode={recallInviteCode() ?? undefined} />;

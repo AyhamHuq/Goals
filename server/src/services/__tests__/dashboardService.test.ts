@@ -121,6 +121,33 @@ describe('getPersonalDashboard', () => {
     expect(result.goals).toHaveLength(0);
     expect(result.day_completed).toBe(false);
   });
+
+  describe('last_logged_on', () => {
+    const run = async (userRow: Record<string, unknown>) => {
+      mockQuery
+        .mockResolvedValueOnce({ rows: [] }) // goals
+        .mockResolvedValueOnce({ rows: [] }) // streak
+        .mockResolvedValueOnce({ rows: [] }) // day_completed
+        .mockResolvedValueOnce({ rows: [userRow] }); // user row
+      return getPersonalDashboard(USER_ID, PERIOD, REF_DATE);
+    };
+
+    it("is the member's most recent logged or closed-out day, whatever the period viewed", async () => {
+      const result = await run({ group_id: GROUP_ID, last_logged_on: '2026-03-28' });
+      expect(result.last_logged_on).toBe('2026-03-28');
+
+      // It rides on the user lookup (no extra query), over entries and close-outs of every month
+      const sql = mockQuery.mock.calls[3][0] as string;
+      expect(sql).toMatch(/MAX\(pe\.logged_for\)/);
+      expect(sql).toMatch(/MAX\(dc\.completed_date\)/);
+      expect(sql).toMatch(/g\.user_id = \$1/);
+    });
+
+    it('is null for a member who has never logged', async () => {
+      const result = await run({ group_id: GROUP_ID, last_logged_on: null });
+      expect(result.last_logged_on).toBeNull();
+    });
+  });
 });
 
 describe('getPersonalDashboard — measurement goal', () => {

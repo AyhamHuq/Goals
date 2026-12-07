@@ -101,7 +101,7 @@ export default function ProfileSheet({
           <ListItemIcon sx={{ minWidth: 36, color: COLORS.ink }}>
             <BellIcon size={20} />
           </ListItemIcon>
-          <ListItemText primary="My reminders" {...itemTextProps} />
+          <ListItemText primary="My notifications" {...itemTextProps} />
           <Typography component="span" sx={{ fontSize: 13, color: COLORS.muted }}>
             {selectedUser.push_reminders_enabled ? formatHour(selectedUser.reminder_hour ?? 20) : 'Off'}
           </Typography>

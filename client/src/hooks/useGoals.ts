@@ -5,6 +5,7 @@ import {
   updateGoal,
   deleteGoal,
   copyFromPrevious,
+  carryOverGoals,
   CreateGoalInput,
 } from '../api/goals';
 
@@ -44,6 +45,18 @@ export function useDeleteGoal() {
   return useMutation({
     mutationFn: (id: string) => deleteGoal(id),
     onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['goals'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+  });
+}
+
+export function useCarryOver() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: carryOverGoals,
+    // Also on a 409 (the goals are already there): look again either way
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ['goals'] });
       qc.invalidateQueries({ queryKey: ['dashboard'] });
     },

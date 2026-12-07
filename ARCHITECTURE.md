@@ -1002,6 +1002,28 @@ Three triggers in `notifications/triggers/` replace the old hourly reminders. Ea
 
 Goal months, the quiet-day count and the streak day use the group clock (`appToday(now)`); "logged today", the due hour and the dedupe keys use the member's.
 
+### Lapse and planning journeys
+
+Two planner triggers (`triggers/lapseJourney.ts`, `triggers/planningJourney.ts`, helpers and SQL in `triggers/journeyQueries.ts`) that run before the pace check-in. Dates (the month, "the 3rd", quiet days) are on the group's clock, like `period_key`; the hour is the member's own (`PlannerUser.localHour`). Each step uses a window of days rather than one day (`>=`, not `==`), so a member whose hour was missed (server down, a push held by the daily limit) still gets it on a later run; the dedupe key keeps it to once. Only the latest step of a lapse is built, so an earlier step never follows a later one.
+
+**Lapse journey** (`welcome_back`). Quiet days = whole days since `lastActiveDate` (last log or close-out); a member who never logged is not a lapse (that is the planning journey). It runs at the member's check-in hour (`smart_timing ? (usual_log_hour ?? reminder_hour) : reminder_hour`) and is skipped once `reminders_paused_at` is set.
+
+| Quiet days | Message | Notes |
+|---|---|---|
+| 3-6 | push `lapse_d3` "Pick up where you left off" | names the smallest log (half a day's pace) on the focus goal, else the first goal that has one; the pace check-in stops from day 3 |
+| 7-13 | email `lapse_d7` (`lapseEmail({ step: 'd7', ... })`) | carries `smallStep` ("6 pages") when a goal has one; the Message's title is the subject and its body the email's first line |
+| 14 and up | email `lapse_d14`, then `users.reminders_paused_at = now()` | the pause is set in `build()` before `deliver()` (it can't see the outcome), only while still NULL; so a failed day-14 email is not retried and a member who turned the email off is paused anyway. Any log clears it (`routes/progress.ts`) |
+
+**Planning journey** (`planning`). Pushes go out at 19:00 member-local (`PUSH_HOUR`), the email at 10:00 (`EMAIL_HOUR`). "Has goals" counts goals of the period that are active or pending approval and not archived. A member whose reminders are paused gets none of it.
+
+| Message | When | Who |
+|---|---|---|
+| push `planning_joined` step 1 | 1-2 days after joining (member-local dates from `users.created_at`) | no goals this month |
+| push `planning_joined` step 3 | 3-6 days after joining | no goals this month |
+| push `planning_month_end` | 1-3 days before the month ends | has goals this month (says how many are on track) |
+| push `planning_no_goals` | the 3rd to the 6th | no goals this month, goals last month (names them); skipped on an evening the joined step goes out |
+| email `planning_email` | the 7th to the 9th | no goals this month, goals last month (needs them to say last month's result and suggest goals) |
+
 ### Categories
 
 A member chooses Push and/or Email per category in My notifications. Their choices are stored as overrides in `users.notification_channels`, for example `{"recap": {"push": true}}`, on top of these defaults:
@@ -1025,8 +1047,8 @@ A member chooses Push and/or Email per category in My notifications. Their choic
 |---|---|
 | Once a day | `<kind>:<YYYY-MM-DD>`, e.g. `pace_checkin:2026-12-06` (old rows: `reminder_daily:…`, `nudge:…`) |
 | Milestone | `milestone:<goalId>:<50\|80\|100>` |
-| Lapse journey step | `lapse:<first quiet day>:d3\|d7\|d14` |
-| Planning journey step | `planning:<YYYY-MM>:joined1\|joined3\|month_end\|no_goals\|email` |
+| Lapse journey step | `lapse:<first quiet day>:d3\|d7\|d14`, e.g. `lapse:2026-12-08:d3` (first quiet day = last active day + 1, so a new lapse after the next log gets new keys) |
+| Planning journey step | `planning:<YYYY-MM>:joined1\|joined3\|month_end\|no_goals\|email`, e.g. `planning:2026-12:no_goals` (the month is the group-clock `period_key`) |
 | Weekly recap | `weekly_recap:<Sunday's date>` |
 | Like | `like:<goalId>:<likerId>:<date>` |
 

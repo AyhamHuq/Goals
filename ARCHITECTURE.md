@@ -941,7 +941,32 @@ event hook (log, like, nudge...) ┴→ facts → composer(kind, facts) → Mess
 | `dispatcher.ts` | `deliver(userId, msg)`. For now it forwards pushes to `sendPushNotification`. *(planned)* The full version runs in order: (1) skip if the category or channel is off, or reminders are paused; (2) hold the message in quiet hours (`status 'queued'`, `deliver_after` = the end of quiet hours); (3) skip once over `daily_cap`; (4) claim `dedupe_key`; (5) send the rich payload or the email; (6) record the outcome. |
 | `triggers/index.ts` | The planner's list of `Trigger`s. Each trigger has its own file in `triggers/`. |
 | `planner.ts` *(planned)* | Runs every 15 minutes (`trackCronRun('notifications')`). It loads each member as a `PlannerUser` on their own clock and runs every trigger whose `due()` is true. It also flushes queued rows whose `deliver_after` has passed. |
-| `pace.ts`, `facts.ts`, `composer.ts`, `usualHour.ts` *(planned)* | `pace.ts` is the server port of the client's pace math. `facts.ts` builds `GoalFacts`. `composer.ts` holds pure templates `(kind, facts) → {title, body, url, actions}` in one voice. `usualHour.ts` learns `usual_log_hour` nightly. |
+| `pace.ts`, `facts.ts`, `composer.ts`, `usualHour.ts` | The building blocks the triggers use; see [Facts and the composer](#facts-and-the-composer). `pace.ts` is the server port of the client's pace math, built on `calcProgress`. `facts.ts` builds `GoalFacts`. `composer.ts` holds pure templates `compose(kind, input) → {title, body, url, tag?, actions?}` in one voice. `usualHour.ts` learns `usual_log_hour` (the nightly trigger that calls it is *(planned)*). |
+
+### Facts and the composer
+
+All of these are pure except `facts.ts` and `usualHour.ts`, which read the database. Amounts are in the goal's own unit: `progress_entries.value` is already stored in it (`logged_unit` and `logged_value` only remember what the member typed), so there is nothing to convert.
+
+- **`pace.ts`** (`PaceGoal`, `buildPaceGoal`): `paceStatus`, `paceDeltaText`, `goalFigures`, `monthlyTarget`, `projectFinish` and `quickAmounts` are ports of `client/src/utils/pace.ts`, and `__tests__/pace.test.ts` carries over the client's test cases so the two cannot drift. The server-only helpers are `paceDelta` (ahead positive, in the goal's unit and direction), `neededToday` (the gap to pace rounded up, 0 when on pace), `requiredPerDay` (what is left over the days left, today included), `daysElapsedIn` and `daysInPeriod`.
+- **`facts.ts`**: `goalFacts(userId, localDate)` returns a `GoalFacts` for each active, unarchived goal of the month, with `percentage`, `paceDelta`, `neededToday`, `daysLeft`, `requiredPerDay` and `paceGapPct` (points of the month's target behind pace, comparable across goal types). `pickFocusGoal(facts)` returns the goal furthest behind relative to its target among goals with `neededToday > 0`, or `null` when everything is on pace; a daily goal with nothing logged yet today counts as needing today's target. `streakFacts(userId, date)` wraps `getUserStreak`. `loggedToday(userId, localDate, timeZone)` is true for any entry created on that date on the member's clock, or a close-out. `familyFinishes(groupId, localDate, excludeUserId)` lists the members whose goal crossed 100% with an entry on `localDate`; callers only ever say who finished.
+- **`usualHour.ts`**: `computeUsualLogHours(now)` takes each member's most common `created_at` hour over the last 28 days on their own clock (`users.timezone`, else `APP_TIMEZONE`), needs 5 entries, breaks ties toward the earlier hour, and writes `users.usual_log_hour` (NULL below 5 entries).
+- **`composer.ts`**: `compose(kind, input)` returns `{ title, body, url, tag?, actions? }` and the trigger adds the dedupe key, category and channel. Numbers are whole when whole and one decimal otherwise, units agree with the number ("1 page", "12 pages"), and a goal is named by its category ("Reading"), else its title. The email kinds (`lapse_d7`, `lapse_d14`, `planning_email`, `weekly_recap`) are composed by the email templates, not here.
+
+| Kind | Input | Example title |
+|---|---|---|
+| `pace_checkin` | `{ goal, localDate, localHour, snoozeHour? }`: actions "Log 12 pages" and "Remind me at 9" (no snooze from 8 PM); url `/?log=<goalId>&amount=<n>` | Reading: 12 pages keeps you on pace |
+| `streak_at_risk` | `{ streak, quick? }`: one log of anything keeps it | Your 14-day streak closes at midnight |
+| `milestone` | `{ goal, threshold: 50 \| 80 \| 100 }` | 80 of 100 miles. Running, nicely done |
+| `finished_early` | `{ goal, localDate, stretchAmount? }`: offers a stretch goal | Running done with 9 days to spare |
+| `family_finishes` | `{ finishers, ownGoal? }`: who finished, never who has not | Layla and Adam finished today |
+| `lapse_d3` | `{ localDate, quick? }`: permission and the smallest log, no counts | Pick up where you left off |
+| `planning_joined` | `{ localDate, step?, peers?, picked? }` | What do you want to do in December? |
+| `planning_month_end` | `{ localDate, goalsOnTrack, goalsTotal }` | November wraps up Monday |
+| `planning_no_goals` | `{ localDate, lastMonthGoals }`: names last month's goals | December has no goals yet |
+| `like`, `nudge` | `{ likerName, goalTitle }`, `{ adminName? }` | Layla liked your progress |
+| `join_request`, `goal_type_proposal`, `goal_type_decision` | requester and group; proposer, type and unit; approved or not, with the admin's note | New join request |
+| `challenge_started`, `challenge_winner`, `challenge_judging` | duration and prize; audience `winner` or `admin`; none | Gift card challenge started |
+| `test` | none | Notifications are on |
 
 ### Categories
 

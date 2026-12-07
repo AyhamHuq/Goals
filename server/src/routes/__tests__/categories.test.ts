@@ -242,7 +242,7 @@ describe('POST /api/categories (propose a goal type)', () => {
     expect(mockPush).toHaveBeenCalledTimes(1);
     expect(mockPush).toHaveBeenCalledWith(
       OTHER_ADMIN_ID,
-      message('goal_type_proposal', 'Sara suggested Swimming'),
+      message('goal_type_proposal', 'Sara suggested Swimming.'),
     );
     expect(mockPush.mock.calls[0][1].dedupeKey).toMatch(/^goal_type_proposal:[0-9a-f-]{36}$/);
   });
@@ -346,7 +346,7 @@ describe('POST /api/categories/:id/units (propose a unit)', () => {
     await flushPush();
     expect(mockPush).toHaveBeenCalledWith(
       OTHER_ADMIN_ID,
-      message('goal_type_proposal', 'Adam wants to track Quran in hizb'),
+      message('goal_type_proposal', 'Adam wants to track Quran in hizb.'),
     );
   });
 
@@ -522,7 +522,7 @@ describe('POST /api/categories/:id/approve', () => {
     expect(mockPush).toHaveBeenCalledTimes(1);
     expect(mockPush).toHaveBeenCalledWith(
       PROPOSER_ID,
-      message('goal_type_decision', 'Swimming was approved', `goal_type_decision:${CAT_ID}:approved`),
+      message('goal_type_decision', 'Swimming was approved. You can set a goal with it now.', `goal_type_decision:${CAT_ID}:approved`),
     );
   });
 
@@ -552,7 +552,7 @@ describe('POST /api/categories/:id/approve', () => {
     await flushPush();
     expect(mockPush).toHaveBeenCalledWith(
       PROPOSER_ID,
-      message('goal_type_decision', 'Pool swimming was approved'),
+      message('goal_type_decision', 'Pool swimming was approved. You can set a goal with it now.'),
     );
   });
 
@@ -650,7 +650,7 @@ describe('POST /api/categories/:id/reject', () => {
     await flushPush();
     expect(mockPush).toHaveBeenCalledWith(
       PROPOSER_ID,
-      message('goal_type_decision', "Swimming wasn't approved"),
+      message('goal_type_decision', "Swimming wasn't approved."),
     );
   });
 
@@ -723,7 +723,7 @@ describe('POST /api/categories/units/:unitId/approve and /reject', () => {
     await flushPush();
     expect(mockPush).toHaveBeenCalledWith(
       PROPOSER_ID,
-      message('goal_type_decision', 'hizb was approved on Quran', `goal_type_decision:${UNIT_ID}:approved`),
+      message('goal_type_decision', 'hizb was approved on Quran. You can log in it now.', `goal_type_decision:${UNIT_ID}:approved`),
     );
   });
 

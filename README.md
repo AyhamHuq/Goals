@@ -16,7 +16,7 @@ A lightweight, self-hostable web app for small, trusted groups (families, close 
 - **History**: past months with goals completed, a calendar of closed-out days and each goal's final result; copy a month's goals to the current month.
 - **Groups and invites**: sign up, then create a group (you become its admin) or join one with an invite link or code, which an admin approves. Existing profiles can be attached to a login with a one-time claim link. One group per person for now.
 - **Manage group**: the admin panel inside the app, for group admins only: insights, members, goal types, gift card challenges, reminders and CSV export. Admins can nudge quiet members.
-- **Accounts and notifications**: email and password sign-in, optional Google sign-in, optional password-reset email, and Web Push reminders (a daily reminder at each member's own hour, plus nudges, cheers and challenge updates).
+- **Accounts and notifications**: email and password sign-in, optional Google sign-in, optional password-reset email, Web Push check-ins at each member's usual time (never in their quiet hours, within a daily limit), and optional emails: a weekly recap, planning and welcome-back messages, each with a one-click unsubscribe. Members choose push and email per category in My notifications.
 
 ## Tech stack
 

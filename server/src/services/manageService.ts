@@ -2,7 +2,8 @@ import { pool } from '../db/pool';
 import { config } from '../config';
 import { appToday, daysBetween } from './appClock';
 import { createClaimToken } from './claimService';
-import { deliver, eventMessage } from './notifications/dispatcher';
+import { deliver } from './notifications/dispatcher';
+import { composedEvent } from './notifications/events';
 import { isUuid } from './accessService';
 
 /** A member counts as inactive after this many days without a log or close-out. */
@@ -130,13 +131,7 @@ export async function nudgeMember(
   const today = appToday();
   const { outcome } = await deliver(
     memberId,
-    eventMessage(
-      'nudge',
-      `nudge:${today}`,
-      'Goals',
-      `${rows[0].admin_name ?? 'Your group admin'} is cheering you on. Log one thing today?`,
-      { sentFor: today, sentBy: adminId },
-    ),
+    composedEvent('nudge', `nudge:${today}`, { adminName: rows[0].admin_name }, { sentFor: today, sentBy: adminId }),
   );
   // Held for quiet hours (queued) still counts as nudged; a failed send is the push service's problem
   if (outcome === 'duplicate') return { status: 'already_nudged' };

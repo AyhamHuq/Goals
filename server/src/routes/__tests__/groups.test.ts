@@ -188,7 +188,9 @@ describe('POST /api/groups/join', () => {
           kind: 'join_request',
           channel: 'push',
           dedupeKey: 'join_request:r1',
-          body: 'Sam wants to join The Smiths',
+          title: 'New join request',
+          body: 'Sam would like to join The Smiths.',
+          url: '/members',
         }),
       );
     }

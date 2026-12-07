@@ -107,6 +107,7 @@ describe('deliver: preferences', () => {
       'u1', 'pace_checkin', 'pace', 'push', pace.goalId, null, '2026-12-06', 'pace_checkin:2026-12-06',
       'sent', null,
       JSON.stringify({ title: pace.title, body: pace.body, url: pace.url, tag: 'pace', actions: pace.actions }),
+      NOW,
     ]);
     expect(mockSendPush).toHaveBeenCalledWith('u1', {
       title: pace.title,
@@ -116,7 +117,7 @@ describe('deliver: preferences', () => {
       actions: pace.actions,
       nid: 'nid-1',
     });
-    expect(statusUpdate()).toEqual(['nid-1', 'sent', true]);
+    expect(statusUpdate()).toEqual(['nid-1', 'sent', true, NOW]);
     await expect(counter('pace', 'push', 'sent')).resolves.toBe(1);
   });
 
@@ -259,14 +260,14 @@ describe('deliver: push result', () => {
     world();
     mockSendPush.mockResolvedValue({ sent: 0, failed: 0 });
     await expect(deliver('u1', pace, NOW)).resolves.toEqual({ outcome: 'no_target', nid: 'nid-1' });
-    expect(statusUpdate()).toEqual(['nid-1', 'skipped', false]);
+    expect(statusUpdate()).toEqual(['nid-1', 'skipped', false, NOW]);
   });
 
   it('marks the row failed when every device failed', async () => {
     world();
     mockSendPush.mockResolvedValue({ sent: 0, failed: 2 });
     await expect(deliver('u1', pace, NOW)).resolves.toEqual({ outcome: 'failed', nid: 'nid-1' });
-    expect(statusUpdate()).toEqual(['nid-1', 'failed', false]);
+    expect(statusUpdate()).toEqual(['nid-1', 'failed', false, NOW]);
   });
 
   it('counts a send that threw as failed instead of throwing', async () => {
@@ -307,7 +308,7 @@ describe('deliver: email', () => {
     world({ email: null });
     await expect(deliver('u1', email, NOW)).resolves.toEqual({ outcome: 'no_target', nid: 'nid-1' });
     expect(mockSendEmail).not.toHaveBeenCalled();
-    expect(statusUpdate()).toEqual(['nid-1', 'skipped', false]);
+    expect(statusUpdate()).toEqual(['nid-1', 'skipped', false, NOW]);
   });
 
   it('skips email the member switched off', async () => {
@@ -340,7 +341,7 @@ describe('flushQueue', () => {
     flushWorld([queued()]);
     await expect(flushQueue(NOW)).resolves.toEqual({ sent: 1, failed: 0, skipped: 0 });
     expect(mockSendPush).toHaveBeenCalledWith('u1', { title: 'T', body: 'B', url: '/x', nid: 'q1' });
-    expect(statusUpdate()).toEqual(['q1', 'sent', true]);
+    expect(statusUpdate()).toEqual(['q1', 'sent', true, NOW]);
     expect(callsMatching(/SET deliver_after = NULL/)[0][1]).toEqual([NOW]);
   });
 

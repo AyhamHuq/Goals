@@ -83,13 +83,14 @@ async function claim(
   category: Category,
   status: 'queued' | 'skipped' | 'sent',
   deliverAfter: Date | null,
+  now: Date,
 ): Promise<string | null> {
   const payload = msg.channel === 'push' ? JSON.stringify(payloadOf(msg)) : null;
   const { rows } = await pool.query<{ id: string }>(
     `INSERT INTO notification_log
        (user_id, notification_type, category, channel, goal_id, sent_by, sent_for, dedupe_key,
-        status, deliver_after, payload)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        status, deliver_after, payload, sent_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
      ON CONFLICT (user_id, dedupe_key) DO NOTHING
      RETURNING id`,
     [
@@ -104,6 +105,7 @@ async function claim(
       status,
       deliverAfter,
       payload,
+      now,
     ],
   );
   return rows[0]?.id ?? null;
@@ -145,12 +147,12 @@ async function sendNow(
 }
 
 /** Marks a claimed row with how its send went. A device-less push is 'skipped', not 'failed'. */
-async function record(id: string, outcome: SendOutcome): Promise<void> {
+async function record(id: string, outcome: SendOutcome, now: Date): Promise<void> {
   const status = outcome === 'no_target' ? 'skipped' : outcome;
   await pool.query(
-    `UPDATE notification_log SET status = $2, sent_at = CASE WHEN $3::boolean THEN NOW() ELSE sent_at END
+    `UPDATE notification_log SET status = $2, sent_at = CASE WHEN $3::boolean THEN $4::timestamptz ELSE sent_at END
      WHERE id = $1`,
-    [id, status, status === 'sent'],
+    [id, status, status === 'sent', now],
   );
 }
 
@@ -189,21 +191,21 @@ async function run(userId: string, msg: Message, category: Category, now: Date):
   const tz = zoneOf(member);
 
   if (msg.channel === 'push' && inQuietHours(appHour(now, tz), member.quiet_start, member.quiet_end)) {
-    const nid = await claim(userId, msg, category, 'queued', nextLocalHour(now, tz, member.quiet_end));
+    const nid = await claim(userId, msg, category, 'queued', nextLocalHour(now, tz, member.quiet_end), now);
     return nid ? { outcome: 'queued', nid } : { outcome: 'duplicate' };
   }
 
   if (countsTowardCap(category, msg.channel) && (await pushesSentToday(userId, tz, now)) >= member.daily_cap) {
-    const nid = await claim(userId, msg, category, 'skipped', null);
+    const nid = await claim(userId, msg, category, 'skipped', null, now);
     return nid ? { outcome: 'skipped_cap', nid } : { outcome: 'duplicate' };
   }
 
-  const nid = await claim(userId, msg, category, 'sent', null);
+  const nid = await claim(userId, msg, category, 'sent', null, now);
   if (!nid) return { outcome: 'duplicate' };
 
   const push: PushPayload | null = msg.channel === 'push' ? { ...payloadOf(msg), nid } : null;
   const sent = await sendNow(userId, msg.channel, push, msg.email);
-  await record(nid, sent);
+  await record(nid, sent, now);
   return { outcome: sent, nid };
 }
 
@@ -284,15 +286,15 @@ async function flushOne(row: QueuedRow, now: Date): Promise<'sent' | 'failed' | 
         countsTowardCap(row.category, 'push') &&
         (await pushesSentToday(row.user_id, zoneOf(member), now)) >= member.daily_cap)
     ) {
-      await record(row.id, 'no_target');
+      await record(row.id, 'no_target', now);
       return 'skipped';
     }
     const outcome = await sendNow(row.user_id, 'push', { ...row.payload, nid: row.id }, undefined);
-    await record(row.id, outcome);
+    await record(row.id, outcome, now);
     return outcome === 'no_target' ? 'skipped' : outcome;
   } catch (err) {
     log.error({ err, nid: row.id }, 'queued notification failed');
-    await record(row.id, 'failed').catch(() => undefined);
+    await record(row.id, 'failed', now).catch(() => undefined);
     return 'failed';
   }
 }

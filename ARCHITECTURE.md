@@ -516,10 +516,14 @@ Body: { endpoint: string }                                     (only deletes my 
 → 200 { ok: true }
 ```
 
+A push carries a JSON `PushPayload` (`{ title, body, url, tag?, nid?, actions? }`, see [Personalized notifications](#personalized-notifications)). Every push is sent by `deliver()` in `services/notifications/dispatcher.ts`; `pushService.sendPushPayload` is the only code that talks to the push services. `sendPushNotification(userId, title, body)` remains as a thin wrapper (`url: '/'`) for `reminderService.ts`, until that is replaced.
+
 ### User Preferences
 
+My notification settings live at `GET|PATCH /api/notifications/preferences` (see [Personalized notifications](#personalized-notifications)).
+
 ```
-PATCH /api/users/:id/preferences
+PATCH /api/users/:id/preferences        (deprecated: use PATCH /api/notifications/preferences)
 Body: { push_reminders_enabled?: boolean, reminder_hour?: 0-23 }
 → 200 User  (:id must be me, otherwise 404)
 ```
@@ -645,7 +649,7 @@ GET  /api/manage/exports/:id/download        → text/csv for one file, applicat
 
 - **Sign-in method** comes from `auth_account."providerId"` (`credential` is shown as `email`) and is only ever returned here, never with auth ids or emails.
 - **Claim links** are for profiles nobody has claimed: redeeming a claim *replaces* the profile's login, which an admin must not be able to do to someone else. Creating a link expires that profile's older unused links.
-- **Nudge** claims today's `notification_log` slot (type `nudge`, `sent_by` = the admin) with `ON CONFLICT DO NOTHING` before pushing, so it is once per member per day even when two admins click at once.
+- **Nudge** goes through `deliver()` as kind `nudge` (category `family`, `sent_by` = the admin) with the key `nudge:<member's local date>`. `deliver()` claims the key with `ON CONFLICT DO NOTHING` before sending, so it is once per member per day even when two admins click at once (`duplicate` → 409 `already_nudged`). A member with no device, who turned the family category off, or who is at their daily limit answers 409 `no_devices`; one in quiet hours is queued and counts as sent.
 - **Time.** "Today" and the hour are the group clock `config.timezone` (`APP_TIMEZONE`, else `TZ`, else America/New_York), via `services/appClock.ts`; logged dates are the member's own date, so nothing may fall back to UTC or Postgres' session zone. SQL that needs local time uses `AT TIME ZONE $tz`.
 - **Progress.** `services/progressSnapshot.ts` runs the dashboards' `calcProgress` for every active goal of a group as of a date, so Insights, challenge standings and the exports agree with Today and Family.
 
@@ -906,7 +910,7 @@ Because the server POSTs to whatever endpoint a browser registered, `isAllowedPu
 
 ### User Preferences API
 
-`PATCH /api/users/:id/preferences` — update `push_reminders_enabled`, `reminder_hour`.
+`PATCH /api/users/:id/preferences` — update `push_reminders_enabled`, `reminder_hour`. Deprecated: it stays as an alias for one release, use `PATCH /api/notifications/preferences`.
 
 ### Push Subscription API
 
@@ -925,7 +929,7 @@ Members mark a day as done ("Close out") via `POST /api/daily-completions` (see 
 
 Every message names one goal, the exact amount, and what it changes ("Reading: 12 pages keeps you on pace"). It arrives at the member's usual time, never in their quiet hours, and within their daily limit. The design is the "Personalized notifications" and "When people drift" sections of the redesign canvas.
 
-This is being built in stages. Migration 017 and the shared types are in place. Parts marked *(planned)* below are the agreed contract and are not live yet. Each stage updates its part of this section.
+This is being built in stages. Migration 017, the shared types and the dispatcher are in place; the event pushes (like, nudge, join request, goal type decisions, challenges) already go through `deliver()`. Parts marked *(planned)* below are the agreed contract and are not live yet. Each stage updates its part of this section.
 
 ### Pipeline (`server/src/services/notifications/`)
 
@@ -938,7 +942,7 @@ event hook (log, like, nudge...) ┴→ facts → composer(kind, facts) → Mess
 |---|---|
 | `types.ts` | Shared shapes: `Category`, `NotificationKind`, `Message`, `PushPayload`, `DeliveryResult`, `GoalFacts`, `PlannerUser` and `Trigger`. |
 | `categories.ts` | The category list, `DEFAULT_CHANNELS`, `KIND_CATEGORY`, `effectiveChannels(overrides)`, `parseChannelOverrides(raw)` and `countsTowardCap`. |
-| `dispatcher.ts` | `deliver(userId, msg)`. For now it forwards pushes to `sendPushNotification`. *(planned)* The full version runs in order: (1) skip if the category or channel is off, or reminders are paused; (2) hold the message in quiet hours (`status 'queued'`, `deliver_after` = the end of quiet hours); (3) skip once over `daily_cap`; (4) claim `dedupe_key`; (5) send the rich payload or the email; (6) record the outcome. |
+| `dispatcher.ts` | `deliver(userId, msg)` sends one message to one member and answers a `DeliveryResult`. In order: (1) `skipped_pref` if the category or channel is off, or a `pace` message while reminders are paused or `push_reminders_enabled` is off (nothing is recorded); (2) push only, in the member's quiet hours (their own zone, a window may wrap midnight) insert a `queued` row with `deliver_after` = the end of quiet hours and answer `queued`; (3) push in a capped category (everything but `group`) at `daily_cap` sent today (member's local day): insert a `skipped` row, so the recap can mention a like later, and answer `skipped_cap`; (4) claim `(user_id, dedupe_key)` with `ON CONFLICT DO NOTHING`, no row back is `duplicate`; (5) send: push through `pushService.sendPushPayload`, or email to `auth_user.email` (`no_target` without an address or device); (6) set the row `sent`, `failed` or, with no target, `skipped`. Every outcome adds to `goals_notifications_total`. Every push row stores its `payload` (what a snooze copies). `flushQueue(now)` sends the `queued` rows that are due through the same send path: it claims a batch in one statement (`FOR UPDATE SKIP LOCKED`), so overlapping runs cannot send a row twice, and re-checks the member's switches and daily limit (a snooze skips the limit). `eventMessage(...)` builds the `Message` for an event push. The planner will call `flushQueue` *(planned)*. |
 | `triggers/index.ts` | The planner's list of `Trigger`s. Each trigger has its own file in `triggers/`. |
 | `planner.ts` *(planned)* | Runs every 15 minutes (`trackCronRun('notifications')`). It loads each member as a `PlannerUser` on their own clock and runs every trigger whose `due()` is true. It also flushes queued rows whose `deliver_after` has passed. |
 | `pace.ts`, `facts.ts`, `composer.ts`, `usualHour.ts` *(planned)* | `pace.ts` is the server port of the client's pace math. `facts.ts` builds `GoalFacts`. `composer.ts` holds pure templates `(kind, facts) → {title, body, url, actions}` in one voice. `usualHour.ts` learns `usual_log_hour` nightly. |
@@ -971,9 +975,9 @@ A member chooses Push and/or Email per category in My notifications. Their choic
 | Weekly recap | `weekly_recap:<Sunday's date>` |
 | Like | `like:<goalId>:<likerId>:<date>` |
 
-### Push payload and deep links *(planned)*
+### Push payload and deep links
 
-The service worker (`client/public/sw.js`) receives a `PushPayload`:
+The server already sends this payload from `deliver()`; the service worker's handling of `url`, `nid` and `actions` *(planned)* is a client change. The service worker (`client/public/sw.js`) receives a `PushPayload`:
 
 ```json
 { "title": "Reading: 12 pages keeps you on pace",
@@ -986,7 +990,9 @@ The service worker (`client/public/sw.js`) receives a `PushPayload`:
 
 When tapped, the service worker focuses or opens the app at `url` and POSTs `/api/notifications/<nid>/opened`. The `log` action opens `url`, and `snooze` POSTs `/api/notifications/<nid>/snooze`. `/?log=<goalId>&amount=<n>` on Today opens the log sheet for that goal, prefilled with `n`.
 
-### API *(planned)*
+### API
+
+Everything under `/api/notifications` except the unsubscribe link needs a signed-in member. Lines marked `[planned]` are the agreed contract and are not live yet.
 
 ```
 GET /api/notifications/preferences
@@ -1000,22 +1006,25 @@ Body: any of { push_reminders_enabled, reminder_hour (0-23), smart_timing, timez
                channels: { <user category>: { push?: boolean, email?: boolean } } }   (merged into the overrides)
 → 200 same shape as GET
 
-POST /api/notifications/:nid/opened     → 204   (only my own rows; sets opened_at once)
+POST /api/notifications/:nid/opened     → 204   (only my own rows; sets opened_at once; 404 otherwise)
 POST /api/notifications/:nid/snooze     Body: { hour?: 0-23 } (default: an hour from now)  → 202 { deliver_after }
-POST /api/notifications/test            → 200 { outcome: DeliveryOutcome }
-GET|POST /api/notifications/unsubscribe?token=<hmac(userId, category)>   (no session; turns that category's email off)
+                                        (queues a copy of my own push under `<dedupe_key>:snooze`; hour = the next
+                                        time my clock reads it; 404 not mine, 409 not a push or already sent)
+POST /api/notifications/test            → 200 { outcome: DeliveryOutcome }   (10 per 15 minutes)
 
-PATCH /api/users/:id/touch              Body: { timezone?: IANA }   (the browser's zone, saved when valid)
+[planned] GET|POST /api/notifications/unsubscribe?token=<hmac(userId, category)>   (no session; turns that category's email off)
 
-GET|PATCH /api/manage/settings          adds: default_smart_timing, default_quiet_start, default_quiet_end,
-                                        share_finishes_enabled, weekly_recap_enabled, closeout_hour
-GET /api/manage/notifications/stats     → { checkins_sent_7d: number, led_to_log_2h_pct: number | null }
+[planned] PATCH /api/users/:id/touch    Body: { timezone?: IANA }   (the browser's zone, saved when valid)
 
-POST /api/goals/carry-over              Body: { goals: [{ from_goal_id, target_value }] }
+[planned] GET|PATCH /api/manage/settings   adds: default_smart_timing, default_quiet_start, default_quiet_end,
+                                           share_finishes_enabled, weekly_recap_enabled, closeout_hour
+[planned] GET /api/manage/notifications/stats   → { checkins_sent_7d: number, led_to_log_2h_pct: number | null }
+
+[planned] POST /api/goals/carry-over    Body: { goals: [{ from_goal_id, target_value }] }
 → 201 Goal[]   (copies last month's approved goals into the current month; no approval needed)
 ```
 
-`PATCH /api/users/:id/preferences` stays as an alias for one release.
+`GET` returns `timezone` as the zone in effect (my own, or the group's while unset). `PATCH` merges `channels` into the stored overrides per category and per channel, and answers 400 for an unknown time zone, an unknown or `group` category, or a value out of range. `PATCH /api/users/:id/preferences` is deprecated and stays as an alias for one release.
 
 ### Time zones
 
@@ -1074,6 +1083,7 @@ The nginx access log (`client/nginx.conf`, `log_format json_access`) has `time`,
 | `goals_signups_total` | counter | `method` = `email` | Successful email sign-ups |
 | `goals_push_sent_total` | counter | `outcome` = `sent`, `failed`, `expired` | Web Push deliveries; `expired` is a 404/410 from the push service (the subscription is deleted) |
 | `goals_email_sent_total` | counter | `outcome` = `sent`, `failed`, `skipped` | Transactional emails; `skipped` is "email not configured" |
+| `goals_notifications_total` | counter | `category` = `pace`, `streak`, `milestone`, `family`, `planning`, `recap`, `welcome_back`, `group`; `channel` = `push`, `email`; `outcome` = `sent`, `queued`, `skipped_pref`, `skipped_cap`, `duplicate`, `no_target`, `failed` | Every `deliver()` call by what it did (queued rows are counted again when `flushQueue` sends them). `goals_push_sent_total` stays the per-device count |
 | `goals_cron_runs_total` | counter | `job` = `hourly`; `outcome` = `success`, `failure` | Scheduled job runs |
 | `goals_cron_duration_seconds` | histogram | `job` | Run time of the job |
 | `goals_cron_last_success_timestamp_seconds` | gauge | `job` | Unix time of the last successful run; alert when it stops advancing |

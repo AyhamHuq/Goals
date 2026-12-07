@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { pool } from '../db/pool';
 import { validate } from '../middleware/validate';
 import { memberOf } from '../middleware/requireAuth';
+import { isValidTimeZone } from '../services/appClock';
 
 const router = Router();
 
@@ -22,7 +23,8 @@ router.get('/', async (req: Request, res: Response, next: NextFunction): Promise
   }
 });
 
-// PATCH /api/users/:id/touch — update last_active_at (only for myself)
+// PATCH /api/users/:id/touch — update last_active_at and, when the body carries a valid IANA
+// `timezone` that differs from the stored one, users.timezone (only for myself)
 router.patch('/:id/touch', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const me = memberOf(req);
@@ -30,9 +32,17 @@ router.patch('/:id/touch', async (req: Request, res: Response, next: NextFunctio
       res.status(404).json({ error: 'User not found' });
       return;
     }
+    // The browser's zone drives this member's notification clock. A missing or unknown name is
+    // ignored: it must never fail the touch.
+    const reported: unknown = req.body?.timezone;
+    const timezone = typeof reported === 'string' && isValidTimeZone(reported) ? reported : null;
     const result = await pool.query(
-      'UPDATE users SET last_active_at = NOW() WHERE id = $1 RETURNING *',
-      [me.id],
+      `UPDATE users
+       SET last_active_at = NOW(),
+           timezone = CASE WHEN $2::varchar IS NOT NULL AND timezone IS DISTINCT FROM $2::varchar
+                           THEN $2::varchar ELSE timezone END
+       WHERE id = $1 RETURNING *`,
+      [me.id, timezone],
     );
     if (result.rows.length === 0) {
       res.status(404).json({ error: 'User not found' });

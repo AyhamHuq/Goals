@@ -188,21 +188,33 @@ describe('POST /api/manage/members/:id/nudge', () => {
     expect(calls(/INSERT INTO notification_log/)).toHaveLength(0); // the claim lives in deliver()
   });
 
-  it('dates the nudge on the member’s own clock', async () => {
+  it('keeps the once-a-day rule on the group clock, whatever zone the member is in', async () => {
     mockMember({ role: 'admin' });
     routeQueries([/FROM users u WHERE u\.id/, { rows: [{ ...memberRow.rows[0], timezone: 'Pacific/Kiritimati' }] }]);
     await request(app).post(`/api/manage/members/${TEAMMATE_ID}/nudge`);
-    const expected = new Intl.DateTimeFormat('en-CA', { timeZone: 'Pacific/Kiritimati' }).format(new Date());
-    expect(mockPush.mock.calls[0][1].dedupeKey).toBe(`nudge:${expected}`);
+    // The date listMembers' nudged_today compares against: today on the group's clock
+    const groupToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
+    const msg = mockPush.mock.calls[0][1];
+    expect(msg.dedupeKey).toBe(`nudge:${groupToday}`);
+    expect(msg.sentFor).toBe(groupToday);
   });
 
-  it.each(['no_target', 'skipped_pref', 'skipped_cap'])('409s no_devices when deliver() answers %s', async (outcome) => {
+  it('409s no_devices when deliver() has no device or address to reach', async () => {
+    mockMember({ role: 'admin' });
+    routeQueries([/FROM users u WHERE u\.id/, memberRow]);
+    mockPush.mockResolvedValue({ outcome: 'no_target' });
+    const res = await request(app).post(`/api/manage/members/${TEAMMATE_ID}/nudge`);
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('no_devices');
+  });
+
+  it.each(['skipped_pref', 'skipped_cap'])('409s not_now when deliver() answers %s', async (outcome) => {
     mockMember({ role: 'admin' });
     routeQueries([/FROM users u WHERE u\.id/, memberRow]);
     mockPush.mockResolvedValue({ outcome });
     const res = await request(app).post(`/api/manage/members/${TEAMMATE_ID}/nudge`);
     expect(res.status).toBe(409);
-    expect(res.body.error).toBe('no_devices');
+    expect(res.body.error).toBe('not_now');
   });
 
   it('counts a nudge held for quiet hours as sent', async () => {

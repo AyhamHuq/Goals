@@ -12,8 +12,9 @@ export async function getUsers(): Promise<User[]> {
   return res.data;
 }
 
-export async function touchUser(id: string): Promise<void> {
-  await apiClient.patch(`/users/${id}/touch`);
+/** Records activity; `timezone` (the browser's IANA zone) is how the server knows the member's clock. */
+export async function touchUser(id: string, timezone?: string): Promise<void> {
+  await apiClient.patch(`/users/${id}/touch`, timezone ? { timezone } : {});
 }
 
 export async function updatePreferences(id: string, prefs: UserPreferences): Promise<User> {

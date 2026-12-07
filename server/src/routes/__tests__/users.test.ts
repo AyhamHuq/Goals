@@ -58,8 +58,26 @@ describe('PATCH /api/users/:id/touch', () => {
     const res = await request(app).patch(`/api/users/${ME_ID}/touch`);
     expect(res.status).toBe(200);
     expect(res.body.id).toBe(ME_ID);
-    expect(mockQuery.mock.calls[0][1]).toEqual([ME_ID]);
+    expect(mockQuery.mock.calls[0][1]).toEqual([ME_ID, null]);
   });
+
+  it('saves a valid time zone from the browser', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [{ id: ME_ID, timezone: 'Asia/Kolkata' }] });
+    const res = await request(app).patch(`/api/users/${ME_ID}/touch`).send({ timezone: 'Asia/Kolkata' });
+    expect(res.status).toBe(200);
+    expect(mockQuery.mock.calls[0][0]).toMatch(/timezone/);
+    expect(mockQuery.mock.calls[0][1]).toEqual([ME_ID, 'Asia/Kolkata']);
+  });
+
+  it.each([['Not/AZone'], [''], [42], [{ a: 1 }], ['x'.repeat(80)]])(
+    'ignores a bad time zone (%p) and still touches',
+    async (timezone) => {
+      mockQuery.mockResolvedValueOnce({ rows: [{ id: ME_ID }] });
+      const res = await request(app).patch(`/api/users/${ME_ID}/touch`).send({ timezone });
+      expect(res.status).toBe(200);
+      expect(mockQuery.mock.calls[0][1]).toEqual([ME_ID, null]);
+    },
+  );
 
   it("returns 404 for someone else's id without touching the database", async () => {
     const res = await request(app).patch(`/api/users/${TEAMMATE_ID}/touch`);

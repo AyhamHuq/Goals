@@ -43,7 +43,13 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   // Record activity once per page load for the signed-in member (admin engagement stats).
   const memberId = member?.id;
   useEffect(() => {
-    if (memberId) touchUser(memberId).catch(() => { /* non-critical */ });
+    if (!memberId) return;
+    // The browser's zone lets notifications run on the member's own clock
+    let timezone: string | undefined;
+    try {
+      timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    } catch { /* leave it to the server's default */ }
+    touchUser(memberId, timezone).catch(() => { /* non-critical */ });
   }, [memberId]);
 
   // A 401 from any call means the session ended: fall back to the sign-in screen without a reload.

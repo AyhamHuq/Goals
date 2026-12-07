@@ -211,7 +211,9 @@ function MemberAction({ member, onView }: { member: InsightsMember; onView: (m: 
                 ? `${member.display_name} was already nudged today`
                 : code === 'no_devices'
                   ? `${member.display_name} hasn't turned notifications on`
-                  : 'Could not send the nudge',
+                  : code === 'not_now'
+                    ? `${member.display_name} isn't taking nudges right now`
+                    : 'Could not send the nudge',
           });
         }
       }}

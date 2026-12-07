@@ -54,6 +54,7 @@ router.post(
           return;
         case 'already_nudged':
         case 'no_devices':
+        case 'not_now':
           res.status(409).json({ error: result.status });
           return;
         default:

@@ -6,14 +6,21 @@ jest.mock('../../db/pool', () => {
   return { pool: { query, connect: jest.fn(async () => ({ query, release: jest.fn() })) } };
 });
 jest.mock('../../auth/currentMember', () => ({ getCurrentMember: jest.fn() }));
-jest.mock('../../services/pushService', () => ({ sendPushNotification: jest.fn() }));
+jest.mock('../../services/notifications/dispatcher', () => ({
+  ...jest.requireActual('../../services/notifications/dispatcher'),
+  deliver: jest.fn(),
+}));
 
 import { pool } from '../../db/pool';
-import { sendPushNotification } from '../../services/pushService';
+import { deliver } from '../../services/notifications/dispatcher';
 import { mockMember, mockNoProfile, mockSignedOut, ME_ID, MY_GROUP_ID } from '../../test/auth';
 
 const mockQuery = pool.query as jest.Mock;
-const mockPush = sendPushNotification as jest.Mock;
+const mockPush = deliver as jest.Mock;
+
+/** A push message of this kind with this exact body (and key, when given). */
+const message = (kind: string, body: string, dedupeKey?: string) =>
+  expect.objectContaining({ kind, channel: 'push', body, ...(dedupeKey ? { dedupeKey } : {}) });
 
 const OTHER_GROUP_ID = '99999999-9999-4999-8999-999999999999';
 const CAT_ID = '55555555-5555-4555-8555-555555555555';
@@ -46,7 +53,7 @@ beforeEach(() => {
   mockQuery.mockReset();
   mockQuery.mockResolvedValue({ rows: [] });
   mockPush.mockReset();
-  mockPush.mockResolvedValue({ sent: 1, failed: 0 });
+  mockPush.mockResolvedValue({ outcome: 'sent' });
   mockMember();
 });
 
@@ -235,9 +242,9 @@ describe('POST /api/categories (propose a goal type)', () => {
     expect(mockPush).toHaveBeenCalledTimes(1);
     expect(mockPush).toHaveBeenCalledWith(
       OTHER_ADMIN_ID,
-      expect.any(String),
-      'Sara suggested Swimming',
+      message('goal_type_proposal', 'Sara suggested Swimming'),
     );
+    expect(mockPush.mock.calls[0][1].dedupeKey).toMatch(/^goal_type_proposal:[0-9a-f-]{36}$/);
   });
 
   it('approves it at once for an admin and sends no push', async () => {
@@ -339,8 +346,7 @@ describe('POST /api/categories/:id/units (propose a unit)', () => {
     await flushPush();
     expect(mockPush).toHaveBeenCalledWith(
       OTHER_ADMIN_ID,
-      expect.any(String),
-      'Adam wants to track Quran in hizb',
+      message('goal_type_proposal', 'Adam wants to track Quran in hizb'),
     );
   });
 
@@ -514,7 +520,10 @@ describe('POST /api/categories/:id/approve', () => {
     expect(calls(/^UPDATE goals SET status = 'active'/)).toHaveLength(1);
     await flushPush();
     expect(mockPush).toHaveBeenCalledTimes(1);
-    expect(mockPush).toHaveBeenCalledWith(PROPOSER_ID, expect.any(String), 'Swimming was approved');
+    expect(mockPush).toHaveBeenCalledWith(
+      PROPOSER_ID,
+      message('goal_type_decision', 'Swimming was approved', `goal_type_decision:${CAT_ID}:approved`),
+    );
   });
 
   it('applies edits sent with the approval and reports the final name to the proposer', async () => {
@@ -543,8 +552,7 @@ describe('POST /api/categories/:id/approve', () => {
     await flushPush();
     expect(mockPush).toHaveBeenCalledWith(
       PROPOSER_ID,
-      expect.any(String),
-      'Pool swimming was approved',
+      message('goal_type_decision', 'Pool swimming was approved'),
     );
   });
 
@@ -631,8 +639,7 @@ describe('POST /api/categories/:id/reject', () => {
     await flushPush();
     expect(mockPush).toHaveBeenCalledWith(
       PROPOSER_ID,
-      expect.any(String),
-      "Swimming wasn't approved: Use Fitness",
+      message('goal_type_decision', "Swimming wasn't approved: Use Fitness", `goal_type_decision:${CAT_ID}:rejected`),
     );
   });
 
@@ -643,8 +650,7 @@ describe('POST /api/categories/:id/reject', () => {
     await flushPush();
     expect(mockPush).toHaveBeenCalledWith(
       PROPOSER_ID,
-      expect.any(String),
-      "Swimming wasn't approved",
+      message('goal_type_decision', "Swimming wasn't approved"),
     );
   });
 
@@ -717,8 +723,7 @@ describe('POST /api/categories/units/:unitId/approve and /reject', () => {
     await flushPush();
     expect(mockPush).toHaveBeenCalledWith(
       PROPOSER_ID,
-      expect.any(String),
-      'hizb was approved on Quran',
+      message('goal_type_decision', 'hizb was approved on Quran', `goal_type_decision:${UNIT_ID}:approved`),
     );
   });
 
@@ -738,8 +743,7 @@ describe('POST /api/categories/units/:unitId/approve and /reject', () => {
     await flushPush();
     expect(mockPush).toHaveBeenCalledWith(
       PROPOSER_ID,
-      expect.any(String),
-      "hizb wasn't approved on Quran: Pages are enough",
+      message('goal_type_decision', "hizb wasn't approved on Quran: Pages are enough", `goal_type_decision:${UNIT_ID}:rejected`),
     );
   });
 

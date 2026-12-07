@@ -6,7 +6,10 @@ jest.mock('../../db/pool', () => {
   return { pool: { query, connect: jest.fn(async () => ({ query, release: jest.fn() })) } };
 });
 jest.mock('../../auth/currentMember', () => ({ getCurrentMember: jest.fn() }));
-jest.mock('../../services/pushService', () => ({ sendPushNotification: jest.fn() }));
+jest.mock('../../services/notifications/dispatcher', () => ({
+  ...jest.requireActual('../../services/notifications/dispatcher'),
+  deliver: jest.fn(),
+}));
 jest.mock('../../config', () => {
   const actual = jest.requireActual('../../config');
   return {
@@ -16,11 +19,11 @@ jest.mock('../../config', () => {
 });
 
 import { pool } from '../../db/pool';
-import { sendPushNotification } from '../../services/pushService';
+import { deliver } from '../../services/notifications/dispatcher';
 import { mockMember, mockNoProfile, mockSignedOut, ME_ID, MY_GROUP_ID, TEAMMATE_ID } from '../../test/auth';
 
 const mockQuery = pool.query as jest.Mock;
-const mockPush = sendPushNotification as jest.Mock;
+const mockPush = deliver as jest.Mock;
 
 type Route = [RegExp, unknown | (() => unknown)];
 function routeQueries(...routes: Route[]): void {
@@ -37,7 +40,7 @@ beforeEach(() => {
   mockQuery.mockReset();
   mockQuery.mockResolvedValue({ rows: [] });
   mockPush.mockReset();
-  mockPush.mockResolvedValue({ sent: 1, failed: 0 });
+  mockPush.mockResolvedValue({ outcome: 'sent', nid: 'log-1' });
 });
 
 describe('authentication and role', () => {
@@ -159,29 +162,65 @@ describe('POST /api/manage/members/:id/nudge', () => {
 
   it('409s when the member was already nudged today', async () => {
     mockMember({ role: 'admin' });
-    routeQueries(
-      [/FROM users u WHERE u\.id/, memberRow],
-      [/INSERT INTO notification_log/, { rows: [] }], // ON CONFLICT DO NOTHING returned no row
-    );
+    routeQueries([/FROM users u WHERE u\.id/, memberRow]);
+    mockPush.mockResolvedValue({ outcome: 'duplicate' }); // deliver() found the day's key already claimed
     const res = await request(app).post(`/api/manage/members/${TEAMMATE_ID}/nudge`);
     expect(res.status).toBe(409);
     expect(res.body.error).toBe('already_nudged');
-    expect(mockPush).not.toHaveBeenCalled();
   });
 
-  it('claims the day’s slot, then pushes the member', async () => {
+  it('hands the nudge to deliver() as one claim for the member’s day, from this admin', async () => {
     mockMember({ role: 'admin' });
-    routeQueries(
-      [/FROM users u WHERE u\.id/, memberRow],
-      [/INSERT INTO notification_log/, { rows: [{ id: 'log-1' }] }],
-    );
+    routeQueries([/FROM users u WHERE u\.id/, memberRow]);
     const res = await request(app).post(`/api/manage/members/${TEAMMATE_ID}/nudge`);
     expect(res.status).toBe(200);
     expect(res.body.devices).toBe(2);
-    expect(mockPush).toHaveBeenCalledWith(TEAMMATE_ID, 'Goals', expect.stringContaining('Omar is cheering you on'));
-    const insert = calls(/INSERT INTO notification_log/)[0];
-    expect(insert[1][0]).toBe(TEAMMATE_ID);
-    expect(insert[1][2]).toBe(ME_ID);
-    expect(insert[1][3]).toBe(`nudge:${insert[1][1]}`);
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    const [userId, msg] = mockPush.mock.calls[0];
+    expect(userId).toBe(TEAMMATE_ID);
+    expect(msg).toMatchObject({
+      kind: 'nudge',
+      channel: 'push',
+      sentBy: ME_ID,
+      body: expect.stringContaining('Omar is cheering you on'),
+    });
+    expect(msg.dedupeKey).toBe(`nudge:${msg.sentFor}`);
+    expect(calls(/INSERT INTO notification_log/)).toHaveLength(0); // the claim lives in deliver()
+  });
+
+  it('keeps the once-a-day rule on the group clock, whatever zone the member is in', async () => {
+    mockMember({ role: 'admin' });
+    routeQueries([/FROM users u WHERE u\.id/, { rows: [{ ...memberRow.rows[0], timezone: 'Pacific/Kiritimati' }] }]);
+    await request(app).post(`/api/manage/members/${TEAMMATE_ID}/nudge`);
+    // The date listMembers' nudged_today compares against: today on the group's clock
+    const groupToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
+    const msg = mockPush.mock.calls[0][1];
+    expect(msg.dedupeKey).toBe(`nudge:${groupToday}`);
+    expect(msg.sentFor).toBe(groupToday);
+  });
+
+  it('409s no_devices when deliver() has no device or address to reach', async () => {
+    mockMember({ role: 'admin' });
+    routeQueries([/FROM users u WHERE u\.id/, memberRow]);
+    mockPush.mockResolvedValue({ outcome: 'no_target' });
+    const res = await request(app).post(`/api/manage/members/${TEAMMATE_ID}/nudge`);
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('no_devices');
+  });
+
+  it.each(['skipped_pref', 'skipped_cap'])('409s not_now when deliver() answers %s', async (outcome) => {
+    mockMember({ role: 'admin' });
+    routeQueries([/FROM users u WHERE u\.id/, memberRow]);
+    mockPush.mockResolvedValue({ outcome });
+    const res = await request(app).post(`/api/manage/members/${TEAMMATE_ID}/nudge`);
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('not_now');
+  });
+
+  it('counts a nudge held for quiet hours as sent', async () => {
+    mockMember({ role: 'admin' });
+    routeQueries([/FROM users u WHERE u\.id/, memberRow]);
+    mockPush.mockResolvedValue({ outcome: 'queued', nid: 'log-1' });
+    expect((await request(app).post(`/api/manage/members/${TEAMMATE_ID}/nudge`)).status).toBe(200);
   });
 });

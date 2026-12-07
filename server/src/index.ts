@@ -8,6 +8,7 @@ import { logger } from './logger';
 import { setAppInfo, startMetricsServer, trackCronRun } from './metrics';
 import { seedDatabase } from './services/seedService';
 import { runHourly } from './services/reminderService';
+import { runPlanner } from './services/notifications/planner';
 import { syncAdminRole } from './services/claimService';
 import { ensureDemoLogins } from './services/demoLoginService';
 import { ensureReportingRole } from './services/reportingRoleService';
@@ -41,6 +42,18 @@ async function runHourlyJob(): Promise<void> {
   }
 }
 
+/** The notifications planner, same start, finish and failure lines as the hourly job. */
+async function runNotificationsJob(): Promise<void> {
+  const startedAt = Date.now();
+  cronLog.info('notifications job started');
+  try {
+    await trackCronRun('notifications', () => runPlanner(new Date()));
+    cronLog.info({ durationMs: Date.now() - startedAt }, 'notifications job finished');
+  } catch (err) {
+    cronLog.error({ err, durationMs: Date.now() - startedAt }, 'notifications job failed');
+  }
+}
+
 async function start() {
   assertAuthConfig(); // fail fast with a clear message rather than on the first sign-in
   await runMigrations();
@@ -60,6 +73,10 @@ async function start() {
   // Every hour at :00 on the group's clock: members' daily reminders, the 9 PM close-out nudge
   // and (at midnight) challenges that just ended
   cron.schedule('0 * * * *', runHourlyJob, { timezone: config.timezone });
+
+  // Every 15 minutes: the notifications planner. Each member's own clock decides what is due, so
+  // the schedule needs no zone; :30 and :45 offset zones are why it is not hourly.
+  cron.schedule('*/15 * * * *', runNotificationsJob);
 
   app.listen(config.port, () => {
     // `env` is already on every line (the logger's base fields)

@@ -16,6 +16,7 @@ import historyRouter from './routes/history';
 import sandboxRouter from './routes/sandbox';
 import dailyCompletionsRouter from './routes/dailyCompletions';
 import pushRouter from './routes/push';
+import notificationsRouter from './routes/notifications';
 import likesRouter from './routes/likes';
 import meRouter from './routes/me';
 import claimsRouter from './routes/claims';
@@ -94,6 +95,7 @@ app.use('/api/manage', requireGroupAdmin, manageRouter); // the admin panel: gro
 // (sandbox mode only), /api/groups (per-route auth: some routes are for people without a profile), and /api/push (public vapid-public-key; the rest applies requireMember itself).
 app.use('/api/sandbox', sandboxRouter);
 app.use('/api/push', pushRouter);
+app.use('/api/notifications', notificationsRouter); // requires a member itself (unsubscribe links will not)
 app.use('/api/claims', claimsRouter);
 app.use('/api/groups', groupsRouter); // each route picks requireSession / requireMember / requireGroupAdmin
 app.use('/api', meRouter);

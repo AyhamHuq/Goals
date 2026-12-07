@@ -9,7 +9,7 @@ import {
   requireSession,
 } from '../middleware/requireAuth';
 import { inviteCodeLimiter } from '../middleware/rateLimit';
-import { sendPushNotification } from '../services/pushService';
+import { deliver, eventMessage } from '../services/notifications/dispatcher';
 import { logger } from '../logger';
 import {
   approveJoinRequest,
@@ -101,10 +101,14 @@ router.post(
 
       // Fire and forget: a failed push must never fail (or slow down) the request
       for (const adminId of result.admin_ids) {
-        sendPushNotification(
+        deliver(
           adminId,
-          'New join request',
-          `${display_name} wants to join ${result.group_name}`,
+          eventMessage(
+            'join_request',
+            `join_request:${result.request.id}`,
+            'New join request',
+            `${display_name} wants to join ${result.group_name}`,
+          ),
         ).catch((err) => log.error({ err, userId: adminId }, 'join request notification failed'));
       }
       res.status(201).json({ request: result.request, group_name: result.group_name });

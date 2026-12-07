@@ -48,7 +48,7 @@ const carryOverSchema = z.object({
     }),
 });
 
-const START_VALUE_REQUIRED ='start_value is required for measurement goals';
+const START_VALUE_REQUIRED = 'start_value is required for measurement goals';
 
 /** The 400 for a type or unit the caller may not use. */
 function unknownTypeError(status: 'unknown_category' | 'unknown_unit'): string {

@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 import type { GoalWithProgress, PersonalDashboardResponse } from '../../../types';
 
 const dashboardQuery = vi.fn();
+const carryOver = vi.fn();
 vi.mock('../../../hooks/useDashboard', () => ({
   usePersonalDashboard: () => dashboardQuery(),
   useGroupDashboard: () => ({ data: { users: [] } }),
@@ -23,7 +24,7 @@ vi.mock('../../../hooks/useDailyCompletions', () => ({
 }));
 vi.mock('../../../hooks/useGoals', () => ({
   useUpdateGoal: () => ({ mutate: vi.fn(), isPending: false }),
-  useCarryOver: () => ({ mutate: vi.fn(), isPending: false }),
+  useCarryOver: () => ({ mutate: carryOver, isPending: false }),
 }));
 vi.mock('../../../context/UserContext', () => ({
   useUserContext: () => ({ selectedUser: { id: 'me', group_id: 'grp', display_name: 'Omar', avatar_color: '#000' } }),
@@ -108,6 +109,7 @@ const renderToday = (url = '/dashboard') =>
 beforeEach(() => {
   localStorage.clear();
   period.selectedDay = '2026-12-17';
+  carryOver.mockReset();
 });
 
 describe('Today with the Welcome back and New month screens', () => {
@@ -151,5 +153,42 @@ describe('Today with the Welcome back and New month screens', () => {
     renderToday();
     expect(screen.queryByRole('heading', { name: /New month/ })).not.toBeInTheDocument();
     expect(screen.getByText('card:Read')).toBeInTheDocument();
+  });
+
+  // Day 7, nothing logged since November 30: a lapse, but the member is setting up the new month
+  const newMonthAfterALapse = (goals: GoalWithProgress[] = []) =>
+    dashboard({ goals, days_elapsed: 7, selected_day: '2026-12-07', last_logged_on: '2026-11-30' });
+
+  it('goes to Today after carrying last month over, not to Welcome back for goals made a moment ago', async () => {
+    period.selectedDay = '2026-12-07';
+    dashboardQuery.mockReturnValue(newMonthAfterALapse());
+    carryOver.mockImplementation((_picks: unknown, opts: { onSuccess?: () => void }) => {
+      dashboardQuery.mockReturnValue(newMonthAfterALapse([goal({ current_value: 0, percentage: 0 })]));
+      opts.onSuccess?.();
+    });
+    renderToday();
+
+    await userEvent.click(screen.getByRole('button', { name: /Start December with/ }));
+    expect(screen.queryByRole('heading', { name: /Welcome back/ })).not.toBeInTheDocument();
+    expect(screen.getByText('card:Read')).toBeInTheDocument();
+  });
+
+  it('keeps New month up after a first goal is added from it, and "Not now" skips Welcome back too', async () => {
+    period.selectedDay = '2026-12-07';
+    dashboardQuery.mockReturnValue(newMonthAfterALapse());
+    const { rerender } = renderToday();
+    expect(screen.getByRole('heading', { name: "New month. Set December's goals." })).toBeInTheDocument();
+
+    dashboardQuery.mockReturnValue(newMonthAfterALapse([goal({ id: 'walk', title: 'Walk', category_id: 'c2', current_value: 0 })]));
+    rerender(
+      <MemoryRouter initialEntries={['/dashboard']}>
+        <PersonalDashboard />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('heading', { name: "New month. Set December's goals." })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    expect(screen.queryByRole('heading', { name: /Welcome back/ })).not.toBeInTheDocument();
+    expect(screen.getByText('card:Walk')).toBeInTheDocument();
   });
 });

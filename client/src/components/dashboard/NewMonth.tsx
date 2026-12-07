@@ -25,6 +25,8 @@ interface NewMonthProps {
   candidates: GoalWithProgress[];
   onAddGoal: () => void;
   onDismiss: () => void;
+  /** The carry-over went through */
+  onDone?: () => void;
 }
 
 interface RowEdit {
@@ -54,6 +56,7 @@ export default function NewMonth({
   candidates,
   onAddGoal,
   onDismiss,
+  onDone,
 }: NewMonthProps) {
   const carryOver = useCarryOver();
   const { showToast } = useToast();
@@ -110,7 +113,10 @@ export default function NewMonth({
     carryOver.mutate(
       picked.map((r) => ({ from_goal_id: r.goal.id, target_value: r.target })),
       {
-        onSuccess: () => showToast({ message: `${month} goals are set` }),
+        onSuccess: () => {
+          showToast({ message: `${month} goals are set` });
+          onDone?.();
+        },
         onError: (err) => showToast({ message: errorMessage(err), severity: 'error' }),
       },
     );
@@ -128,7 +134,7 @@ export default function NewMonth({
       </Box>
 
       <Box sx={{ bgcolor: COLORS.heroBg, borderRadius: '18px', p: 1.75, display: 'flex', alignItems: 'center', gap: 1.75 }}>
-        <Figure size={34} color={COLORS.ink}>
+        <Figure size={34} color={COLORS.ink} sx={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
           {result.done}
           <Box component="span" sx={{ fontSize: 18, color: COLORS.muted }}>
             {' '}

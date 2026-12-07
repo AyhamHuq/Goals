@@ -104,6 +104,12 @@ export default function PersonalDashboard() {
   };
   const welcomeBack = useWelcomeBack(screenContext);
   const newMonth = useNewMonth(screenContext);
+  // New month comes first: a member back after a lapse is setting up the month, and goals made a
+  // moment ago need no "Welcome back" plan. Leaving New month also settles this lapse's Welcome back.
+  const leaveNewMonth = () => {
+    newMonth.dismiss();
+    welcomeBack.dismiss();
+  };
 
   const goalParam = searchParams.get('goal');
   const openGoal = (id: string) => setSearchParams({ goal: id });
@@ -137,9 +143,6 @@ export default function PersonalDashboard() {
     );
   }
 
-  if (data && selectedUser && welcomeBack.show) {
-    return <WelcomeBack name={selectedUser.display_name} data={data} day={selectedDay} onDismiss={welcomeBack.dismiss} />;
-  }
   if (data && selectedUser && newMonth.show) {
     return (
       <NewMonth
@@ -150,9 +153,13 @@ export default function PersonalDashboard() {
         lastMonthGoals={newMonth.lastMonthGoals}
         candidates={newMonth.candidates}
         onAddGoal={shell.openNewGoal}
-        onDismiss={newMonth.dismiss}
+        onDismiss={leaveNewMonth}
+        onDone={welcomeBack.dismiss}
       />
     );
+  }
+  if (data && selectedUser && welcomeBack.show) {
+    return <WelcomeBack name={selectedUser.display_name} data={data} day={selectedDay} onDismiss={welcomeBack.dismiss} />;
   }
 
   // Phones show the goal full screen in place of the list

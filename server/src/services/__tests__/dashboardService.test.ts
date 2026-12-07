@@ -25,7 +25,7 @@ const GROUP_ID = '223e4567-e89b-12d3-a456-426614174000';
 //   Q2: recent entries (filtered by selectedDay)
 //   Q3: day_entries (for selectedDay)
 // After all goals:
-//   Qn-1: streak (getUserStreak → daily_completions)
+//   Qn-1: streak (getUserStreak → progress_entries + daily_completions)
 //   Qn:   day_completed (daily_completions)
 
 describe('getPersonalDashboard', () => {

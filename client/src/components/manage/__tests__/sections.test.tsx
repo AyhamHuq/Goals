@@ -141,6 +141,19 @@ describe('InsightsSection', () => {
     );
   });
 
+  it('says so when the member is not taking nudges right now', async () => {
+    api.nudgeMember.mockRejectedValue(
+      Object.assign(new Error('409'), { isAxiosError: true, response: { status: 409, data: { error: 'not_now' } } }),
+    );
+    renderSection(<InsightsSection />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Send a nudge to Maryam' }));
+    await waitFor(() =>
+      expect(showToast).toHaveBeenCalledWith(
+        expect.objectContaining({ severity: 'error', message: "Maryam isn't taking nudges right now" }),
+      ),
+    );
+  });
+
   it('opens a member’s goals from View', async () => {
     renderSection(<InsightsSection />);
     await userEvent.click(await screen.findByRole('button', { name: "View Layla's goals" }));

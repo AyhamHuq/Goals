@@ -2,7 +2,7 @@ import { pool } from '../db/pool';
 import { config } from '../config';
 import { appToday, daysBetween } from './appClock';
 import { createClaimToken } from './claimService';
-import { sendPushNotification } from './pushService';
+import { deliver, eventMessage } from './notifications/dispatcher';
 import { isUuid } from './accessService';
 
 /** A member counts as inactive after this many days without a log or close-out. */
@@ -105,7 +105,7 @@ export function appOrigin(): string {
 
 export type NudgeResult =
   | { status: 'ok'; devices: number }
-  | { status: 'not_found' | 'self' | 'already_nudged' | 'no_devices' };
+  | { status: 'not_found' | 'self' | 'already_nudged' | 'no_devices' | 'not_now' };
 
 /** Pushes a member "log something today": once per member per day, whoever the admin is. */
 export async function nudgeMember(
@@ -125,21 +125,23 @@ export async function nudgeMember(
   if (rows.length === 0) return { status: 'not_found' };
   if (rows[0].devices === 0) return { status: 'no_devices' };
 
+  // Once a day is an admin-facing rule (`nudged_today` in listMembers), so it runs on the group's
+  // clock, not the member's. deliver() claims `nudge:<date>` once, so two admins' clicks race safely
   const today = appToday();
-  // Claim today's slot first; UNIQUE(user_id, dedupe_key) makes two admins' clicks race safely
-  const claimed = await pool.query(
-    `INSERT INTO notification_log (user_id, notification_type, category, sent_for, sent_by, dedupe_key)
-     VALUES ($1, 'nudge', 'family', $2, $3, $4)
-     ON CONFLICT (user_id, dedupe_key) DO NOTHING
-     RETURNING id`,
-    [memberId, today, adminId, `nudge:${today}`],
-  );
-  if (claimed.rows.length === 0) return { status: 'already_nudged' };
-
-  await sendPushNotification(
+  const { outcome } = await deliver(
     memberId,
-    'Goals',
-    `${rows[0].admin_name ?? 'Your group admin'} is cheering you on. Log one thing today?`,
+    eventMessage(
+      'nudge',
+      `nudge:${today}`,
+      'Goals',
+      `${rows[0].admin_name ?? 'Your group admin'} is cheering you on. Log one thing today?`,
+      { sentFor: today, sentBy: adminId },
+    ),
   );
+  // Held for quiet hours (queued) still counts as nudged; a failed send is the push service's problem
+  if (outcome === 'duplicate') return { status: 'already_nudged' };
+  if (outcome === 'no_target') return { status: 'no_devices' };
+  // Reachable, but not now: they switched family notifications off, or are at their daily limit
+  if (outcome === 'skipped_pref' || outcome === 'skipped_cap') return { status: 'not_now' };
   return { status: 'ok', devices: rows[0].devices };
 }

@@ -73,11 +73,7 @@ export default function Layout() {
             userId={selectedUser.id}
             periodKey={periodKey}
           />
-          <NotificationSettings
-            open={notificationsOpen}
-            onClose={() => setNotificationsOpen(false)}
-            user={selectedUser}
-          />
+          <NotificationSettings open={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
           {!isDesktop && (
             <ProfileSheet
               open={profileOpen}

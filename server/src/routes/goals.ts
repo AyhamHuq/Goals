@@ -5,6 +5,8 @@ import { validate } from '../middleware/validate';
 import { memberOf } from '../middleware/requireAuth';
 import { resolveReadableUserId } from '../services/accessService';
 import { resolveGoalType } from '../services/goalTypeService';
+import { appToday } from '../services/appClock';
+import { inTransaction } from '../db/transaction';
 
 const router = Router();
 
@@ -34,6 +36,16 @@ const copyGoalsSchema = z.object({
   user_id: z.string().optional(), // ignored, see createGoalSchema
   from_period_key: z.string().regex(/^\d{4}-\d{2}$/),
   to_period_key: z.string().regex(/^\d{4}-\d{2}$/),
+});
+
+const carryOverSchema = z.object({
+  goals: z
+    .array(z.object({ from_goal_id: z.guid(), target_value: z.number().positive() }))
+    .min(1)
+    .max(50)
+    .refine((goals) => new Set(goals.map((g) => g.from_goal_id)).size === goals.length, {
+      message: 'A goal can only be carried over once',
+    }),
 });
 
 const START_VALUE_REQUIRED = 'start_value is required for measurement goals';
@@ -118,6 +130,121 @@ router.post(
 
       res.status(201).json({ copied });
     } catch (err) {
+      next(err);
+    }
+  },
+);
+
+/** A refusal inside the carry-over transaction: throwing it rolls back, the route turns it into a response. */
+class CarryOverRefusal extends Error {
+  constructor(
+    readonly status: 400 | 404 | 409,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** The month before the month `today` (YYYY-MM-DD) is in, as YYYY-MM. */
+function previousPeriodKey(today: string): string {
+  const year = Number(today.slice(0, 4));
+  const month = Number(today.slice(5, 7));
+  return month === 1 ? `${year - 1}-12` : `${year}-${String(month - 1).padStart(2, '0')}`;
+}
+
+// POST /api/goals/carry-over — the "New month" screen: last month's goals become this month's, each
+// with the target the member chose. Only my own goals from the month before the current one, and
+// only those whose type and unit are still approved, so there is nothing to approve again. All or
+// none; refused (409) when I already have a goal of that type this month, which also makes a
+// double tap harmless.
+router.post(
+  '/carry-over',
+  validate(carryOverSchema),
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const { goals: picks } = req.body as z.infer<typeof carryOverSchema>;
+      const me = memberOf(req);
+      const thisPeriod = appToday().slice(0, 7);
+      const lastPeriod = previousPeriodKey(appToday());
+
+      const created = await inTransaction(async (client) => {
+        // One carry-over at a time per member: the second of two quick taps waits here, then
+        // finds the first one's goals and is refused below
+        await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [me.id]);
+
+        const { rows: sources } = await client.query(
+          `SELECT g.id, g.category_id, g.title, g.unit, g.frequency_type, g.start_value, g.target_value,
+                  c.name AS category_name, c.goal_type AS type_goal_type, cu.name AS unit_name,
+                  (g.status = 'active' AND g.is_archived = FALSE
+                   AND c.status = 'approved' AND cu.id IS NOT NULL) AS carryable
+           FROM goals g
+           LEFT JOIN categories c ON c.id = g.category_id AND c.group_id = $3
+           LEFT JOIN category_units cu ON cu.category_id = c.id AND lower(cu.name) = lower(g.unit)
+                                      AND cu.status = 'approved'
+           WHERE g.id = ANY($1::uuid[]) AND g.user_id = $2 AND g.period_key = $4`,
+          [picks.map((p) => p.from_goal_id), me.id, me.group_id, lastPeriod],
+        );
+        const byId = new Map(sources.map((s) => [s.id as string, s]));
+        if (picks.some((p) => !byId.has(p.from_goal_id))) {
+          throw new CarryOverRefusal(404, 'Goal not found');
+        }
+        if (sources.some((s) => !s.carryable)) {
+          throw new CarryOverRefusal(400, "A goal's type or unit is no longer approved");
+        }
+
+        const categoryIds = [...new Set(sources.map((s) => s.category_id as string))];
+        const { rows: existing } = await client.query(
+          `SELECT DISTINCT c.name FROM goals g JOIN categories c ON c.id = g.category_id
+           WHERE g.user_id = $1 AND g.period_key = $2 AND g.category_id = ANY($3::uuid[])
+           ORDER BY c.name`,
+          [me.id, thisPeriod, categoryIds],
+        );
+        if (existing.length > 0) {
+          throw new CarryOverRefusal(409, `You already have a ${existing[0].name} goal this month`);
+        }
+
+        const goals = [];
+        for (const pick of picks) {
+          const src = byId.get(pick.from_goal_id)!;
+          let startValue: number | null = null;
+          if (src.type_goal_type === 'measurement') {
+            // A measurement goal carries on from where last month's readings ended
+            const { rows: latest } = await client.query(
+              `SELECT value FROM progress_entries WHERE goal_id = $1
+               ORDER BY logged_for DESC, created_at DESC LIMIT 1`,
+              [src.id],
+            );
+            const from = latest[0]?.value ?? src.start_value;
+            if (from == null) throw new CarryOverRefusal(400, START_VALUE_REQUIRED);
+            startValue = parseFloat(from);
+          }
+          const { rows } = await client.query(
+            `INSERT INTO goals (user_id, category_id, period_key, title, target_value, unit, frequency_type, goal_type, start_value)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             RETURNING *`,
+            [
+              me.id,
+              src.category_id,
+              thisPeriod,
+              src.title,
+              pick.target_value,
+              src.unit_name,
+              src.frequency_type,
+              src.type_goal_type,
+              startValue,
+            ],
+          );
+          goals.push(rows[0]);
+        }
+        return goals;
+      });
+
+      res.status(201).json(created);
+    } catch (err) {
+      if (err instanceof CarryOverRefusal) {
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
       next(err);
     }
   },

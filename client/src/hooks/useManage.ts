@@ -11,6 +11,7 @@ import {
   getManageMembers,
   getManageSettings,
   getManageSummary,
+  getNotificationStats,
   nudgeMember,
   setChallengeLeader,
   startChallenge,
@@ -42,6 +43,9 @@ export const useChallengeHistory = () =>
 
 export const useManageSettings = () =>
   useQuery({ queryKey: [...ROOT, 'settings'], queryFn: getManageSettings });
+
+export const useNotificationStats = () =>
+  useQuery({ queryKey: [...ROOT, 'notification-stats'], queryFn: getNotificationStats });
 
 export const useExports = () => useQuery({ queryKey: [...ROOT, 'exports'], queryFn: getExports });
 
@@ -109,7 +113,7 @@ export function useUpdateManageSettings() {
     mutationFn: (settings: Parameters<typeof updateManageSettings>[0]) => updateManageSettings(settings),
     onSuccess: (settings) => {
       qc.setQueryData([...ROOT, 'settings'], settings);
-      // Members see the close-out switch in "My reminders"
+      // Members see the close-out switch in "My notifications"
       return Promise.all([qc.invalidateQueries({ queryKey: ['group'] }), qc.invalidateQueries({ queryKey: ME_QUERY_KEY })]);
     },
   });

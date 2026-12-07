@@ -6,16 +6,17 @@ jest.mock('../../db/pool', () => ({
 }));
 jest.mock('../../auth/currentMember', () => ({ getCurrentMember: jest.fn() }));
 
-jest.mock('../../services/pushService', () => ({
-  sendPushNotification: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }),
+jest.mock('../../services/notifications/dispatcher', () => ({
+  ...jest.requireActual('../../services/notifications/dispatcher'),
+  deliver: jest.fn(),
 }));
 
 import { pool } from '../../db/pool';
-import { sendPushNotification } from '../../services/pushService';
+import { deliver } from '../../services/notifications/dispatcher';
 import { mockMember, ME_ID, MY_GROUP_ID, TEAMMATE_ID } from '../../test/auth';
 
 const mockQuery = pool.query as jest.Mock;
-const mockPush = sendPushNotification as jest.Mock;
+const mockPush = deliver as jest.Mock;
 
 const GOAL_ID = '00000000-0000-4000-8000-000000000001';
 const OTHER_LIKER_ID = '00000000-0000-4000-8000-000000000003';
@@ -34,7 +35,7 @@ const GOAL = {
 beforeEach(() => {
   mockQuery.mockReset();
   mockPush.mockReset();
-  mockPush.mockResolvedValue({ sent: 1, failed: 0 });
+  mockPush.mockResolvedValue({ outcome: 'sent' });
   mockMember();
 });
 
@@ -119,8 +120,14 @@ describe('POST /api/likes', () => {
     await new Promise((r) => setImmediate(r));
     expect(mockPush).toHaveBeenCalledWith(
       TEAMMATE_ID,
-      expect.stringContaining('Bob'),
-      expect.stringContaining('Alice'),
+      expect.objectContaining({
+        kind: 'like',
+        channel: 'push',
+        dedupeKey: `like:${GOAL_ID}:${ME_ID}:${DATE}`,
+        goalId: GOAL_ID,
+        title: expect.stringContaining('Bob'),
+        body: expect.stringContaining('Alice'),
+      }),
     );
   });
 

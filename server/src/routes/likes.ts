@@ -4,7 +4,7 @@ import { pool } from '../db/pool';
 import { validate } from '../middleware/validate';
 import { memberOf } from '../middleware/requireAuth';
 import { goalInMyGroup } from '../services/accessService';
-import { sendPushNotification } from '../services/pushService';
+import { deliver, eventMessage } from '../services/notifications/dispatcher';
 import { logger } from '../logger';
 
 const router = Router();
@@ -94,10 +94,15 @@ router.post('/', validate(likeBodySchema), async (req: Request, res: Response, n
 
     // Fire-and-forget push notification on new like
     if (isNew) {
-      sendPushNotification(
+      deliver(
         goal.user_id,
-        `❤️ ${goal.liker_name} liked your progress!`,
-        `Keep it up, ${goal.owner_name}! Your ${goal.title} is inspiring.`,
+        eventMessage(
+          'like',
+          `like:${goal_id}:${me.id}:${date}`,
+          `❤️ ${goal.liker_name} liked your progress!`,
+          `Keep it up, ${goal.owner_name}! Your ${goal.title} is inspiring.`,
+          { goalId: goal_id },
+        ),
       ).catch((err) => log.error({ err, userId: goal.user_id }, 'like notification failed'));
     }
 

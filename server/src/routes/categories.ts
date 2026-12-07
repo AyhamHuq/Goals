@@ -2,7 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { validate } from '../middleware/validate';
 import { memberOf, requireGroupAdmin } from '../middleware/requireAuth';
-import { sendPushNotification } from '../services/pushService';
+import { deliver, eventMessage } from '../services/notifications/dispatcher';
 import { logger } from '../logger';
 import {
   approveGoalType,
@@ -79,9 +79,15 @@ const rejectSchema = optionalBody(z.object({ note: z.string().trim().max(300).op
 // ── Helpers ────────────────────────────────────────────────────────────────
 
 /** Fire and forget: a failed push must never fail (or slow down) the request. */
-function notify(userId: string | null, title: string, body: string): void {
+function notify(
+  userId: string | null,
+  kind: 'goal_type_proposal' | 'goal_type_decision',
+  dedupeKey: string,
+  title: string,
+  body: string,
+): void {
   if (!userId) return;
-  sendPushNotification(userId, title, body).catch((err) =>
+  deliver(userId, eventMessage(kind, dedupeKey, title, body)).catch((err) =>
     log.error({ err, userId }, 'goal type notification failed'),
   );
 }
@@ -117,6 +123,8 @@ router.post(
       for (const adminId of result.admin_ids) {
         notify(
           adminId,
+          'goal_type_proposal',
+          `goal_type_proposal:${result.category.id}`,
           'New goal type request',
           `${result.proposer_name} suggested ${result.category.name}`,
         );
@@ -162,6 +170,8 @@ router.post(
       }
       notify(
         result.proposer_id,
+        'goal_type_decision',
+        `goal_type_decision:${req.params.unitId}:approved`,
         'Unit approved',
         `${result.unit.name} was approved on ${result.category_name}`,
       );
@@ -191,6 +201,8 @@ router.post(
       }
       notify(
         result.proposer_id,
+        'goal_type_decision',
+        `goal_type_decision:${req.params.unitId}:rejected`,
         'Unit not approved',
         withNote(`${result.unit_name} wasn't approved on ${result.category_name}`, result.note),
       );
@@ -225,6 +237,8 @@ router.post(
       for (const adminId of result.admin_ids) {
         notify(
           adminId,
+          'goal_type_proposal',
+          `goal_type_proposal:${result.unit.id}`,
           'New unit request',
           `${result.proposer_name} wants to track ${result.category_name} in ${result.unit.name}`,
         );
@@ -260,7 +274,13 @@ router.post(
           res.status(409).json({ error: `That ${result.what} name is already taken` });
           return;
       }
-      notify(result.proposer_id, 'Goal type approved', `${result.name} was approved`);
+      notify(
+        result.proposer_id,
+        'goal_type_decision',
+        `goal_type_decision:${req.params.id}:approved`,
+        'Goal type approved',
+        `${result.name} was approved`,
+      );
       res.json({ category: result.category });
     } catch (err) {
       next(err);
@@ -286,6 +306,8 @@ router.post(
       }
       notify(
         result.proposer_id,
+        'goal_type_decision',
+        `goal_type_decision:${req.params.id}:rejected`,
         'Goal type not approved',
         withNote(`${result.name} wasn't approved`, result.note),
       );

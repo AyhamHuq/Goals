@@ -5,15 +5,19 @@ jest.mock('../../db/pool', () => ({
   pool: { query: jest.fn() },
 }));
 jest.mock('../../auth/currentMember', () => ({ getCurrentMember: jest.fn() }));
+jest.mock('../../services/notifications/progressHook', () => ({ onProgressLogged: jest.fn() }));
 
 import { pool } from '../../db/pool';
 import { mockMember, ME_ID, MY_GROUP_ID } from '../../test/auth';
 import { registry } from '../../metrics';
+import { onProgressLogged } from '../../services/notifications/progressHook';
 
 const mockQuery = pool.query as jest.Mock;
+const mockHook = onProgressLogged as jest.Mock;
 
 beforeEach(() => {
   mockQuery.mockReset();
+  mockHook.mockReset();
   mockMember();
 });
 
@@ -87,6 +91,58 @@ describe('POST /api/progress', () => {
       (m) => m.name === 'goals_progress_entries_total',
     );
     expect(metric?.values[0].value).toBe(1);
+  });
+
+  describe('notification hook', () => {
+    it('runs after a saved entry with the member, goal, entry and amount', async () => {
+      mockQuery.mockResolvedValueOnce(goalRow()).mockResolvedValueOnce({ rows: [sampleEntry] });
+      const res = await request(app).post('/api/progress').send(body);
+      expect(res.status).toBe(201);
+      expect(mockHook).toHaveBeenCalledTimes(1);
+      expect(mockHook).toHaveBeenCalledWith({ userId: ME_ID, goalId: VALID_UUID, entryId: VALID_UUID, value: 5 });
+    });
+
+    it('does not fail the request when the hook rejects', async () => {
+      mockQuery.mockResolvedValueOnce(goalRow()).mockResolvedValueOnce({ rows: [sampleEntry] });
+      mockHook.mockRejectedValueOnce(new Error('push service down'));
+      const res = await request(app).post('/api/progress').send(body);
+      expect(res.status).toBe(201);
+      expect(res.body.goal_id).toBe(VALID_UUID);
+    });
+
+    it('does not fail the request when the hook throws synchronously', async () => {
+      mockQuery.mockResolvedValueOnce(goalRow()).mockResolvedValueOnce({ rows: [sampleEntry] });
+      mockHook.mockImplementationOnce(() => {
+        throw new Error('boom');
+      });
+      const res = await request(app).post('/api/progress').send(body);
+      expect(res.status).toBe(201);
+    });
+
+    it('answers without waiting for a hook that never settles', async () => {
+      mockQuery.mockResolvedValueOnce(goalRow()).mockResolvedValueOnce({ rows: [sampleEntry] });
+      mockHook.mockReturnValueOnce(new Promise(() => undefined)); // never settles
+      const res = await request(app).post('/api/progress').send(body);
+      expect(res.status).toBe(201);
+    });
+
+    it.each([
+      ['a goal that is not mine', () => mockQuery.mockResolvedValueOnce({ rows: [] })],
+      ['a goal that is not active', () => mockQuery.mockResolvedValueOnce(goalRow({ status: 'pending' }))],
+      ['a goal deactivated before the insert', () => mockQuery.mockResolvedValueOnce(goalRow()).mockResolvedValueOnce({ rows: [] })],
+    ])('is not called for %s', async (_label, arrange) => {
+      arrange();
+      await request(app).post('/api/progress').send(body);
+      expect(mockHook).not.toHaveBeenCalled();
+    });
+
+    it('is not called for an update or a delete of an entry', async () => {
+      mockQuery.mockResolvedValueOnce({ rows: [sampleEntry] });
+      await request(app).put(`/api/progress/${VALID_UUID}`).send({ value: 9 });
+      mockQuery.mockResolvedValueOnce({ rows: [{ id: VALID_UUID }] });
+      await request(app).delete(`/api/progress/${VALID_UUID}`);
+      expect(mockHook).not.toHaveBeenCalled();
+    });
   });
 
   it('returns 404 when the goal is not mine (inserts nothing)', async () => {

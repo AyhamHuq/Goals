@@ -6,8 +6,11 @@ import { memberOf } from '../middleware/requireAuth';
 import { goalInMyGroup } from '../services/accessService';
 import { canLogInUnit } from '../services/goalTypeService';
 import { metrics } from '../metrics';
+import { logger } from '../logger';
+import { onProgressLogged } from '../services/notifications/progressHook';
 
 const router = Router();
+const log = logger.child({ module: 'progress' });
 
 const createProgressSchema = z.object({
   goal_id: z.guid(),
@@ -93,6 +96,10 @@ router.post(
         return;
       }
       metrics.progressEntries.inc();
+      // Milestones and the lapse pause: fire and forget, a failure never fails the log
+      void (async () => {
+        await onProgressLogged({ userId: me.id, goalId: goal_id, entryId: result.rows[0].id, value });
+      })().catch((err) => log.error({ err, userId: me.id, goalId: goal_id }, 'progress notification hook failed'));
       res.status(201).json(result.rows[0]);
     } catch (err) {
       next(err);

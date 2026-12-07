@@ -23,6 +23,7 @@ const ALLOWED_COLUMNS: Record<string, string[]> = {
   likes: ['created_at', 'user_id', 'group_id'],
   goals: ['id', 'created_at', 'user_id', 'group_id', 'frequency_type', 'goal_type', 'status', 'is_archived'],
   signups: ['created_at', 'email_verified', 'sign_in_method', 'in_a_group'],
+  notifications: ['created_at', 'day', 'user_id', 'group_id', 'notification_type', 'category', 'channel', 'status', 'opened'],
 };
 
 // Strings that exist only in the seeded base tables and must never come out of a view
@@ -30,6 +31,7 @@ const SECRETS = [
   'SecretAlice', 'SecretBob', 'SecretGroup', '#abcdef', 'SecretGoalTitle', 'SecretNote',
   'secret-unit', 'secret.person@example.com', 'Secret Login Name', 'secret-endpoint',
   'secret-p256dh', 'secret-auth-key', 'secret-session-token', 'secret-password-hash',
+  'SecretPushTitle', 'SecretPushBody', '/secret-deep-link',
 ];
 
 const AUTH_ID = 'reporting-test-auth-user';
@@ -108,6 +110,20 @@ beforeAll(async () => {
     [goalId, bobId],
   );
 
+  // A sent, opened milestone push (its payload and the admin who triggered it are secret) and a
+  // queued email; the view shows when, who, what kind and whether it was opened
+  await pool.query(
+    `INSERT INTO notification_log
+       (user_id, notification_type, category, channel, goal_id, sent_by, sent_for, dedupe_key, status, opened_at, payload, sent_at)
+     VALUES
+       ($1, 'milestone', 'milestone', 'push', $3, $2, '2026-04-02', 'milestone:secret:50', 'sent',
+        '2026-04-02T11:00:00Z',
+        '{"title":"SecretPushTitle","body":"SecretPushBody","url":"/secret-deep-link"}', '2026-04-02T10:30:00Z'),
+       ($1, 'weekly_recap', 'recap', 'email', NULL, NULL, '2026-04-05', 'weekly_recap:2026-04-05', 'queued',
+        NULL, NULL, '2026-04-05T22:00:00Z')`,
+    [aliceId, bobId, goalId],
+  );
+
   await ensureReportingRole(PASSWORD);
 });
 
@@ -171,6 +187,22 @@ describe('reporting views', () => {
       }),
     ]);
 
+    const notifications = (await pool.query('SELECT * FROM reporting.notifications ORDER BY created_at')).rows;
+    expect(notifications).toHaveLength(2);
+    expect(notifications[0]).toMatchObject({
+      user_id: aliceId, group_id: groupId, notification_type: 'milestone', category: 'milestone',
+      channel: 'push', status: 'sent', opened: true,
+    });
+    expect(notifications[0].created_at).toEqual(new Date('2026-04-02T10:30:00Z'));
+    // day is the member's local date (sent_for), not the UTC date of sent_at
+    expect((await pool.query('SELECT day::text FROM reporting.notifications ORDER BY created_at')).rows).toEqual([
+      { day: '2026-04-02' },
+      { day: '2026-04-05' },
+    ]);
+    expect(notifications[1]).toMatchObject({
+      notification_type: 'weekly_recap', category: 'recap', channel: 'email', status: 'queued', opened: false,
+    });
+
     const signups = (await pool.query('SELECT * FROM reporting.signups')).rows.filter((r) => r.in_a_group);
     expect(signups).toEqual([
       expect.objectContaining({ email_verified: true, sign_in_method: 'credential', in_a_group: true }),
@@ -222,7 +254,7 @@ describe('the grafana_ro login', () => {
     await client.connect();
     try {
       for (const table of [
-        'users', 'groups', 'goals', 'progress_entries', 'likes', 'daily_completions', 'push_subscriptions',
+        'users', 'groups', 'goals', 'progress_entries', 'likes', 'daily_completions', 'push_subscriptions', 'notification_log',
         'auth_user', 'auth_session', 'auth_account', 'auth_verification', 'schema_migrations',
       ]) {
         await expect(client.query(`SELECT * FROM public.${table}`)).rejects.toThrow(/permission denied/);

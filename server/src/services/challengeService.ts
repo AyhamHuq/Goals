@@ -1,5 +1,6 @@
 import { pool } from '../db/pool';
-import { deliver, eventMessage } from './notifications/dispatcher';
+import { deliver } from './notifications/dispatcher';
+import { composedEvent } from './notifications/events';
 import { addDays, appToday, daysBetween } from './appClock';
 import { adminIdsOf } from './groupAdmins';
 import { averageByUser, groupGoalProgress } from './progressSnapshot';
@@ -107,18 +108,14 @@ export async function createChallenge(
   const challenge = normalize(result.rows[0]);
 
   const usersResult = await pool.query('SELECT id FROM users WHERE group_id = $1', [groupId]);
-  const prize = giftCardName
-    ? `a ${giftCardAmount ? `$${giftCardAmount} ` : ''}${giftCardName} gift card`
-    : 'a gift card';
   for (const user of usersResult.rows) {
     deliver(
       user.id,
-      eventMessage(
-        'challenge_started',
-        `challenge_started:${challenge.id}`,
-        'Gift Card Challenge Started!',
-        `A new challenge has started! Log every day for the next ${durationDays} days for a chance to win ${prize}.`,
-      ),
+      composedEvent('challenge_started', `challenge_started:${challenge.id}`, {
+        durationDays,
+        giftCardName,
+        giftCardAmount,
+      }),
     ).catch((err) => log.error({ err, userId: user.id }, 'notification failed'));
   }
 
@@ -251,12 +248,7 @@ export async function pickWinner(
   const winnerName: string = winner.rows[0].display_name;
   deliver(
     winnerId,
-    eventMessage(
-      'challenge_winner',
-      `challenge_winner:${challengeId}`,
-      'Congratulations! You Won!',
-      "You won the gift card challenge! You'll receive your gift card soon.",
-    ),
+    composedEvent('challenge_winner', `challenge_winner:${challengeId}`, { audience: 'winner' }),
   ).catch((err) => log.error({ err, userId: winnerId }, 'notification failed'));
 
   // The other admins of the group know who to send the gift card to
@@ -264,16 +256,15 @@ export async function pickWinner(
     pool.query('SELECT display_name FROM users WHERE id = $1', [actorId]),
     adminIdsOf(pool, groupId, actorId),
   ]);
-  const by = actor.rows[0]?.display_name ?? 'An admin';
+  const by: string | undefined = actor.rows[0]?.display_name;
   for (const id of admins) {
     deliver(
       id,
-      eventMessage(
-        'challenge_winner',
-        `challenge_winner:${challengeId}:admin`,
-        'Challenge Winner Selected',
-        `${by} picked ${winnerName} as the winner. Don't forget to send the gift card!`,
-      ),
+      composedEvent('challenge_winner', `challenge_winner:${challengeId}:admin`, {
+        audience: 'admin',
+        adminName: by,
+        winnerName,
+      }),
     ).catch((err) => log.error({ err, userId: id }, 'notification failed'));
   }
   return { status: 'ok' };
@@ -301,12 +292,7 @@ export async function transitionExpiredChallenges(): Promise<void> {
     for (const id of admins) {
       deliver(
         id,
-        eventMessage(
-          'challenge_judging',
-          `challenge_judging:${row.id}`,
-          'Challenge Ended!',
-          'The gift card challenge has ended! Time to review the standings and pick a winner.',
-        ),
+        composedEvent('challenge_judging', `challenge_judging:${row.id}`, {}),
       ).catch((err) => log.error({ err, userId: id }, 'notification failed'));
     }
   }

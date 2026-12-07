@@ -82,6 +82,8 @@ export interface EmailContent {
   subject: string;
   html: string;
   text: string;
+  /** The one-click unsubscribe link, sent as List-Unsubscribe headers (sendEmail takes this field as is) */
+  listUnsubscribeUrl?: string;
 }
 
 /** One message for one member, ready for deliver(). */

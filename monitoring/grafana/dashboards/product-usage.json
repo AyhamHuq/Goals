@@ -1,7 +1,7 @@
 {
   "uid": "goals-product-usage",
   "title": "Product usage",
-  "description": "How the app is used across ALL groups: members, activity, sign-ups and goals, from the read-only reporting views of the prod database (ids, timestamps and flags only: no names, emails or goal values). Prod only; follows the time range.",
+  "description": "How the app is used across ALL groups: members, activity, sign-ups, goals and notifications, from the read-only reporting views of the prod database (ids, timestamps and flags only: no names, emails or goal values). Prod only; follows the time range.",
   "tags": [
     "goals",
     "product"
@@ -891,6 +891,132 @@
           "mode": "single",
           "sort": "none"
         }
+      }
+    },
+    {
+      "type": "row",
+      "id": 18,
+      "title": "Notifications",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 31
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "id": 19,
+      "title": "Notifications per day by category",
+      "description": "Pushes and emails the app sent (status sent), per day on the member's own local date, by category. Queued, skipped and failed are in the next panel",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 32
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "goals-postgres"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "goals-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT $__timeGroupAlias(day::timestamp, '1d'), category, COUNT(*) AS value\nFROM reporting.notifications\nWHERE $__timeFilter(day::timestamp) AND status = 'sent'\nGROUP BY 1, 2\nORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 40,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "barchart",
+      "id": 20,
+      "title": "Outcome and opens by category",
+      "description": "Per category in the time range: how many were sent, queued, skipped (over the daily limit, or no device or address) or failed, and how many of the sent ones were opened",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 32
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "goals-postgres"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "goals-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT category,\n  COUNT(*) FILTER (WHERE status = 'sent') AS sent,\n  COUNT(*) FILTER (WHERE status = 'sent' AND opened) AS opened,\n  COUNT(*) FILTER (WHERE status = 'queued') AS queued,\n  COUNT(*) FILTER (WHERE status = 'skipped') AS skipped,\n  COUNT(*) FILTER (WHERE status = 'failed') AS failed\nFROM reporting.notifications\nWHERE $__timeFilter(created_at)\nGROUP BY 1\nORDER BY sent DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "xField": "category",
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        },
+        "showValue": "auto",
+        "stacking": "none",
+        "xTickLabelRotation": 0
       }
     }
   ]

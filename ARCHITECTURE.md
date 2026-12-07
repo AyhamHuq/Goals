@@ -280,7 +280,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 );
 ```
 
-### Reporting schema (`reporting`, migration 016)
+### Reporting schema (`reporting`, migrations 016 and 018)
 
 Read-only views for the monitoring stack's **Product usage** dashboard: site-wide usage across all groups, which the in-app Manage group > Insights (one group at a time) cannot show. They are views over the tables above, owned by the migration's user, so the login that reads them needs no access to any table.
 
@@ -293,6 +293,7 @@ Read-only views for the monitoring stack's **Product usage** dashboard: site-wid
 | `reporting.likes` | `created_at`, `user_id` (who cheered), `group_id` |
 | `reporting.goals` | `id`, `created_at`, `user_id`, `group_id`, `frequency_type`, `goal_type`, `status`, `is_archived` |
 | `reporting.signups` | `created_at`, `email_verified`, `sign_in_method` (`credential` or `google`), `in_a_group` |
+| `reporting.notifications` (018) | `created_at` (when it was sent or queued), `day` (the member's local date, `sent_for`), `user_id`, `group_id`, `notification_type`, `category`, `channel` (`push` or `email`), `status` (`queued`, `sent`, `skipped`, `failed`), `opened` (the member tapped it). One row per `notification_log` row; never its title, body, URL, payload, goal, email address or the admin who sent a nudge |
 
 Events are one row each, not pre-aggregated, so Grafana buckets them by its own time range. "Active member" matches Insights (a progress entry or a closed-out day), counted by when it happened (`created_at`).
 
@@ -480,6 +481,9 @@ POST /api/progress
 Body: { goal_id, value, logged_for (YYYY-MM-DD), note?, logged_unit?, logged_value? }
 → 201 ProgressEntry  (404 unless it is my goal)
 → 409 { error: 'goal_not_active' } when the goal is waiting for approval or was refused (it cannot be logged)
+→ After the entry is saved, and without delaying the response, the progress hook runs (see
+  "Wins, family finishes and the weekly recap" under Personalized notifications): it clears the lapse pause and may send a
+  milestone or "finished early" push. A hook failure is logged and never fails the request.
 → 400 when logged_unit is not the goal's unit and cannot be converted within the type (both units must be approved
   units of the goal's type with a rate)
 
@@ -669,7 +673,7 @@ GET  /api/manage/exports/:id/download        → text/csv for one file, applicat
 
 **Challenges** (`services/challengeService.ts`, every function takes the group). The leader is the admin's call, weighing consistency, goal difficulty and progress; the standings only help. `setLeader` writes `leader_id`/`leader_name`/`leader_set_by`/`leader_set_at` and a `challenge_leader_changes` row in one statement, and members' `active_challenge` carries `leader_set_by_name` and `leader_set_at` ("Layla is leading, picked by Omar for consistency, goal difficulty and progress."). A challenge *needs the admin* when it is judging, or active with no leader 3+ days after it started (`needsAdmin()`); that is the badge's challenge count. Pushes go to the group's admins (`services/groupAdmins.ts`): "Challenge Ended!" when it moves to judging, and who picked the winner (to the *other* admins). `transitionExpiredChallenges` runs at midnight on the group clock.
 
-**Reminders** (`services/reminderService.ts`). Every hour on the group clock `runHourly`: (1) `sendDailyReminders`: members with `push_reminders_enabled`, `reminder_hour` = this hour, a push subscription, and no close-out today get one push (`notification_log` type `reminder_daily`); (2) at 21:00 `sendCloseoutReminders` for groups with `closeout_reminder_enabled`: members with nothing logged or closed out today and no daily reminder in the last 90 minutes (`reminder_closeout`); (3) at 00:00 `transitionExpiredChallenges`. Each push claims its log row first (`ON CONFLICT DO NOTHING RETURNING`) so overlapping runs never send twice. New profiles (`createGroup`, approving a join request) copy `groups.reminder_default_enabled` and `reminder_default_hour`; linking an existing profile leaves its settings alone. Members set their own hour with `PATCH /api/users/:id/preferences { reminder_hour }`.
+**Reminders** (`services/reminderService.ts`, `services/notifications/triggers/`). The reminders are planner triggers on each member's own clock, see [Daily check-in triggers](#daily-check-in-triggers): the daily reminder is the pace check-in (members with `push_reminders_enabled`, at their check-in hour, who have not logged today) and the close-out nudge is streak at risk (groups with `closeout_reminder_enabled`, at `closeout_hour`, streak of 3 or more). Both go through `deliver()`, which claims the `notification_log` row first so overlapping runs never send twice. `runHourly` only moves ended challenges to judging at 00:00. New profiles (`createGroup`, approving a join request) copy `groups.reminder_default_enabled` and `reminder_default_hour`; linking an existing profile leaves its settings alone. Members set their own hour with `PATCH /api/users/:id/preferences { reminder_hour }`.
 **Export** (`services/exportService.ts`). Four CSVs: activity log, goals, weekly summary (per member per Monday-week: entries, days logged, days closed out) and challenges (with leader changes). CSVs start with a UTF-8 BOM and prefix text a spreadsheet would run as a formula (`= + - @`, tab, CR) with an apostrophe. `group_exports` stores only the settings (files, label, pinned dates), so a re-download covers the same days; several files come back as one zip (`fflate`). "Month" is the last full month.
 
 **Client** (`components/manage/`). `sections.ts` is the one list of sections that drives the desktop tab row (`ManageTabs`, amber count chips), the phone hub (`ManageHub`: "Needs you", "<Month> at a glance", the section list) and the routes: `/members` (phone admin: the hub; desktop admin: redirects to `/members/insights`; anyone else: `MembersReadOnly`), `/members/:section` (`insights`, `people`, `types`, `challenges`, `reminders`, `export`; non-admins and unknown sections go back to `/members`; the old `?tab=types` redirects) and `/members/types/:kind/:id` (the phone goal type review, unchanged). `hooks/useManage.ts` + `api/manage.ts`: every query key starts with `['manage', …]` and `useInvalidateGroup` refreshes it; `useManageCounts` (join requests + goal types and units + a challenge needing the admin) feeds the side nav badge, the profile sheet's **Manage group** card, the tab chips and the hub. **View** on a member opens `MemberGoalsSheet` (their goals this month, read-only). `NotificationSettings` is **My notifications** (opened from the "My reminders" entry in the side nav and profile sheet): smart timing, quiet hours, the daily limit, what to send and where, and **This phone**. See "Personalized notifications" for its parts. A **Reminders** switch pauses check-ins without touching **This phone**, so turning reminders off does not unsubscribe the device from nudges, challenges and join requests. **Manage group → Reminders** (`reminders/RemindersSection.tsx`) shows the last 7 days of check-ins, the defaults for new members and the group switches next to the member list.
@@ -783,7 +787,7 @@ Over the limit the API answers `429 { error }` with draft-7 `RateLimit` headers.
 - `GET /api/auth-config` then returns `quickLogin: true`, the `@demo.local` accounts and the shared password, and `AuthScreen` shows a **Try as…** avatar row that calls the normal `signIn.email`. There is still exactly one authorization path.
 
 **Email (optional).** Forgot-password and email verification through [Resend](https://resend.com), off unless both `RESEND_API_KEY` and `EMAIL_FROM` are set (`config.emailEnabled`).
-- `services/emailService.ts`: `sendEmail({ to, subject, html, text })` posts to `https://api.resend.com/emails` with Node's global `fetch` (no SDK). When email is not configured it only logs the recipient and subject (and the text body when `NODE_ENV=development`, so reset links can be clicked from the console). It never throws: API errors and network failures are logged so a failed email cannot fail a request. `services/emailTemplates.ts` holds the branded "Reset your password" and "Verify your email" templates (HTML + text, colors from `client/src/theme/tokens.ts`).
+- `services/emailService.ts`: `sendEmail({ to, subject, html, text, listUnsubscribeUrl? })` posts to `https://api.resend.com/emails` with Node's global `fetch` (no SDK). When email is not configured it only logs the recipient and subject (and the text body when `NODE_ENV=development`, so reset links can be clicked from the console). It never throws: API errors and network failures are logged so a failed email cannot fail a request. `services/emailTemplates.ts` holds the branded "Reset your password" and "Verify your email" templates (HTML + text, colors from `client/src/theme/tokens.ts`).
 - `auth/auth.ts` wires Better Auth: `emailAndPassword.sendResetPassword` (token lifetime `resetPasswordTokenExpiresIn` = 1 hour), `emailVerification.sendVerificationEmail` with `sendOnSignUp: config.emailEnabled`, and `requireEmailVerification: false` so nobody is ever locked out. Both callbacks call `void sendEmail(...)` without awaiting it: Better Auth only runs the reset callback when the account exists, so waiting on the Resend round trip would make "account exists" measurably slower and leak it.
 - **Reset flow.** `AuthScreen` → **Forgot password?** → `ForgotPasswordScreen`. With `passwordReset: true` it calls `authClient.requestPasswordReset({ email, redirectTo: '/reset-password' })` (Better Auth `POST /api/auth/request-password-reset`) and always answers "If an account exists, we've emailed a link", whether or not the address is known (it also treats server errors other than rate limiting as success). With `passwordReset: false` it says to ask the group admin for a new claim link (the previous fallback). The emailed link is `<BETTER_AUTH_URL>/api/auth/reset-password/<token>?callbackURL=%2Freset-password`, which Better Auth validates and redirects to `/reset-password?token=…` (or `?error=INVALID_TOKEN`). `ResetPasswordPage` (`/reset-password`, lazy, works signed out) asks for a new password twice (min 8 characters), calls `authClient.resetPassword({ newPassword, token })`, then returns to `/` with a "Password updated" notice (passed as router state to `AuthScreen`). Invalid or expired links show an explanation and a way back to sign-in.
 - Google-only users never need a reset. Without email configured, re-issuing a claim link remains the way to recover a login.
@@ -924,9 +928,9 @@ Because the server POSTs to whatever endpoint a browser registered, `isAllowedPu
 
 ### Reminders (`server/src/services/reminderService.ts`)
 
-`runHourly(now)` runs from `node-cron` every hour at `:00` on the group clock (`server/src/index.ts`). It sends each member's daily reminder, the optional 9 PM close-out nudge and, at midnight, ends challenges that ran out. The rules are described under [Manage group](#manage-group-the-admin-panel). In short, `sendDailyReminders` picks members with `push_reminders_enabled`, a `reminder_hour` matching the hour, a push subscription and no close-out today. Each send first claims its `notification_log` row, so overlapping runs never send twice.
+`runHourly(now)` runs from `node-cron` every hour at `:00` on the group clock (`server/src/index.ts`). Since the check-in triggers shipped, its only job is to move challenges that ran out to judging at midnight. The daily reminder (`sendDailyReminders`) and the 9 PM close-out nudge (`sendCloseoutReminders`) are retired: they are the planner's pace check-in and streak-at-risk triggers, which go through `deliver()` like every other message. The file still exports `CLOSEOUT_HOUR` (21), the default close-out hour that `GET /api/manage/settings` reports until it reads `groups.closeout_hour`.
 
-A second job, `runPlanner(now)`, runs every 15 minutes (`*/15 * * * *`, no zone: each member's own clock decides what is due). It drives the scheduled triggers described under [Personalized notifications](#personalized-notifications); with no triggers registered yet it does nothing. The hourly job above is unchanged and moves onto triggers in a later stage.
+A second job, `runPlanner(now)`, runs every 15 minutes (`*/15 * * * *`, no zone: each member's own clock decides what is due). It drives the scheduled triggers described under [Personalized notifications](#personalized-notifications), including the daily check-ins.
 
 ### User Preferences API
 
@@ -949,7 +953,7 @@ Members mark a day as done ("Close out") via `POST /api/daily-completions` (see 
 
 Every message names one goal, the exact amount, and what it changes ("Reading: 12 pages keeps you on pace"). It arrives at the member's usual time, never in their quiet hours, and within their daily limit. The design is the "Personalized notifications" and "When people drift" sections of the redesign canvas.
 
-This is being built in stages. Migration 017, the shared types and the dispatcher are in place; the event pushes (like, nudge, join request, goal type decisions, challenges) already go through `deliver()`. Parts marked *(planned)* below are the agreed contract and are not live yet. Each stage updates its part of this section.
+This is being built in stages. Migration 017, the shared types and the dispatcher are in place; the event pushes (like, nudge, join request, goal type decisions, challenges) already go through `deliver()`, with their words from the composer (`events.ts`). Parts marked *(planned)* below are the agreed contract and are not live yet. Each stage updates its part of this section.
 
 ### Pipeline (`server/src/services/notifications/`)
 
@@ -963,9 +967,12 @@ event hook (log, like, nudge...) ┴→ facts → composer(kind, facts) → Mess
 | `types.ts` | Shared shapes: `Category`, `NotificationKind`, `Message`, `PushPayload`, `DeliveryResult`, `GoalFacts`, `PlannerUser` and `Trigger`. |
 | `categories.ts` | The category list, `DEFAULT_CHANNELS`, `KIND_CATEGORY`, `effectiveChannels(overrides)`, `parseChannelOverrides(raw)` and `countsTowardCap`. |
 | `dispatcher.ts` | `deliver(userId, msg)` sends one message to one member and answers a `DeliveryResult`. In order: (1) `skipped_pref` if the category or channel is off, or a `pace` message while reminders are paused or `push_reminders_enabled` is off (nothing is recorded); (2) push only, in the member's quiet hours (their own zone, a window may wrap midnight) insert a `queued` row with `deliver_after` = the end of quiet hours and answer `queued`; (3) push in a capped category (everything but `group`) at `daily_cap` sent today (member's local day): insert a `skipped` row, so the recap can mention a like later, and answer `skipped_cap`; (4) claim `(user_id, dedupe_key)` with `ON CONFLICT DO NOTHING`, no row back is `duplicate`; (5) send: push through `pushService.sendPushPayload`, or email to `auth_user.email` (`no_target` without an address or device); (6) set the row `sent`, `failed` or, with no target, `skipped`. Every outcome adds to `goals_notifications_total`. Every push row stores its `payload` (what a snooze copies). `flushQueue(now)` sends the `queued` rows that are due through the same send path: it claims a batch in one statement (`FOR UPDATE SKIP LOCKED`), so overlapping runs cannot send a row twice, and re-checks the member's switches and daily limit (a snooze skips the limit). `eventMessage(...)` builds the `Message` for an event push. The planner calls `flushQueue` at the end of every run. |
+| `events.ts` | `composedEvent(kind, dedupeKey, input, extra?)` builds the `Message` of an event push: `compose(kind, input)` for the title, body and deep link, `eventMessage` for the key. The call sites (likes, join requests, goal type decisions, challenges, nudges) use it, so every push has the composer's words. |
+| `emails.ts` | `recapEmail`, `lapseEmail` (`d7`, `d14`) and `planningEmail` return `{ subject, html, text, listUnsubscribeUrl }`: a centered 560px card (app name, headline, subline, stats, one row per goal with a slim bar, a best-day callout, the family list, one button) in table-based HTML with inline styles, every member-supplied string escaped, plus a plain-text twin. The footer says why you got it ("You get this because Weekly recap is on") and links **Turn off this email** (the unsubscribe link) and **Change what you get** (`/?notifications=1`). Plain, direct, no exclamation marks. |
+| `unsubscribe.ts` | `signUnsubscribe(userId, category)`, `verifyUnsubscribe(token)` and `unsubscribeUrl`. A token is `base64url("<userId>.<category>")` + `.` + `base64url(HMAC-SHA256)`, keyed with `UNSUBSCRIBE_SECRET` or else `BETTER_AUTH_SECRET`, compared in constant time, and only the categories of My notifications are accepted (never `group`). It has no expiry, so an old email's link keeps working. `sendEmail` sends it as the `List-Unsubscribe` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click` headers (from `EmailContent.listUnsubscribeUrl`), so mail apps show their own Unsubscribe button. |
 | `triggers/index.ts` | The planner's list of `Trigger`s. Each trigger has its own file in `triggers/`. |
 | `planner.ts` | `runPlanner(now)`, run every 15 minutes from `index.ts` (`*/15 * * * *`, wrapped in `trackCronRun('notifications')`). One query loads every member with a group; each becomes a `PlannerUser` on their own clock (`users.timezone`, else `APP_TIMEZONE`). Every trigger in `triggers/index.ts` whose `due(user, now)` is true is built and each returned `Message` goes to `deliver()`. A failing trigger or delivery is logged (`module: notifications`) and the rest carry on; only failing to load the members fails the run. Every run ends with `flushQueue(now)`, which sends the queued rows whose `deliver_after` has passed (quiet hours that ended, snoozes); it runs even when the triggers failed, and a flush failure is only logged. |
-| `pace.ts`, `facts.ts`, `composer.ts`, `usualHour.ts` | The building blocks the triggers use; see [Facts and the composer](#facts-and-the-composer). `pace.ts` is the server port of the client's pace math, built on `calcProgress`. `facts.ts` builds `GoalFacts`. `composer.ts` holds pure templates `compose(kind, input) → {title, body, url, tag?, actions?}` in one voice. `usualHour.ts` learns `usual_log_hour` (the nightly trigger that calls it is *(planned)*). |
+| `pace.ts`, `facts.ts`, `composer.ts`, `usualHour.ts` | The building blocks the triggers use; see [Facts and the composer](#facts-and-the-composer). `pace.ts` is the server port of the client's pace math, built on `calcProgress`. `facts.ts` builds `GoalFacts`. `composer.ts` holds pure templates `compose(kind, input) → {title, body, url, tag?, actions?}` in one voice. `usualHour.ts` learns `usual_log_hour` (the nightly trigger `usualHourNightly` writes it, see [Daily check-in triggers](#daily-check-in-triggers)). |
 
 ### Facts and the composer
 
@@ -973,7 +980,7 @@ All of these are pure except `facts.ts` and `usualHour.ts`, which read the datab
 
 - **`pace.ts`** (`PaceGoal`, `buildPaceGoal`): `paceStatus`, `paceDeltaText`, `goalFigures`, `monthlyTarget`, `projectFinish` and `quickAmounts` are ports of `client/src/utils/pace.ts`, and `__tests__/pace.test.ts` carries over the client's test cases so the two cannot drift. The server-only helpers are `paceDelta` (ahead positive, in the goal's unit and direction), `neededToday` (the gap to pace rounded up, 0 when on pace), `requiredPerDay` (what is left over the days left, today included), `daysElapsedIn` and `daysInPeriod`.
 - **`facts.ts`**: `goalFacts(userId, localDate)` returns a `GoalFacts` for each active, unarchived goal of the month, with `percentage`, `paceDelta`, `neededToday`, `daysLeft`, `requiredPerDay` and `paceGapPct` (points of the month's target behind pace, comparable across goal types). `pickFocusGoal(facts)` returns the goal furthest behind relative to its target among goals with `neededToday > 0`, or `null` when everything is on pace; a daily goal with nothing logged yet today counts as needing today's target. `streakFacts(userId, date)` wraps `getUserStreak`. `loggedToday(userId, localDate, timeZone)` is true for any entry created on that date on the member's clock, or a close-out. `familyFinishes(groupId, localDate, excludeUserId)` lists the members whose goal crossed 100% with an entry on `localDate`; callers only ever say who finished.
-- **`usualHour.ts`**: `computeUsualLogHours(now)` takes each member's most common `created_at` hour over the last 28 days on their own clock (`users.timezone`, else `APP_TIMEZONE`), needs 5 entries, breaks ties toward the earlier hour, and writes `users.usual_log_hour` (NULL below 5 entries).
+- **`usualHour.ts`**: `computeUsualLogHours(now)` takes each member's most common `created_at` hour over the last 28 days on their own clock (`users.timezone`, else `APP_TIMEZONE`), needs 5 entries, breaks ties toward the earlier hour, and writes `users.usual_log_hour` (NULL below 5 entries). `computeUsualLogHours` does everyone in one pass; the nightly trigger uses a per-member version of the same rule (`usualLogHourFor`).
 - **`composer.ts`**: `compose(kind, input)` returns `{ title, body, url, tag?, actions? }` and the trigger adds the dedupe key, category and channel. Numbers are whole when whole and one decimal otherwise, units agree with the number ("1 page", "12 pages"), and a goal is named by its category ("Reading"), else its title. The email kinds (`lapse_d7`, `lapse_d14`, `planning_email`, `weekly_recap`) are composed by the email templates, not here.
 
 | Kind | Input | Example title |
@@ -991,6 +998,55 @@ All of these are pure except `facts.ts` and `usualHour.ts`, which read the datab
 | `join_request`, `goal_type_proposal`, `goal_type_decision` | requester and group; proposer, type and unit; approved or not, with the admin's note | New join request |
 | `challenge_started`, `challenge_winner`, `challenge_judging` | duration and prize; audience `winner` or `admin`; none | Gift card challenge started |
 | `test` | none | Notifications are on |
+
+### Daily check-in triggers
+
+Three triggers in `notifications/triggers/` replace the old hourly reminders. Each runs on every 15-minute planner run and compares the member's own `localHour`; `deliver()`'s dedupe key makes the up-to-four runs in an hour send once.
+
+| Trigger (`name`) | Due when | Sends |
+|---|---|---|
+| `usualHourNightly` (`usual_hour_nightly`) | `localHour === 3` | Nothing. Sets `users.usual_log_hour` to the member's most common log hour over the last 28 days (their clock, at least 5 entries, ties to the earlier hour, else NULL). It computes for the one member rather than calling `computeUsualLogHours` for everyone on each of the four runs, because members reach 03:00 at different instants; the `UPDATE` only writes on a change, so repeating is harmless. |
+| `paceCheckin` (`pace_checkin`) | `localHour` equals the check-in hour, `push_reminders_enabled` and not `reminders_paused_at`. The check-in hour is `smart_timing ? (usual_log_hour ?? reminder_hour) : reminder_hour`. | One push naming `pickFocusGoal(goalFacts(...))`, dedupe key `pace_checkin:<local date>`, category `pace`. Nothing when: the member logged today (`loggedToday`, their clock); they are lapsing (`daysQuiet >= LAPSE_AFTER_DAYS`, which the lapse journey owns); no goal needs anything today (this includes a member with no goals); or the **back-off** applies: the last 5 `pace_checkin` rows with `status = 'sent'` (snoozed copies left out) all have `opened_at IS NULL` and one was sent for yesterday's local date, so check-ins go out every other day until one is opened. |
+| `streakAtRisk` (`streak_at_risk`) | The group's `closeout_reminder_enabled` is on, `localHour === groups.closeout_hour` (default 21), `push_reminders_enabled` and not paused. | One push, dedupe key `streak_at_risk:<local date>`, category `streak`, when the streak (`streakFacts`, group clock) is at least 3 and nothing was logged today. `due()` is synchronous and only sees the member, so it answers from a per-group cache of the two settings (reloaded after 5 minutes, so an admin's change lands within a few minutes) and says yes while the group is not cached; `build()` loads the row and checks the hour. |
+
+Goal months, the quiet-day count and the streak day use the group clock (`appToday(now)`); "logged today", the due hour and the dedupe keys use the member's.
+
+### Lapse and planning journeys
+
+Two planner triggers (`triggers/lapseJourney.ts`, `triggers/planningJourney.ts`, helpers and SQL in `triggers/journeyQueries.ts`) that run before the pace check-in. Dates (the month, "the 3rd", quiet days) are on the group's clock, like `period_key`; the hour is the member's own (`PlannerUser.localHour`). Each step uses a window of days rather than one day (`>=`, not `==`), so a member whose hour was missed (server down, a push held by the daily limit) still gets it on a later run; the dedupe key keeps it to once. Only the latest step of a lapse is built, so an earlier step never follows a later one.
+
+**Lapse journey** (`welcome_back`). Quiet days = whole days since `lastActiveDate` (last log or close-out); a member who never logged is not a lapse (that is the planning journey). It runs at the member's check-in hour (`smart_timing ? (usual_log_hour ?? reminder_hour) : reminder_hour`) and is skipped once `reminders_paused_at` is set.
+
+| Quiet days | Message | Notes |
+|---|---|---|
+| 3-6 | push `lapse_d3` "Pick up where you left off" | names the smallest log (half a day's pace) on the focus goal, else the first goal that has one; the pace check-in stops from day 3 |
+| 7-13 | email `lapse_d7` (`lapseEmail({ step: 'd7', ... })`) | carries `smallStep` ("6 pages") when a goal has one; the Message's title is the subject and its body the email's first line |
+| 14 and up | email `lapse_d14`, then `users.reminders_paused_at = now()` | the pause is set in `build()` before `deliver()` (it can't see the outcome), only while still NULL; so a failed day-14 email is not retried and a member who turned the email off is paused anyway. Any log clears it (`routes/progress.ts`) |
+
+**Planning journey** (`planning`). Pushes go out at 19:00 member-local (`PUSH_HOUR`), the email at 10:00 (`EMAIL_HOUR`). "Has goals" counts goals of the period that are active or pending approval and not archived. A member whose reminders are paused gets none of it.
+
+| Message | When | Who |
+|---|---|---|
+| push `planning_joined` step 1 | 1-2 days after joining (member-local dates from `users.created_at`) | no goals this month |
+| push `planning_joined` step 3 | 3-6 days after joining | no goals this month |
+| push `planning_month_end` | 1-3 days before the month ends | has goals this month (says how many are on track) |
+| push `planning_no_goals` | the 3rd to the 6th | no goals this month, goals last month (names them); skipped on an evening the joined step goes out |
+| email `planning_email` | the 7th to the 9th | no goals this month, goals last month (needs them to say last month's result and suggest goals) |
+
+### Wins, family finishes and the weekly recap
+
+**Progress hook** (`progressHook.ts`, called from `POST /api/progress` after the insert, fire and forget: a failure is logged as `progress notification hook failed` and the request still answers 201). Only a new entry triggers it, not an edit or a delete.
+
+1. Any log, even a correction, runs `UPDATE users SET reminders_paused_at = NULL WHERE id = $1 AND reminders_paused_at IS NOT NULL`: the pause the lapse journey sets at day 14 ends, so check-ins resume.
+2. A log of more than zero looks at the goal (the member's own, active, unarchived, and in the current month on the group clock; a backfill into an earlier month earns nothing). Its percentage before the entry (the same sum or latest reading, without that entry, as of today) and after it are worked out with `calcProgress`. The highest of 50, 80 and 100 that the log crossed is sent, one message at most, through `deliver()` to the member's `milestone` category:
+   - 50 or 80: `milestone`, dedupe `milestone:<goalId>:<50|80>`.
+   - 100 with days left in the month: `finished_early` (offers a stretch goal), dedupe `finished_early:<goalId>`, instead of the 100 milestone. It is in the `planning` category.
+   - 100 on the last day of the month: `milestone`, dedupe `milestone:<goalId>:100`.
+3. A correction (0 or negative) never sends. An entry dated in the future adds nothing to today's figure, so it never sends. Because the dedupe key is per goal, logging a threshold away and back sends nothing twice. `sentFor` is the member's local date.
+
+**Family finishes** (`triggers/familyFinishes.ts`): due in the 19:00 hour of the member's clock. It needs `groups.share_finishes_enabled`, then `familyFinishes(groupId, appToday(now), userId)` from `facts.ts`; nobody finished means no message. One push per member per day (`family_finishes:<local date>`, category `family`) naming only who finished, plus the member's own focus goal when one is behind. Never who has not.
+
+**Weekly recap** (`triggers/weeklyRecap.ts`, reads in `triggers/recapQueries.ts`): due on the member's Sunday in the 18:00 hour of their clock, an email (`weekly_recap`, category `recap`, dedupe `weekly_recap:<Sunday>`) built with `recapEmail(...)` over Monday to Sunday: `daysLogged` (days with an entry or a close-out), `streak`, the month's `goals`, a `bestDay` when one day clearly had the most logs (at least two, no tie), and `family` sentences (who finished a goal this week, who cheered the member on). It is skipped, before the heavier reads, when `groups.weekly_recap_enabled` is off, the member's recap email switch is off, the member is paused by the lapse journey, this Sunday's key already exists in `notification_log`, or the member logged nothing that week (a quiet week gets the welcome-back journey, not a tally). The planner runs it up to four times in the hour; the dedupe key makes it send once.
 
 ### Categories
 
@@ -1015,8 +1071,10 @@ A member chooses Push and/or Email per category in My notifications. Their choic
 |---|---|
 | Once a day | `<kind>:<YYYY-MM-DD>`, e.g. `pace_checkin:2026-12-06` (old rows: `reminder_daily:…`, `nudge:…`) |
 | Milestone | `milestone:<goalId>:<50\|80\|100>` |
-| Lapse journey step | `lapse:<first quiet day>:d3\|d7\|d14` |
-| Planning journey step | `planning:<YYYY-MM>:joined1\|joined3\|month_end\|no_goals\|email` |
+| Finished early | `finished_early:<goalId>` |
+| Family finishes | `family_finishes:<YYYY-MM-DD>` (the once-a-day pattern) |
+| Lapse journey step | `lapse:<first quiet day>:d3\|d7\|d14`, e.g. `lapse:2026-12-08:d3` (first quiet day = last active day + 1, so a new lapse after the next log gets new keys) |
+| Planning journey step | `planning:<YYYY-MM>:joined1\|joined3\|month_end\|no_goals\|email`, e.g. `planning:2026-12:no_goals` (the month is the group-clock `period_key`) |
 | Weekly recap | `weekly_recap:<Sunday's date>` |
 | Like | `like:<goalId>:<likerId>:<date>` |
 
@@ -1071,7 +1129,12 @@ POST /api/notifications/:nid/snooze     Body: { hour?: 0-23 } (default: an hour 
                                         time my clock reads it; 404 not mine, 409 not a push or already sent)
 POST /api/notifications/test            → 200 { outcome: DeliveryOutcome }   (10 per 15 minutes)
 
-[planned] GET|POST /api/notifications/unsubscribe?token=<hmac(userId, category)>   (no session; turns that category's email off)
+GET  /api/notifications/unsubscribe?token=<token>   (no session; a small confirm page with a POST button. Changes nothing:
+                                        mail apps and link scanners prefetch links. 400 page for a bad token)
+POST /api/notifications/unsubscribe?token=<token>   (no session; RFC 8058 one-click, body List-Unsubscribe=One-Click, also the
+                                        confirm page's button. Sets that category's `email` off in users.notification_channels,
+                                        leaving its push switch and every other category alone. 200 page; 400 for a bad token;
+                                        30 per 15 minutes per address)
 
 ```
 
@@ -1211,7 +1274,7 @@ Adding a log line: `const log = logger.child({ module: 'name' })`, then `log.err
 | Logs | Warnings and errors per service, the server error stream, a `requestId` box that finds a request across nginx, server and client reports, nginx 5xx |
 | Client errors | Reports by kind, top messages and pages, the latest reports (path, kind, message, requestId, memberId) |
 | Host & containers | Host CPU, memory, disk, load; memory, CPU and network per container; uptime probe status, duration and certificate expiry |
-| Product usage | Site-wide, across all groups, from the `reporting` views over the time range: members, active members, groups, goals created, entries, sign-ups, push opt-in; daily active members, entries / completions / cheers, sign-ups and goals per day; members by group (id only), last-active buckets, claimed vs unclaimed profiles |
+| Product usage | Site-wide, across all groups, from the `reporting` views over the time range: members, active members, groups, goals created, entries, sign-ups, push opt-in; daily active members, entries / completions / cheers, sign-ups and goals per day; members by group (id only), last-active buckets, claimed vs unclaimed profiles; notifications sent per day by category, and outcome and opens by category (`reporting.notifications`) |
 
 **Alert rules** (group `Goals prod`, evaluated every minute, email to `ALERT_EMAIL`; only `env="prod"` series, host rules apply to the shared server):
 

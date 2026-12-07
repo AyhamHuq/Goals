@@ -125,8 +125,8 @@ describe('POST /api/likes', () => {
         channel: 'push',
         dedupeKey: `like:${GOAL_ID}:${ME_ID}:${DATE}`,
         goalId: GOAL_ID,
-        title: expect.stringContaining('Bob'),
-        body: expect.stringContaining('Alice'),
+        title: 'Bob liked your progress',
+        body: expect.stringContaining('Running'),
       }),
     );
   });

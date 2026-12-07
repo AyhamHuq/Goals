@@ -9,6 +9,8 @@ export interface EmailMessage {
   subject: string;
   html: string;
   text: string;
+  /** A one-click unsubscribe link (RFC 8058): sent as List-Unsubscribe headers, so mail apps show an Unsubscribe button */
+  listUnsubscribeUrl?: string;
 }
 
 const RESEND_URL = 'https://api.resend.com/emails';
@@ -30,7 +32,7 @@ export function maskEmail(address: string): string {
  * never end up in production logs.
  * It never throws: a failed email must not fail the request that triggered it.
  */
-export async function sendEmail({ to, subject, html, text }: EmailMessage): Promise<void> {
+export async function sendEmail({ to, subject, html, text, listUnsubscribeUrl }: EmailMessage): Promise<void> {
   if (!config.emailEnabled) {
     log.info({ subject, to: maskEmail(to) }, 'email not configured, skipping');
     if (config.nodeEnv === 'development') log.info({ text }, 'email body');
@@ -45,7 +47,21 @@ export async function sendEmail({ to, subject, html, text }: EmailMessage): Prom
         Authorization: `Bearer ${config.resendApiKey}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ from: config.emailFrom, to: [to], subject, html, text }),
+      body: JSON.stringify({
+        from: config.emailFrom,
+        to: [to],
+        subject,
+        html,
+        text,
+        ...(listUnsubscribeUrl
+          ? {
+              headers: {
+                'List-Unsubscribe': `<${listUnsubscribeUrl}>`,
+                'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+              },
+            }
+          : {}),
+      }),
     });
     if (!res.ok) {
       const detail = await res.text().catch(() => '');

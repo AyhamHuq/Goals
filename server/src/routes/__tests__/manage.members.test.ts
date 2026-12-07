@@ -182,7 +182,8 @@ describe('POST /api/manage/members/:id/nudge', () => {
       kind: 'nudge',
       channel: 'push',
       sentBy: ME_ID,
-      body: expect.stringContaining('Omar is cheering you on'),
+      title: 'Omar is cheering you on',
+      body: 'One small log today is plenty.',
     });
     expect(msg.dedupeKey).toBe(`nudge:${msg.sentFor}`);
     expect(calls(/INSERT INTO notification_log/)).toHaveLength(0); // the claim lives in deliver()

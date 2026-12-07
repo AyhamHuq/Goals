@@ -1,12 +1,13 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { pool } from '../../db/pool';
 import { memberOf } from '../../middleware/requireAuth';
+import { manageLimiter } from '../../middleware/rateLimit';
 
 const router = Router();
 
 // GET /api/manage/notifications/stats: how the group's "on pace" check-ins did over the last 7 days.
 // "Led to a log" means the member logged progress on any of their goals within 2 hours of the push.
-router.get('/notifications/stats', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/notifications/stats', manageLimiter, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { rows } = await pool.query(
       `SELECT COUNT(*) AS sent,

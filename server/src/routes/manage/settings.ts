@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { pool } from '../../db/pool';
 import { validate } from '../../middleware/validate';
 import { memberOf } from '../../middleware/requireAuth';
+import { manageLimiter } from '../../middleware/rateLimit';
 
 const router = Router();
 
@@ -46,7 +47,7 @@ const WRITABLE = [
 ] as const;
 
 // GET /api/manage/settings — the group's reminder and notification defaults
-router.get('/settings', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/settings', manageLimiter, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { rows } = await pool.query(`SELECT ${COLUMNS.join(', ')} FROM groups WHERE id = $1`, [memberOf(req).group_id]);
     if (rows.length === 0) {
@@ -62,6 +63,7 @@ router.get('/settings', async (req: Request, res: Response, next: NextFunction):
 // PATCH /api/manage/settings — the defaults only affect members who join afterwards; the group switches apply at once
 router.patch(
   '/settings',
+  manageLimiter,
   validate(settingsSchema),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {

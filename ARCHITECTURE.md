@@ -757,6 +757,7 @@ Re-claiming a profile deliberately replaces its `auth_user_id`; it doubles as th
 | `POST /api/claims/:token` | 10 per 15 minutes (slows guessing of claim links) |
 | `GET /api/groups/lookup/:code`, `POST /api/groups/join` | 20 per 15 minutes, shared (slows guessing of invite codes) |
 | `GET /api/health` | 30 per minute (open, so keyed by client IP; the uptime probe uses about 4) |
+| `GET`/`PATCH /api/manage/settings`, `GET /api/manage/notifications/stats` | 60 per minute, shared (admin panel) |
 
 Over the limit the API answers `429 { error }` with draft-7 `RateLimit` headers. The limiters are skipped under `NODE_ENV=test` except in their own tests.
 

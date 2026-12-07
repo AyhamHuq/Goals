@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { pool } from '../db/pool';
 import { validate } from '../middleware/validate';
 import { requireMember, memberOf } from '../middleware/requireAuth';
-import { createRateLimiter } from '../middleware/rateLimit';
+import { createRateLimiter, notificationsLimiter } from '../middleware/rateLimit';
 import { isUuid } from '../services/accessService';
 import { appToday, isValidTimeZone, nextLocalHour } from '../services/appClock';
 import { deliver, zoneOf } from '../services/notifications/dispatcher';
@@ -153,7 +153,7 @@ async function readPreferences(userId: string) {
 }
 
 // GET /api/notifications/preferences — my switches, times and per-category channels
-router.get('/preferences', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/preferences', notificationsLimiter, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const preferences = await readPreferences(memberOf(req).id);
     if (!preferences) {
@@ -169,6 +169,7 @@ router.get('/preferences', async (req: Request, res: Response, next: NextFunctio
 // PATCH /api/notifications/preferences — change any of them; `channels` merges into my overrides
 router.patch(
   '/preferences',
+  notificationsLimiter,
   validate(preferencesSchema),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
@@ -211,7 +212,7 @@ router.patch(
 );
 
 // POST /api/notifications/:nid/opened — a tap on a notification of mine; the first one counts
-router.post('/:nid/opened', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.post('/:nid/opened', notificationsLimiter, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { nid } = req.params;
     if (!isUuid(nid)) {
@@ -240,6 +241,7 @@ const snoozeSchema = optionalBody(z.object({ hour: hour.optional() }));
 // clock, or in an hour. Snoozing again before it goes out moves it.
 router.post(
   '/:nid/snooze',
+  notificationsLimiter,
   validate(snoozeSchema),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {

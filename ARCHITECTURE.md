@@ -1019,7 +1019,7 @@ POST /api/goals/carry-over              Body: { goals: [{ from_goal_id, target_v
 
 ### Time zones
 
-Each member's notifications run on their own clock: `users.timezone`, or `APP_TIMEZONE` while it is unset. "Logged today" for a trigger means a `progress_entries.created_at` (or a close-out) on the member's local date. Goal months (`period_key`), the streak day and the dashboard's "today" stay on `APP_TIMEZONE`, so a notification never quotes a number the app doesn't show.
+Each member's notifications run on their own clock: `users.timezone`, or `APP_TIMEZONE` while it is unset. `appClock.ts` takes an optional zone: `appToday(now, tz)` and `appHour(now, tz)`. It also has `isValidTimeZone(tz)`, and `nextLocalHour(now, tz, hour)` for the next time that zone's clock reads `hour`:00, such as when quiet hours end; it handles :30/:45 offsets and DST. "Logged today" for a trigger means a `progress_entries.created_at` (or a close-out) on the member's local date. Goal months (`period_key`), the streak day and the dashboard's "today" stay on `APP_TIMEZONE`, so a notification never quotes a number the app doesn't show.
 
 ### Group defaults
 

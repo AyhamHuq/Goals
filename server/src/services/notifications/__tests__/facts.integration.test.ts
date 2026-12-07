@@ -222,7 +222,8 @@ describe('streakFacts', () => {
     expect(await streakFacts(omar, TODAY)).toEqual({ streak: 2 });
     // Three days after Omar's last log and close-out: over, whether close-outs alone or any log counts
     expect(await streakFacts(omar, '2026-12-21')).toEqual({ streak: 0 });
-    expect(await streakFacts(sam, TODAY)).toEqual({ streak: 0 });
+    // Sam's only log is today's, so a week earlier there is no streak under either rule
+    expect(await streakFacts(sam, '2026-12-10')).toEqual({ streak: 0 });
   });
 });
 

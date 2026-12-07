@@ -95,6 +95,10 @@ export default function PersonalDashboard() {
   // A notification's "Log 12 pages" link: /dashboard?log=<goalId>&amount=<n>
   const deepLinkLog = <DeepLinkLog goals={goals} loaded={!!data} />;
 
+  // DeepLinkLog strips ?log= as it opens the sheet, but the visit still came from that link
+  const [fromLogLink, setFromLogLink] = useState(() => searchParams.has('log'));
+  if (searchParams.has('log') && !fromLogLink) setFromLogLink(true);
+
   // The two screens that can come before Today. A notification deep link (?log=) or an open
   // goal is the point of the visit, so neither screen gets in its way.
   const screenContext = {
@@ -103,7 +107,7 @@ export default function PersonalDashboard() {
     data,
     day: selectedDay,
     viewingToday: isCurrentPeriod && isToday,
-    suppressed: searchParams.has('log') || searchParams.has('goal'),
+    suppressed: fromLogLink || searchParams.has('goal'),
   };
   const welcomeBack = useWelcomeBack(screenContext);
   const newMonth = useNewMonth(screenContext);

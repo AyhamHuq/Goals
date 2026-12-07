@@ -142,6 +142,15 @@ export interface GoalFacts {
   neededToday: number;
   /** Days left in the month after today */
   daysLeft: number;
+  /** The category's name ("Reading"), which notifications call the goal; falls back to `title` */
+  categoryName?: string | null;
+  /** Per remaining day (today included) to finish the month; 0 once the goal is done */
+  requiredPerDay?: number;
+  /**
+   * How far behind pace, in points of the month's target (0 when on pace or ahead). Comparable
+   * across goal types, so pickFocusGoal can rank them.
+   */
+  paceGapPct?: number;
 }
 
 /** A member as the planner sees them on one run, with their local clock already worked out. */

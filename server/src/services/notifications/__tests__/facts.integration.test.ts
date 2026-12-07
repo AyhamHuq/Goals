@@ -220,7 +220,8 @@ describe('goalFacts', () => {
 describe('streakFacts', () => {
   it('wraps getUserStreak as of the date', async () => {
     expect(await streakFacts(omar, TODAY)).toEqual({ streak: 2 });
-    expect(await streakFacts(omar, '2026-12-19')).toEqual({ streak: 0 });
+    // Three days after Omar's last log and close-out: over, whether close-outs alone or any log counts
+    expect(await streakFacts(omar, '2026-12-21')).toEqual({ streak: 0 });
     expect(await streakFacts(sam, TODAY)).toEqual({ streak: 0 });
   });
 });

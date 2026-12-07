@@ -638,7 +638,8 @@ POST /api/manage/challenges                  body { gift_card_name, gift_card_am
 POST /api/manage/challenges/:id/leader       body { user_id } → 200 · 404 · 400 not in my group · 409 not active
 POST /api/manage/challenges/:id/winner       body { user_id } → 200 · 404 · 400 · 409 not judging
 POST /api/manage/challenges/:id/cancel       → 200 · 404 · 409 already completed or cancelled
-GET|PATCH /api/manage/settings               { reminder_default_enabled, reminder_default_hour (0-23), closeout_reminder_enabled } (+ closeout_hour: 21 on reads)
+GET|PATCH /api/manage/settings               { reminder_default_enabled, reminder_default_hour (0-23), closeout_reminder_enabled, default_smart_timing, default_quiet_start (0-23), default_quiet_end (0-23), share_finishes_enabled, weekly_recap_enabled } (+ closeout_hour on reads, from the column; not writable here)
+GET  /api/manage/notifications/stats         → { checkins_sent_7d, led_to_log_2h_pct }  (see "Personalized notifications")
 GET  /api/manage/exports                     → { exports: last 10 } ; POST body { files: ('activity'|'goals'|'weekly'|'challenges')[], range: 'month'|'year'|'all'|'custom', from?, to? } → 201 { export }
 GET  /api/manage/exports/:id/download        → text/csv for one file, application/zip for several (rebuilt from the saved settings; 404 outside the group)
 ```
@@ -656,7 +657,7 @@ GET  /api/manage/exports/:id/download        → text/csv for one file, applicat
 **Reminders** (`services/reminderService.ts`). Every hour on the group clock `runHourly`: (1) `sendDailyReminders`: members with `push_reminders_enabled`, `reminder_hour` = this hour, a push subscription, and no close-out today get one push (`notification_log` type `reminder_daily`); (2) at 21:00 `sendCloseoutReminders` for groups with `closeout_reminder_enabled`: members with nothing logged or closed out today and no daily reminder in the last 90 minutes (`reminder_closeout`); (3) at 00:00 `transitionExpiredChallenges`. Each push claims its log row first (`ON CONFLICT DO NOTHING RETURNING`) so overlapping runs never send twice. New profiles (`createGroup`, approving a join request) copy `groups.reminder_default_enabled` and `reminder_default_hour`; linking an existing profile leaves its settings alone. Members set their own hour with `PATCH /api/users/:id/preferences { reminder_hour }`.
 **Export** (`services/exportService.ts`). Four CSVs: activity log, goals, weekly summary (per member per Monday-week: entries, days logged, days closed out) and challenges (with leader changes). CSVs start with a UTF-8 BOM and prefix text a spreadsheet would run as a formula (`= + - @`, tab, CR) with an apostrophe. `group_exports` stores only the settings (files, label, pinned dates), so a re-download covers the same days; several files come back as one zip (`fflate`). "Month" is the last full month.
 
-**Client** (`components/manage/`). `sections.ts` is the one list of sections that drives the desktop tab row (`ManageTabs`, amber count chips), the phone hub (`ManageHub`: "Needs you", "<Month> at a glance", the section list) and the routes: `/members` (phone admin: the hub; desktop admin: redirects to `/members/insights`; anyone else: `MembersReadOnly`), `/members/:section` (`insights`, `people`, `types`, `challenges`, `reminders`, `export`; non-admins and unknown sections go back to `/members`; the old `?tab=types` redirects) and `/members/types/:kind/:id` (the phone goal type review, unchanged). `hooks/useManage.ts` + `api/manage.ts`: every query key starts with `['manage', …]` and `useInvalidateGroup` refreshes it; `useManageCounts` (join requests + goal types and units + a challenge needing the admin) feeds the side nav badge, the profile sheet's **Manage group** card, the tab chips and the hub. **View** on a member opens `MemberGoalsSheet` (their goals this month, read-only). `NotificationSettings` is **My reminders**: a switch for the daily reminder and an hour picker (`HourChoice`), kept apart from the "Notifications on this device" switch so turning reminders off does not unsubscribe the device from nudges, challenges and join requests.
+**Client** (`components/manage/`). `sections.ts` is the one list of sections that drives the desktop tab row (`ManageTabs`, amber count chips), the phone hub (`ManageHub`: "Needs you", "<Month> at a glance", the section list) and the routes: `/members` (phone admin: the hub; desktop admin: redirects to `/members/insights`; anyone else: `MembersReadOnly`), `/members/:section` (`insights`, `people`, `types`, `challenges`, `reminders`, `export`; non-admins and unknown sections go back to `/members`; the old `?tab=types` redirects) and `/members/types/:kind/:id` (the phone goal type review, unchanged). `hooks/useManage.ts` + `api/manage.ts`: every query key starts with `['manage', …]` and `useInvalidateGroup` refreshes it; `useManageCounts` (join requests + goal types and units + a challenge needing the admin) feeds the side nav badge, the profile sheet's **Manage group** card, the tab chips and the hub. **View** on a member opens `MemberGoalsSheet` (their goals this month, read-only). `NotificationSettings` is **My notifications** (opened from the "My reminders" entry in the side nav and profile sheet): smart timing, quiet hours, the daily limit, what to send and where, and **This phone**. See "Personalized notifications" for its parts. A **Reminders** switch pauses check-ins without touching **This phone**, so turning reminders off does not unsubscribe the device from nudges, challenges and join requests. **Manage group → Reminders** (`reminders/RemindersSection.tsx`) shows the last 7 days of check-ins, the defaults for new members and the group switches next to the member list.
 
 ## API Response Shapes
 
@@ -971,9 +972,9 @@ A member chooses Push and/or Email per category in My notifications. Their choic
 | Weekly recap | `weekly_recap:<Sunday's date>` |
 | Like | `like:<goalId>:<likerId>:<date>` |
 
-### Push payload and deep links *(planned)*
+### Push payload and deep links
 
-The service worker (`client/public/sw.js`) receives a `PushPayload`:
+The service worker (`client/public/sw.js`, covered by `utils/__tests__/sw.test.ts`) receives a `PushPayload`. The server side that fills it in is *(planned)*:
 
 ```json
 { "title": "Reading: 12 pages keeps you on pace",
@@ -984,7 +985,21 @@ The service worker (`client/public/sw.js`) receives a `PushPayload`:
   "actions": [{ "action": "log", "title": "Log 12 pages" }, { "action": "snooze", "title": "Remind me at 9" }] }
 ```
 
-When tapped, the service worker focuses or opens the app at `url` and POSTs `/api/notifications/<nid>/opened`. The `log` action opens `url`, and `snooze` POSTs `/api/notifications/<nid>/snooze`. `/?log=<goalId>&amount=<n>` on Today opens the log sheet for that goal, prefilled with `n`.
+The service worker shows `title`, `body`, `tag` (a newer notification with the same tag replaces the older one) and `actions`, and keeps `url` and `nid` in `notification.data`. A push with no payload falls back to "Time to log your progress!". When tapped, it focuses an open app window and navigates it to `url` (same origin only, anything else becomes `/`), or opens one, and POSTs `/api/notifications/<nid>/opened` (failures ignored). The `log` action opens `url`; `snooze` POSTs `/api/notifications/<nid>/snooze` and does not open the app. On `pushsubscriptionchange` it re-subscribes with the key from `/api/push/vapid-public-key` and POSTs the new subscription to `/api/push/subscribe`.
+
+`/?log=<goalId>&amount=<n>` opens Today (the query string survives the redirect from `/` to `/dashboard`). `DeepLinkLog` opens the log sheet for that goal prefilled with `n` (`ProgressLogDialog`'s `initialAmount`), then strips the two params. Goals that are missing or not active are ignored.
+
+### Client (`components/`)
+
+| Piece | What it does |
+|---|---|
+| `NotificationSettings.tsx` | **My notifications**, a sheet on `GET/PATCH /api/notifications/preferences` (`api/notifications.ts`, `hooks/useNotifications.ts`). A **Reminders** switch (`push_reminders_enabled`); **Smart timing** with the learned hour (`usual_log_hour`), or a fixed-hour picker (`HourChoice`) when it is off; quiet hours; **Most per day** (1-3); the Push / Email grid for the seven member categories (`group` is not a row); an editable time zone; and **This phone** (the device subscription switch and **Send a test**, `POST /api/notifications/test`). Turning reminders off never unsubscribes the device. |
+| `notifications/NotificationOptIn.tsx` | "Want a check-in around this time?" Shown after a successful log (a `['progress','create']` mutation) on a device with no push subscription, unless dismissed before (`localStorage` `goals.notifOptInDismissed`, wrapped in try/catch). **Turn on check-ins** subscribes the device, then PATCHes `reminder_hour` (the current local hour, changeable) and `push_reminders_enabled: true`. On iPhone in Safari (not installed) it explains Add to Home Screen instead. |
+| `utils/pushDevice.ts` | Device helpers shared by both: `pushSupported`, `needsHomeScreen`, `hasDeviceSubscription`, `enableDevice`, `disableDevice`. |
+
+### Admin: manage settings and stats
+
+`GET|PATCH /api/manage/settings` also carries `default_smart_timing`, `default_quiet_start`, `default_quiet_end`, `share_finishes_enabled` and `weekly_recap_enabled`, and `closeout_hour` comes from its column (read-only here). `GET /api/manage/notifications/stats` (group admin) answers `{ checkins_sent_7d, led_to_log_2h_pct }`: the `notification_log` rows with `category = 'pace'` and `status = 'sent'` in the last 7 days, and the percentage of them followed by a `progress_entries.created_at` on any of that member's goals within 2 hours (`null` when none were sent). The nudge endpoint can answer 409 `not_now` (the member switched nudges off or is at their daily limit).
 
 ### API *(planned)*
 
@@ -1006,10 +1021,6 @@ POST /api/notifications/test            → 200 { outcome: DeliveryOutcome }
 GET|POST /api/notifications/unsubscribe?token=<hmac(userId, category)>   (no session; turns that category's email off)
 
 PATCH /api/users/:id/touch              Body: { timezone?: IANA }   (the browser's zone, saved when valid)
-
-GET|PATCH /api/manage/settings          adds: default_smart_timing, default_quiet_start, default_quiet_end,
-                                        share_finishes_enabled, weekly_recap_enabled, closeout_hour
-GET /api/manage/notifications/stats     → { checkins_sent_7d: number, led_to_log_2h_pct: number | null }
 
 POST /api/goals/carry-over              Body: { goals: [{ from_goal_id, target_value }] }
 → 201 Goal[]   (copies last month's approved goals into the current month; no approval needed)

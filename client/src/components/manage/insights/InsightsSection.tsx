@@ -7,7 +7,7 @@ import type { Bucket, Insights, InsightsMember, InsightsRange } from '../../../a
 import { CARD_SX, COLORS, FONTS, SECTION_LABEL_SX } from '../../../theme/tokens';
 import { InitialAvatar, SegmentedControl } from '../../shared/ui';
 import { useIsDesktop } from '../../shell/shell';
-import { errorMessage } from '../errorMessage';
+import { nudgeFailureMessage } from '../errorMessage';
 import { BUCKET_LABELS, BUCKET_PHRASES, changeText, formatHour, plural, trendColor } from '../format';
 import MemberGoalsSheet from './MemberGoalsSheet';
 
@@ -203,16 +203,7 @@ function MemberAction({ member, onView }: { member: InsightsMember; onView: (m: 
           await nudge.mutateAsync(member.id);
           showToast({ message: `Nudged ${member.display_name}` });
         } catch (err) {
-          const code = errorMessage(err, '');
-          showToast({
-            severity: 'error',
-            message:
-              code === 'already_nudged'
-                ? `${member.display_name} was already nudged today`
-                : code === 'no_devices'
-                  ? `${member.display_name} hasn't turned notifications on`
-                  : 'Could not send the nudge',
-          });
+          showToast({ severity: 'error', message: nudgeFailureMessage(member.display_name, err) });
         }
       }}
     >

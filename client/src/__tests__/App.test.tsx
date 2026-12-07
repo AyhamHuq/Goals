@@ -35,13 +35,14 @@ vi.mock('../components/Layout', async () => {
 });
 vi.mock('../components/dashboard/PersonalDashboard', async () => {
   const { useLocation } = await import('react-router-dom');
-  return {
-    default: () => (
+  function PersonalDashboardStub() {
+    return (
       <div>
         personal dashboard<span data-testid="search">{useLocation().search}</span>
       </div>
-    ),
-  };
+    );
+  }
+  return { default: PersonalDashboardStub };
 });
 vi.mock('../components/dashboard/GroupDashboard', () => ({
   default: () => <div>group dashboard</div>,

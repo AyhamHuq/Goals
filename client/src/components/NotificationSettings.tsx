@@ -3,9 +3,10 @@ import { Alert, Box, Button, ButtonBase, CircularProgress, DialogActions, Dialog
 import { useNotificationPreferences, useSendTestNotification, useUpdateNotificationPreferences } from '../hooks/useNotifications';
 import type { DeliveryOutcome, NotificationPreferencesPatch, UserCategory } from '../api/notifications';
 import { disableDevice, enableDevice, hasDeviceSubscription, needsHomeScreen, pushSupported } from '../utils/pushDevice';
-import { CARD_SX, COLORS, FONTS, SECTION_LABEL_SX } from '../theme/tokens';
+import { CARD_SX, COLORS, SECTION_LABEL_SX } from '../theme/tokens';
 import BottomSheet from './shared/BottomSheet';
 import { SegmentedControl } from './shared/ui';
+import QuietHoursField from './shared/QuietHoursField';
 import { useToast } from './Toast';
 import HourChoice from './manage/HourChoice';
 import { formatHour } from './manage/format';
@@ -38,14 +39,6 @@ const TEST_RESULT: Record<DeliveryOutcome, { message: string; severity: 'success
 
 const SUB_LABEL_SX = { fontSize: 12, color: COLORS.muted } as const;
 const DIVIDED_SX = { display: 'flex', alignItems: 'center', gap: 1.5, pt: 1.5, borderTop: `1px solid ${COLORS.divider}` } as const;
-
-function hourOptions() {
-  return Array.from({ length: 24 }, (_, h) => (
-    <option key={h} value={h}>
-      {formatHour(h)}
-    </option>
-  ));
-}
 
 function timeZones(current: string | null): string[] {
   let zones: string[] = [];
@@ -101,7 +94,6 @@ export default function NotificationSettings({ open, onClose }: Props) {
   const [deviceOn, setDeviceOn] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [editingQuiet, setEditingQuiet] = useState(false);
   const [editingZone, setEditingZone] = useState(false);
 
   const prefs = prefsQuery.data;
@@ -252,55 +244,17 @@ export default function NotificationSettings({ open, onClose }: Props) {
             </Box>
           )}
 
-          <Box sx={{ ...DIVIDED_SX, flexWrap: 'wrap' }}>
-            <Box sx={{ flex: 1, minWidth: 140 }}>
-              <Typography sx={{ fontSize: 15, fontWeight: 600 }}>Quiet hours</Typography>
-              <Typography sx={SUB_LABEL_SX}>Anything due waits until they end</Typography>
+          <Box sx={DIVIDED_SX}>
+            <Box sx={{ flex: 1 }}>
+              <QuietHoursField
+                start={prefs.quiet_start}
+                end={prefs.quiet_end}
+                hint="Anything due waits until they end"
+                disabled={busy}
+                onChangeStart={(hour) => void save({ quiet_start: hour })}
+                onChangeEnd={(hour) => void save({ quiet_end: hour })}
+              />
             </Box>
-            <ButtonBase
-              onClick={() => setEditingQuiet((v) => !v)}
-              aria-expanded={editingQuiet}
-              sx={{
-                height: 36,
-                px: 1.5,
-                borderRadius: '12px',
-                border: `1px solid ${COLORS.control}`,
-                bgcolor: COLORS.surface,
-                fontFamily: FONTS.display,
-                fontSize: 13,
-                fontWeight: 600,
-              }}
-            >
-              {formatHour(prefs.quiet_start)} – {formatHour(prefs.quiet_end)}
-            </ButtonBase>
-            {editingQuiet && (
-              <Box sx={{ display: 'flex', gap: 1.5, width: '100%' }}>
-                <TextField
-                  select
-                  size="small"
-                  label="Quiet hours start"
-                  value={prefs.quiet_start}
-                  disabled={busy}
-                  onChange={(e) => void save({ quiet_start: Number(e.target.value) })}
-                  SelectProps={{ native: true }}
-                  sx={{ flex: 1 }}
-                >
-                  {hourOptions()}
-                </TextField>
-                <TextField
-                  select
-                  size="small"
-                  label="Quiet hours end"
-                  value={prefs.quiet_end}
-                  disabled={busy}
-                  onChange={(e) => void save({ quiet_end: Number(e.target.value) })}
-                  SelectProps={{ native: true }}
-                  sx={{ flex: 1 }}
-                >
-                  {hourOptions()}
-                </TextField>
-              </Box>
-            )}
           </Box>
 
           <Box sx={DIVIDED_SX}>

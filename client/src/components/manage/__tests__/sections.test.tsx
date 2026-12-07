@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -19,6 +19,7 @@ const api = {
   cancelChallenge: vi.fn(),
   getManageSettings: vi.fn(),
   updateManageSettings: vi.fn(),
+  getNotificationStats: vi.fn(),
   getExports: vi.fn(),
   createExport: vi.fn(),
 };
@@ -41,6 +42,7 @@ vi.mock('../../../api/manage', () => ({
   cancelChallenge: (...a: unknown[]) => api.cancelChallenge(...a),
   getManageSettings: () => api.getManageSettings(),
   updateManageSettings: (...a: unknown[]) => api.updateManageSettings(...a),
+  getNotificationStats: () => api.getNotificationStats(),
   getExports: () => api.getExports(),
   createExport: (...a: unknown[]) => api.createExport(...a),
   exportDownloadUrl: (id: string) => `/api/manage/exports/${id}/download`,
@@ -255,7 +257,17 @@ describe('ChallengesSection', () => {
 });
 
 describe('RemindersSection', () => {
-  const settings = { reminder_default_enabled: true, reminder_default_hour: 20, closeout_reminder_enabled: false, closeout_hour: 21 };
+  const settings = {
+    reminder_default_enabled: true,
+    reminder_default_hour: 20,
+    closeout_reminder_enabled: false,
+    closeout_hour: 21,
+    default_smart_timing: true,
+    default_quiet_start: 22,
+    default_quiet_end: 7,
+    share_finishes_enabled: true,
+    weekly_recap_enabled: false,
+  };
   const members = {
     inactive_after_days: 3,
     members: [
@@ -268,6 +280,57 @@ describe('RemindersSection', () => {
   beforeEach(() => {
     api.getManageSettings.mockResolvedValue(settings);
     api.getManageMembers.mockResolvedValue(members);
+    api.getNotificationStats.mockResolvedValue({ checkins_sent_7d: 38, led_to_log_2h_pct: 61 });
+  });
+
+  it('shows how the last 7 days of check-ins went', async () => {
+    renderSection(<RemindersSection />);
+    const stats = within(await screen.findByRole('region', { name: 'Last 7 days' }));
+    expect(stats.getByText('38')).toBeInTheDocument();
+    expect(stats.getByText('check-ins sent, last 7 days')).toBeInTheDocument();
+    expect(stats.getByText('61%')).toBeInTheDocument();
+    expect(stats.getByText('led to a log within 2 hours')).toBeInTheDocument();
+  });
+
+  it('shows a dash for the share when nothing was sent, and survives a stats failure', async () => {
+    api.getNotificationStats.mockResolvedValue({ checkins_sent_7d: 0, led_to_log_2h_pct: null });
+    const view = renderSection(<RemindersSection />);
+    expect(await within(await screen.findByRole('region', { name: 'Last 7 days' })).findByText('–')).toBeInTheDocument();
+    view.unmount();
+
+    api.getNotificationStats.mockRejectedValue(new Error('boom'));
+    renderSection(<RemindersSection />);
+    expect(await screen.findByText('Who has them on · 2 of 3')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Last 7 days' })).not.toBeInTheDocument();
+  });
+
+  it('saves the defaults for new members: smart timing and quiet hours', async () => {
+    api.updateManageSettings.mockResolvedValue(settings);
+    renderSection(<RemindersSection />);
+    const defaults = within(await screen.findByRole('region', { name: 'Defaults for new members' }));
+    expect(defaults.getByRole('switch', { name: 'Smart timing' })).toBeChecked();
+    await userEvent.click(defaults.getByRole('switch', { name: 'Smart timing' }));
+    await waitFor(() => expect(api.updateManageSettings).toHaveBeenCalledWith({ default_smart_timing: false }));
+
+    await userEvent.click(defaults.getByRole('button', { name: /10 PM – 7 AM/ }));
+    fireEvent.change(defaults.getByLabelText('Quiet hours start'), { target: { value: '23' } });
+    await waitFor(() => expect(api.updateManageSettings).toHaveBeenLastCalledWith({ default_quiet_start: 23 }));
+    fireEvent.change(defaults.getByLabelText('Quiet hours end'), { target: { value: '6' } });
+    await waitFor(() => expect(api.updateManageSettings).toHaveBeenLastCalledWith({ default_quiet_end: 6 }));
+  });
+
+  it('saves the group switches: share finishes, weekly recap and close-out', async () => {
+    api.updateManageSettings.mockResolvedValue(settings);
+    renderSection(<RemindersSection />);
+    const group = within(await screen.findByRole('region', { name: 'For the whole group' }));
+    expect(group.getByRole('switch', { name: 'Share finishes with the group' })).toBeChecked();
+    expect(group.getByRole('switch', { name: 'Weekly recap email' })).not.toBeChecked();
+    expect(group.getByRole('switch', { name: 'Remind before a day closes' })).not.toBeChecked();
+
+    await userEvent.click(group.getByRole('switch', { name: 'Share finishes with the group' }));
+    await waitFor(() => expect(api.updateManageSettings).toHaveBeenLastCalledWith({ share_finishes_enabled: false }));
+    await userEvent.click(group.getByRole('switch', { name: 'Weekly recap email' }));
+    await waitFor(() => expect(api.updateManageSettings).toHaveBeenLastCalledWith({ weekly_recap_enabled: true }));
   });
 
   it('shows the group defaults and who has reminders on', async () => {
@@ -296,6 +359,19 @@ describe('RemindersSection', () => {
     renderSection(<RemindersSection />);
     await userEvent.click(await screen.findByRole('button', { name: 'Nudge Maryam' }));
     await waitFor(() => expect(api.nudgeMember).toHaveBeenCalledWith('m2'));
+  });
+
+  it.each([
+    ['no_devices', "Maryam hasn't turned notifications on"],
+    ['already_nudged', 'Maryam was already nudged today'],
+    ['not_now', "Maryam isn't taking nudges right now"],
+  ])('explains a refused nudge (%s)', async (code, message) => {
+    api.nudgeMember.mockRejectedValue(
+      Object.assign(new Error('409'), { isAxiosError: true, response: { status: 409, data: { error: code } } }),
+    );
+    renderSection(<RemindersSection />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Nudge Maryam' }));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith({ severity: 'error', message }));
   });
 });
 

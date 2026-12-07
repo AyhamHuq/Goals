@@ -11,6 +11,7 @@ import {
   getManageMembers,
   getManageSettings,
   getManageSummary,
+  getNotificationStats,
   nudgeMember,
   setChallengeLeader,
   startChallenge,
@@ -42,6 +43,9 @@ export const useChallengeHistory = () =>
 
 export const useManageSettings = () =>
   useQuery({ queryKey: [...ROOT, 'settings'], queryFn: getManageSettings });
+
+export const useNotificationStats = () =>
+  useQuery({ queryKey: [...ROOT, 'notification-stats'], queryFn: getNotificationStats });
 
 export const useExports = () => useQuery({ queryKey: [...ROOT, 'exports'], queryFn: getExports });
 

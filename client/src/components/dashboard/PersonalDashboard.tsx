@@ -11,6 +11,7 @@ import GoalCard from './GoalCard';
 import WeekStrip from './WeekStrip';
 import { MonthSummaryCard, MonthSummaryTiles } from './MonthSummary';
 import GoalDetail from '../progress/GoalDetail';
+import DeepLinkLog from './DeepLinkLog';
 import DeleteGoalDialog from '../goals/DeleteGoalDialog';
 import { MoveGoalPanel, MoveSuggestionCard } from '../goals/MoveGoal';
 import { isActive } from '../../utils/goalStatus';
@@ -88,6 +89,8 @@ export default function PersonalDashboard() {
   const day = parseISO(selectedDay);
   const weekday = format(day, 'EEEE');
   const dayCompleted = data?.day_completed ?? false;
+  // A notification's "Log 12 pages" link: /dashboard?log=<goalId>&amount=<n>
+  const deepLinkLog = <DeepLinkLog goals={goals} loaded={!!data} />;
 
   const goalParam = searchParams.get('goal');
   const openGoal = (id: string) => setSearchParams({ goal: id });
@@ -124,13 +127,16 @@ export default function PersonalDashboard() {
   // Phones show the goal full screen in place of the list
   if (!isDesktop && detailGoal && data) {
     return (
-      <GoalDetail
-        goal={detailGoal}
-        variant="page"
-        daysElapsed={data.days_elapsed}
-        selectedDay={selectedDay}
-        onBack={closeGoal}
-      />
+      <>
+        <GoalDetail
+          goal={detailGoal}
+          variant="page"
+          daysElapsed={data.days_elapsed}
+          selectedDay={selectedDay}
+          onBack={closeGoal}
+        />
+        {deepLinkLog}
+      </>
     );
   }
 
@@ -210,6 +216,7 @@ export default function PersonalDashboard() {
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
         <Celebration trigger={celebrating} />
         {deleteDialog}
+        {deepLinkLog}
         <Box component="header" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 2 }}>
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
             <Typography component="span" sx={{ fontSize: 14, fontWeight: 600, color: COLORS.muted }}>
@@ -253,6 +260,7 @@ export default function PersonalDashboard() {
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, pb: showCloseOut ? '84px' : 0 }}>
       <Celebration trigger={celebrating} />
       {deleteDialog}
+      {deepLinkLog}
       <Box component="header" sx={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 1.5, pt: 1.5 }}>
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
           <Typography component="span" sx={{ fontSize: 13, fontWeight: 600, color: COLORS.muted, letterSpacing: '0.02em' }}>

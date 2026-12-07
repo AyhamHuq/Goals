@@ -33,9 +33,16 @@ vi.mock('../components/Layout', async () => {
   const { Outlet } = await import('react-router-dom');
   return { default: () => <Outlet /> };
 });
-vi.mock('../components/dashboard/PersonalDashboard', () => ({
-  default: () => <div>personal dashboard</div>,
-}));
+vi.mock('../components/dashboard/PersonalDashboard', async () => {
+  const { useLocation } = await import('react-router-dom');
+  return {
+    default: () => (
+      <div>
+        personal dashboard<span data-testid="search">{useLocation().search}</span>
+      </div>
+    ),
+  };
+});
 vi.mock('../components/dashboard/GroupDashboard', () => ({
   default: () => <div>group dashboard</div>,
 }));
@@ -181,6 +188,12 @@ describe('App routing by auth state', () => {
     it('sends / to the dashboard', () => {
       renderAt('/');
       expect(screen.getByText('personal dashboard')).toBeInTheDocument();
+    });
+
+    it('keeps the query string when it sends / to the dashboard (notification deep links)', () => {
+      renderAt('/?log=g1&amount=12');
+      expect(screen.getByText('personal dashboard')).toBeInTheDocument();
+      expect(screen.getByTestId('search')).toHaveTextContent('?log=g1&amount=12');
     });
 
     it('serves the app pages', () => {

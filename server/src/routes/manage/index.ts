@@ -4,6 +4,7 @@ import challengesRouter from './challenges';
 import insightsRouter from './insights';
 import settingsRouter from './settings';
 import exportsRouter from './exports';
+import notificationsRouter from './notifications';
 
 // Everything under /api/manage is for the admin of the caller's own group (requireGroupAdmin is
 // applied where this router is mounted). The group always comes from the session.
@@ -13,5 +14,6 @@ router.use(challengesRouter);
 router.use(insightsRouter);
 router.use(settingsRouter);
 router.use(exportsRouter);
+router.use(notificationsRouter);
 
 export default router;

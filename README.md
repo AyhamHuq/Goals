@@ -17,7 +17,7 @@ A lightweight, self-hostable web app for small, trusted groups (families, close 
 - **Welcome back and New month**: after 3 or more days without a log, Today opens with a fresh plan for the days left in the month (and offers to lower a goal that is out of reach). In the first week of a month with no goals yet, it offers last month's goals with suggested targets, created in one tap. Both can be dismissed.
 - **Groups and invites**: sign up, then create a group (you become its admin) or join one with an invite link or code, which an admin approves. Existing profiles can be attached to a login with a one-time claim link. One group per person for now.
 - **Manage group**: the admin panel inside the app, for group admins only: insights, members, goal types, gift card challenges, reminders and CSV export. Admins can nudge quiet members.
-- **Accounts and notifications**: email and password sign-in, optional Google sign-in, optional password-reset email, and Web Push reminders (a daily reminder at each member's own hour, plus nudges, cheers and challenge updates).
+- **Accounts and notifications**: email and password sign-in, optional Google sign-in, optional password-reset email, and Web Push reminders (a check-in at each member's usual time, with quiet hours and a daily limit they set in My notifications, plus nudges, cheers and challenge updates).
 
 ## Tech stack
 

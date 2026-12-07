@@ -14,6 +14,7 @@ import NewMonth from './NewMonth';
 import WeekStrip from './WeekStrip';
 import { MonthSummaryCard, MonthSummaryTiles } from './MonthSummary';
 import GoalDetail from '../progress/GoalDetail';
+import DeepLinkLog from './DeepLinkLog';
 import DeleteGoalDialog from '../goals/DeleteGoalDialog';
 import { MoveGoalPanel, MoveSuggestionCard } from '../goals/MoveGoal';
 import { isActive } from '../../utils/goalStatus';
@@ -91,6 +92,12 @@ export default function PersonalDashboard() {
   const day = parseISO(selectedDay);
   const weekday = format(day, 'EEEE');
   const dayCompleted = data?.day_completed ?? false;
+  // A notification's "Log 12 pages" link: /dashboard?log=<goalId>&amount=<n>
+  const deepLinkLog = <DeepLinkLog goals={goals} loaded={!!data} />;
+
+  // DeepLinkLog strips ?log= as it opens the sheet, but the visit still came from that link
+  const [fromLogLink, setFromLogLink] = useState(() => searchParams.has('log'));
+  if (searchParams.has('log') && !fromLogLink) setFromLogLink(true);
 
   // The two screens that can come before Today. A notification deep link (?log=) or an open
   // goal is the point of the visit, so neither screen gets in its way.
@@ -100,7 +107,7 @@ export default function PersonalDashboard() {
     data,
     day: selectedDay,
     viewingToday: isCurrentPeriod && isToday,
-    suppressed: searchParams.has('log') || searchParams.has('goal'),
+    suppressed: fromLogLink || searchParams.has('goal'),
   };
   const welcomeBack = useWelcomeBack(screenContext);
   const newMonth = useNewMonth(screenContext);
@@ -165,13 +172,16 @@ export default function PersonalDashboard() {
   // Phones show the goal full screen in place of the list
   if (!isDesktop && detailGoal && data) {
     return (
-      <GoalDetail
-        goal={detailGoal}
-        variant="page"
-        daysElapsed={data.days_elapsed}
-        selectedDay={selectedDay}
-        onBack={closeGoal}
-      />
+      <>
+        <GoalDetail
+          goal={detailGoal}
+          variant="page"
+          daysElapsed={data.days_elapsed}
+          selectedDay={selectedDay}
+          onBack={closeGoal}
+        />
+        {deepLinkLog}
+      </>
     );
   }
 
@@ -251,6 +261,7 @@ export default function PersonalDashboard() {
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
         <Celebration trigger={celebrating} />
         {deleteDialog}
+        {deepLinkLog}
         <Box component="header" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 2 }}>
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
             <Typography component="span" sx={{ fontSize: 14, fontWeight: 600, color: COLORS.muted }}>
@@ -294,6 +305,7 @@ export default function PersonalDashboard() {
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, pb: showCloseOut ? '84px' : 0 }}>
       <Celebration trigger={celebrating} />
       {deleteDialog}
+      {deepLinkLog}
       <Box component="header" sx={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 1.5, pt: 1.5 }}>
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
           <Typography component="span" sx={{ fontSize: 13, fontWeight: 600, color: COLORS.muted, letterSpacing: '0.02em' }}>

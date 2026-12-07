@@ -1,6 +1,7 @@
 /*
- * The notification_log claims (daily reminder, close-out reminder, admin nudge) against real
- * Postgres: each send claims its dedupe key once, and a second run sends nothing.
+ * The notification_log claim of the admin nudge against real Postgres: it claims its dedupe key
+ * once, and a second nudge sends nothing. (The daily reminder and close-out claims moved to the
+ * planner triggers; deliver() is covered by the dispatcher tests.)
  */
 jest.mock('../../db/pool', () => {
   const { createTestPool } = jest.requireActual('../../test/db');
@@ -15,7 +16,6 @@ jest.mock('../pushService', () => ({
 import { pool } from '../../db/pool';
 import { runMigrations } from '../../db/migrate';
 import { cleanTestDb, teardownTestDb } from '../../test/db';
-import { sendCloseoutReminders, sendDailyReminders } from '../reminderService';
 import { nudgeMember } from '../manageService';
 import { appToday } from '../appClock';
 
@@ -63,25 +63,6 @@ const logRows = (type: string) =>
     .then((r) => r.rows);
 
 describe('notification_log claims', () => {
-  it('sends the daily reminder once, recording its category and dedupe key', async () => {
-    await sendDailyReminders('2026-12-06', 20);
-    await sendDailyReminders('2026-12-06', 20);
-    expect(mockPush).toHaveBeenCalledTimes(1);
-    expect(await logRows('reminder_daily')).toEqual([
-      { category: 'pace', dedupe_key: 'reminder_daily:2026-12-06', status: 'sent', channel: 'push' },
-    ]);
-  });
-
-  it('sends the close-out reminder once', async () => {
-    await pool.query("UPDATE notification_log SET sent_at = NOW() - INTERVAL '3 hours' WHERE user_id = $1", [memberId]);
-    await sendCloseoutReminders('2026-12-06');
-    await sendCloseoutReminders('2026-12-06');
-    expect(mockPush).toHaveBeenCalledTimes(1);
-    expect(await logRows('reminder_closeout')).toEqual([
-      { category: 'streak', dedupe_key: 'reminder_closeout:2026-12-06', status: 'sent', channel: 'push' },
-    ]);
-  });
-
   it('lets an admin nudge a member once a day', async () => {
     await expect(nudgeMember(groupId, adminId, memberId)).resolves.toEqual({ status: 'ok', devices: 1 });
     await expect(nudgeMember(groupId, adminId, memberId)).resolves.toEqual({ status: 'already_nudged' });

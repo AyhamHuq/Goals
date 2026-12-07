@@ -64,3 +64,6 @@ export const inviteCodeLimiter = createRateLimiter({ windowMs: FIFTEEN_MINUTES, 
 
 /** POST /api/client-errors: crash reports from browsers. Per person, or per IP when signed out. */
 export const clientErrorLimiter = createRateLimiter({ windowMs: FIFTEEN_MINUTES, max: 30 });
+
+/** The admin panel's notification settings and stats (/api/manage/settings, /api/manage/notifications/stats). */
+export const manageLimiter = createRateLimiter({ windowMs: ONE_MINUTE, max: 60 });

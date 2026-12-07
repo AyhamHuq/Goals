@@ -18,6 +18,8 @@ export function useProgress(goalId: string | undefined) {
 export function useCreateProgress() {
   const qc = useQueryClient();
   return useMutation({
+    // The key lets the notification opt-in sheet notice a successful log without touching the log sheet
+    mutationKey: ['progress', 'create'],
     mutationFn: (data: CreateProgressInput) => createProgress(data),
     onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: ['progress', variables.goal_id] });

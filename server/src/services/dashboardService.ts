@@ -131,6 +131,8 @@ export interface PersonalDashboardResponse {
   streak: number;
   day_completed: boolean;
   selected_day: string;
+  /** YYYY-MM-DD: the last day this member logged progress or closed out, in any month; null if never */
+  last_logged_on: string | null;
   goals: GoalWithProgress[];
   active_challenge: ActiveChallengeInfo | null;
 }
@@ -297,10 +299,19 @@ export async function getPersonalDashboard(
 
   // Check for active gift card challenge
   let activeChallengeInfo: ActiveChallengeInfo | null = null;
+  // The same row also gives the last day anything was logged or closed out, in any month (the
+  // "Welcome back" screen needs it whichever period is on screen); same rule as Manage group's
+  // days_since_log
   const userGroupResult = await pool.query(
-    `SELECT group_id FROM users WHERE id = $1`,
+    `SELECT group_id,
+            GREATEST(
+              (SELECT MAX(pe.logged_for) FROM progress_entries pe JOIN goals g ON g.id = pe.goal_id WHERE g.user_id = $1),
+              (SELECT MAX(dc.completed_date) FROM daily_completions dc WHERE dc.user_id = $1)
+            )::text AS last_logged_on
+     FROM users WHERE id = $1`,
     [userId],
   );
+  const lastLoggedOn: string | null = userGroupResult.rows[0]?.last_logged_on ?? null;
   if (userGroupResult.rows.length > 0) {
     const activeChallenge = await getActiveChallenge(userGroupResult.rows[0].group_id);
     if (activeChallenge && (activeChallenge.status === 'active' || activeChallenge.status === 'judging')) {
@@ -328,6 +339,7 @@ export async function getPersonalDashboard(
     streak,
     day_completed: dayCompleted,
     selected_day: selectedDay,
+    last_logged_on: lastLoggedOn,
     goals,
     active_challenge: activeChallengeInfo,
   };

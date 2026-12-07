@@ -79,7 +79,7 @@ describe('ProfileSheet', () => {
     const onOpenNotifications = vi.fn();
     renderSheet(onOpenNotifications);
     expect(screen.getByText('8 PM')).toBeInTheDocument();
-    await userEvent.click(screen.getByText('My reminders'));
+    await userEvent.click(screen.getByText('My notifications'));
     expect(onOpenNotifications).toHaveBeenCalledTimes(1);
   });
 
@@ -141,7 +141,7 @@ describe('SideNav', () => {
         <SideNav onOpenNotifications={open} />
       </MemoryRouter>,
     );
-    await userEvent.click(screen.getByRole('button', { name: 'My reminders' }));
+    await userEvent.click(screen.getByRole('button', { name: 'My notifications' }));
     expect(open).toHaveBeenCalledTimes(1);
   });
 

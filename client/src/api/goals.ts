@@ -33,6 +33,17 @@ export async function deleteGoal(id: string): Promise<void> {
   await apiClient.delete(`/goals/${id}`);
 }
 
+export interface CarryOverPick {
+  from_goal_id: string;
+  target_value: number;
+}
+
+/** The New month screen: last month's goals become this month's, each with the chosen target. */
+export async function carryOverGoals(goals: CarryOverPick[]): Promise<Goal[]> {
+  const res = await apiClient.post<Goal[]>('/goals/carry-over', { goals });
+  return res.data;
+}
+
 export async function copyFromPrevious(data: {
   user_id: string;
   from_period_key: string;

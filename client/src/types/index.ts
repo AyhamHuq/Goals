@@ -170,6 +170,8 @@ export interface PersonalDashboardResponse {
   streak: number;
   day_completed: boolean;
   selected_day: string;
+  /** YYYY-MM-DD: the last day the member logged or closed out, in any month; null if never */
+  last_logged_on: string | null;
   goals: GoalWithProgress[];
   active_challenge: ActiveChallengeInfo | null;
 }

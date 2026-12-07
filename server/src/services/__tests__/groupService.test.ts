@@ -349,6 +349,7 @@ describe('approveJoinRequest', () => {
     // The new profile starts with the group's reminder defaults
     expect(sqlOf(insert)).toMatch(/reminder_default_enabled/);
     expect(sqlOf(insert)).toMatch(/reminder_default_hour/);
+    expect(sqlOf(insert)).toMatch(/g\.default_smart_timing, g\.default_quiet_start, g\.default_quiet_end/);
     const [decision] = calls(/SET status = 'approved'/);
     expect(decision[1]).toEqual([REQUEST_ID, 'm9', ADMIN.id]);
     expect(mockQuery.mock.calls.map(sqlOf)).toContain('COMMIT');

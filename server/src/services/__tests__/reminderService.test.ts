@@ -43,7 +43,8 @@ describe('sendDailyReminders', () => {
     mockQuery.mockResolvedValueOnce(users('Omar')).mockResolvedValueOnce(claimed);
     mockStreak.mockResolvedValue(5);
     await sendDailyReminders('2026-12-17', 20);
-    expect(mockQuery.mock.calls[1][1]).toEqual(['id-Omar', 'reminder_daily', '2026-12-17']);
+    expect(mockQuery.mock.calls[1][1]).toEqual(['id-Omar', 'reminder_daily', 'pace', '2026-12-17', 'reminder_daily:2026-12-17']);
+    expect(mockQuery.mock.calls[1][0]).toContain('ON CONFLICT (user_id, dedupe_key)');
     expect(mockPush).toHaveBeenCalledWith('id-Omar', 'Goals', expect.stringContaining('5-day streak'));
   });
 
@@ -79,7 +80,7 @@ describe('sendCloseoutReminders', () => {
   it('claims the close-out slot then pushes', async () => {
     mockQuery.mockResolvedValueOnce(users('Sara')).mockResolvedValueOnce(claimed);
     await sendCloseoutReminders('2026-12-17');
-    expect(mockQuery.mock.calls[1][1]).toEqual(['id-Sara', 'reminder_closeout', '2026-12-17']);
+    expect(mockQuery.mock.calls[1][1]).toEqual(['id-Sara', 'reminder_closeout', 'streak', '2026-12-17', 'reminder_closeout:2026-12-17']);
     expect(mockPush).toHaveBeenCalledWith('id-Sara', 'Goals', expect.stringContaining('day closes soon'));
   });
 });

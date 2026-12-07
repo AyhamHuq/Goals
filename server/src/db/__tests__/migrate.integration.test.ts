@@ -776,8 +776,8 @@ describe('runMigrations (integration)', () => {
       const memberId = await addUser(groupId, 'Maryam');
       const nudge = () =>
         pool.query(
-          `INSERT INTO notification_log (user_id, notification_type, sent_for, sent_by)
-           VALUES ($1, 'nudge', '2026-12-01', $2) ON CONFLICT (user_id, notification_type, sent_for) DO NOTHING RETURNING id`,
+          `INSERT INTO notification_log (user_id, notification_type, sent_for, sent_by, dedupe_key)
+           VALUES ($1, 'nudge', '2026-12-01', $2, 'nudge:2026-12-01') ON CONFLICT (user_id, dedupe_key) DO NOTHING RETURNING id`,
           [memberId, adminId],
         );
       expect((await nudge()).rows).toHaveLength(1);
@@ -788,7 +788,7 @@ describe('runMigrations (integration)', () => {
       const groupId = await addGroup('Types');
       const userId = await addUser(groupId, 'Sam');
       for (const type of ['reminder_daily', 'reminder_closeout', 'nudge']) {
-        await pool.query("INSERT INTO notification_log (user_id, notification_type, sent_for) VALUES ($1, $2, '2026-12-02')", [userId, type]);
+        await pool.query("INSERT INTO notification_log (user_id, notification_type, sent_for, dedupe_key) VALUES ($1, $2, '2026-12-02', $3)", [userId, type, `${type}:2026-12-02`]);
       }
     });
 
@@ -803,6 +803,105 @@ describe('runMigrations (integration)', () => {
         await expect(insert(['passwords'], null, '2026-12-01')).rejects.toThrow(/group_exports_files_check/);
         await expect(insert(['goals'], '2026-12-02', '2026-12-01')).rejects.toThrow(/group_exports_range_check/);
       });
+    });
+  });
+
+  describe('migration 017 (personalized notifications)', () => {
+    async function addGroup(name: string) {
+      const { rows } = await pool.query<{ id: string }>('INSERT INTO groups (name) VALUES ($1) RETURNING id', [name]);
+      return rows[0].id;
+    }
+    async function addUser(groupId: string, name: string) {
+      const { rows } = await pool.query<{ id: string }>(
+        'INSERT INTO users (group_id, display_name) VALUES ($1, $2) RETURNING id',
+        [groupId, name],
+      );
+      return rows[0].id;
+    }
+    const log = (userId: string, type: string, key: string, extra = '') =>
+      pool.query(
+        `INSERT INTO notification_log (user_id, notification_type, sent_for, dedupe_key${extra ? ', status' : ''})
+         VALUES ($1, $2, '2026-12-06', $3${extra ? ', $4' : ''}) ON CONFLICT (user_id, dedupe_key) DO NOTHING RETURNING id`,
+        extra ? [userId, type, key, extra] : [userId, type, key],
+      );
+
+    it('gives members notification defaults: their own clock unset, smart timing, 10 PM to 7 AM, two a day', async () => {
+      const userId = await addUser(await addGroup('Member defaults'), 'Omar');
+      const { rows } = await pool.query(
+        `SELECT timezone, smart_timing, usual_log_hour, quiet_start, quiet_end, daily_cap,
+                notification_channels, reminders_paused_at FROM users WHERE id = $1`,
+        [userId],
+      );
+      expect(rows[0]).toEqual({
+        timezone: null,
+        smart_timing: true,
+        usual_log_hour: null,
+        quiet_start: 22,
+        quiet_end: 7,
+        daily_cap: 2,
+        notification_channels: {},
+        reminders_paused_at: null,
+      });
+    });
+
+    it('rejects out-of-range member settings', async () => {
+      const userId = await addUser(await addGroup('Member checks'), 'Sam');
+      const set = (sql: string) => pool.query(`UPDATE users SET ${sql} WHERE id = $1`, [userId]);
+      await expect(set('daily_cap = 4')).rejects.toThrow(/users_daily_cap_check/);
+      await expect(set('daily_cap = 0')).rejects.toThrow(/users_daily_cap_check/);
+      await expect(set('quiet_start = 24')).rejects.toThrow(/users_quiet_start_check/);
+      await expect(set('usual_log_hour = -1')).rejects.toThrow(/users_usual_log_hour_check/);
+      await expect(set(`notification_channels = '[]'`)).rejects.toThrow(/users_notification_channels_check/);
+    });
+
+    it('gives groups the new defaults and switches', async () => {
+      const id = await addGroup('Group defaults');
+      const { rows } = await pool.query(
+        `SELECT default_smart_timing, default_quiet_start, default_quiet_end, share_finishes_enabled,
+                weekly_recap_enabled, closeout_hour FROM groups WHERE id = $1`,
+        [id],
+      );
+      expect(rows[0]).toEqual({
+        default_smart_timing: true,
+        default_quiet_start: 22,
+        default_quiet_end: 7,
+        share_finishes_enabled: true,
+        weekly_recap_enabled: true,
+        closeout_hour: 21,
+      });
+      await expect(pool.query('UPDATE groups SET closeout_hour = 24 WHERE id = $1', [id])).rejects.toThrow(
+        /groups_closeout_hour_check/,
+      );
+    });
+
+    it('dedupes on (user, dedupe_key), so one type can go out more than once a day', async () => {
+      const userId = await addUser(await addGroup('Dedupe'), 'Layla');
+      expect((await log(userId, 'milestone', 'milestone:goal-a:50')).rows).toHaveLength(1);
+      expect((await log(userId, 'milestone', 'milestone:goal-b:50')).rows).toHaveLength(1);
+      expect((await log(userId, 'milestone', 'milestone:goal-a:50')).rows).toHaveLength(0);
+    });
+
+    it('defaults a row to a sent push and only allows the known statuses and channels', async () => {
+      const userId = await addUser(await addGroup('Statuses'), 'Adam');
+      const { rows } = await log(userId, 'pace_checkin', 'pace_checkin:2026-12-06');
+      const { rows: row } = await pool.query('SELECT status, channel FROM notification_log WHERE id = $1', [rows[0].id]);
+      expect(row[0]).toEqual({ status: 'sent', channel: 'push' });
+      expect((await log(userId, 'pace_checkin', 'pace_checkin:queued', 'queued')).rows).toHaveLength(1);
+      await expect(log(userId, 'pace_checkin', 'pace_checkin:bad', 'maybe')).rejects.toThrow(/notification_log_status_check/);
+      await expect(
+        pool.query(
+          "INSERT INTO notification_log (user_id, notification_type, sent_for, dedupe_key, channel) VALUES ($1, 'x', '2026-12-06', 'x', 'sms')",
+          [userId],
+        ),
+      ).rejects.toThrow(/notification_log_channel_check/);
+    });
+
+    it('fits the longest planned notification type and requires a dedupe key', async () => {
+      const userId = await addUser(await addGroup('Types 017'), 'Zaid');
+      expect((await log(userId, 'planning_month_end_reminder_xx', 'k1')).rows).toHaveLength(1); // 30 chars
+      await expect(
+        pool.query("INSERT INTO notification_log (user_id, notification_type, sent_for) VALUES ($1, 'x', '2026-12-06')", [userId]),
+      ).rejects.toThrow(/dedupe_key/);
     });
   });
 

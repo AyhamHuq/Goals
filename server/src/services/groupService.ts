@@ -66,8 +66,9 @@ export async function createGroup(
         const { color, sortOrder } = nextSlot(0);
         const { rows: members } = await client.query<User>(
           `INSERT INTO users (group_id, display_name, avatar_color, sort_order, role, auth_user_id,
-                              push_reminders_enabled, reminder_hour)
-           SELECT $1, $2, $3, $4, 'admin', $5, g.reminder_default_enabled, g.reminder_default_hour
+                              push_reminders_enabled, reminder_hour, smart_timing, quiet_start, quiet_end)
+           SELECT $1, $2, $3, $4, 'admin', $5, g.reminder_default_enabled, g.reminder_default_hour,
+                  g.default_smart_timing, g.default_quiet_start, g.default_quiet_end
            FROM groups g WHERE g.id = $1 RETURNING *`,
           [group.id, displayName, color, sortOrder, authUserId],
         );
@@ -318,8 +319,9 @@ export async function approveJoinRequest(
         const { color, sortOrder } = nextSlot(counts[0].count);
         const { rows } = await client.query<User>(
           `INSERT INTO users (group_id, display_name, avatar_color, sort_order, role, auth_user_id,
-                              push_reminders_enabled, reminder_hour)
-           SELECT $1, $2, $3, $4, 'member', $5, g.reminder_default_enabled, g.reminder_default_hour
+                              push_reminders_enabled, reminder_hour, smart_timing, quiet_start, quiet_end)
+           SELECT $1, $2, $3, $4, 'member', $5, g.reminder_default_enabled, g.reminder_default_hour,
+                  g.default_smart_timing, g.default_quiet_start, g.default_quiet_end
            FROM groups g WHERE g.id = $1 RETURNING *`,
           [admin.group_id, request.display_name, color, sortOrder, request.auth_user_id],
         );

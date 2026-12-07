@@ -125,13 +125,14 @@ export async function nudgeMember(
   if (rows.length === 0) return { status: 'not_found' };
   if (rows[0].devices === 0) return { status: 'no_devices' };
 
-  // Claim today's slot first; the UNIQUE(user_id, type, sent_for) makes two admins' clicks race safely
+  const today = appToday();
+  // Claim today's slot first; UNIQUE(user_id, dedupe_key) makes two admins' clicks race safely
   const claimed = await pool.query(
-    `INSERT INTO notification_log (user_id, notification_type, sent_for, sent_by)
-     VALUES ($1, 'nudge', $2, $3)
-     ON CONFLICT (user_id, notification_type, sent_for) DO NOTHING
+    `INSERT INTO notification_log (user_id, notification_type, category, sent_for, sent_by, dedupe_key)
+     VALUES ($1, 'nudge', 'family', $2, $3, $4)
+     ON CONFLICT (user_id, dedupe_key) DO NOTHING
      RETURNING id`,
-    [memberId, appToday(), adminId],
+    [memberId, today, adminId, `nudge:${today}`],
   );
   if (claimed.rows.length === 0) return { status: 'already_nudged' };
 

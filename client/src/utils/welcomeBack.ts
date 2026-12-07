@@ -4,6 +4,7 @@ import { isActive } from './goalStatus';
 import { fmtValue } from './frequency';
 import { monthlyTarget, projectFinish, quickAmounts } from './pace';
 import { friendlyStep } from './newMonth';
+import { amountText, unitFor } from './units';
 
 // The "Welcome back" screen: when it shows, and the fresh plan for the days left in the month.
 
@@ -63,7 +64,7 @@ const pad = (n: number) => String(n).padStart(2, '0');
 function perDay(amount: number, unit: string, mode: 'up' | 'nearest'): string {
   const round = mode === 'up' ? Math.ceil : Math.round;
   const scaled = amount >= 10 ? round(amount) : amount >= 1 ? round(amount * 10) / 10 : round(amount * 100) / 100;
-  return `${scaled} ${unit} a day`;
+  return `${scaled} ${unitFor(scaled, unit)} a day`;
 }
 
 /** The amount still needed each day for the rest of the month, in the goal's own unit. */
@@ -111,7 +112,7 @@ export function buildPlan(goals: GoalWithProgress[], ctx: PlanContext): PlanRow[
     const progress =
       goal.goal_type === 'measurement'
         ? `Now at ${fmtValue(goal.current_value)} ${goal.unit}`
-        : `${fmtValue(Math.round(goal.current_value * 10) / 10)} ${goal.unit} so far`;
+        : `${amountText(Math.round(goal.current_value * 10) / 10, goal.unit)} so far`;
     const base = { goalId: goal.id, name, progress, lowerTo: null, ratio: 1 };
 
     if (goal.frequency_type === 'daily') {

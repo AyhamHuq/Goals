@@ -5,6 +5,7 @@ import type { PersonalDashboardResponse } from '../../types';
 import { useUpdateGoal } from '../../hooks/useGoals';
 import { CARD_SX, COLORS, FONTS } from '../../theme/tokens';
 import { fmtValue } from '../../utils/frequency';
+import { amountText } from '../../utils/units';
 import { PlanRow, buildPlan, daysLeftIn, focusOf } from '../../utils/welcomeBack';
 import ProgressLogDialog from '../progress/ProgressLogDialog';
 import { useToast } from '../Toast';
@@ -132,14 +133,14 @@ export default function WelcomeBack({ name, data, day, onDismiss }: WelcomeBackP
       <Box sx={{ bgcolor: COLORS.successTint.bg, border: `1px solid ${COLORS.successTint.border}`, borderRadius: '18px', p: 1.75, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
         <Typography sx={{ fontSize: 14, fontWeight: 700, color: COLORS.successTint.fg }}>Start small today</Typography>
         <Typography sx={{ fontSize: 14, lineHeight: 1.45, color: COLORS.ink }}>
-          {focus?.amount ? `${fmtValue(focus.amount)} ${focus.goal.unit} counts.` : 'A little today counts.'} The plan above adjusts as you log.
+          {focus?.amount ? `${amountText(focus.amount, focus.goal.unit)} counts.` : 'A little today counts.'} The plan above adjusts as you log.
         </Typography>
       </Box>
 
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
         {focus && (
           <Button variant="contained" fullWidth onClick={() => setLogOpen(true)} sx={{ height: 52, fontSize: 16 }}>
-            {focus.amount ? `Log ${fmtValue(focus.amount)} ${focus.goal.unit}` : 'Log progress'}
+            {focus.amount ? `Log ${amountText(focus.amount, focus.goal.unit)}` : 'Log progress'}
           </Button>
         )}
         <Button variant="outlined" fullWidth onClick={onDismiss} sx={{ height: 44 }}>

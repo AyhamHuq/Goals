@@ -182,5 +182,6 @@ describe('POST /api/manage/members/:id/nudge', () => {
     const insert = calls(/INSERT INTO notification_log/)[0];
     expect(insert[1][0]).toBe(TEAMMATE_ID);
     expect(insert[1][2]).toBe(ME_ID);
+    expect(insert[1][3]).toBe(`nudge:${insert[1][1]}`);
   });
 });

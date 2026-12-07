@@ -22,13 +22,13 @@ const noon = (date: string) => new Date(`${date}T12:00:00`);
  * Takes today's slot for this reminder. Returns false when it was already taken, so two runs
  * that overlap (or a restart within the hour) never send the same reminder twice.
  */
-async function claimSlot(userId: string, type: string, date: string): Promise<boolean> {
+async function claimSlot(userId: string, type: string, category: string, date: string): Promise<boolean> {
   const { rows } = await pool.query(
-    `INSERT INTO notification_log (user_id, notification_type, sent_for)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (user_id, notification_type, sent_for) DO NOTHING
+    `INSERT INTO notification_log (user_id, notification_type, category, sent_for, dedupe_key)
+     VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (user_id, dedupe_key) DO NOTHING
      RETURNING id`,
-    [userId, type, date],
+    [userId, type, category, date, `${type}:${date}`],
   );
   return rows.length > 0;
 }
@@ -48,7 +48,7 @@ export async function sendDailyReminders(date: string, hour: number): Promise<vo
 
   for (const user of rows) {
     try {
-      if (!(await claimSlot(user.id, 'reminder_daily', date))) continue;
+      if (!(await claimSlot(user.id, 'reminder_daily', 'pace', date))) continue;
       const streak = await getUserStreak(user.id, noon(date));
       const body =
         streak > 0
@@ -82,7 +82,7 @@ export async function sendCloseoutReminders(date: string): Promise<void> {
 
   for (const user of rows) {
     try {
-      if (!(await claimSlot(user.id, 'reminder_closeout', date))) continue;
+      if (!(await claimSlot(user.id, 'reminder_closeout', 'streak', date))) continue;
       const streak = await getUserStreak(user.id, noon(date));
       const body =
         streak > 0

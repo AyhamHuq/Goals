@@ -23,6 +23,15 @@ CREATE TABLE IF NOT EXISTS users (
     push_reminders_enabled BOOLEAN NOT NULL DEFAULT FALSE,   -- 004/006 (the daily reminder switch)
     reminder_hour         SMALLINT NOT NULL DEFAULT 20 CHECK (reminder_hour BETWEEN 0 AND 23),   -- 004, constrained in 015
     phone                 VARCHAR(20),                         -- 001, unused
+    -- 017: personalized notifications (see "Personalized notifications")
+    timezone              VARCHAR(64),                         -- IANA name from the browser; NULL = APP_TIMEZONE
+    smart_timing          BOOLEAN NOT NULL DEFAULT TRUE,       -- check in at usual_log_hour instead of reminder_hour
+    usual_log_hour        SMALLINT CHECK (usual_log_hour BETWEEN 0 AND 23),   -- learned nightly; NULL = not enough logs yet
+    quiet_start           SMALLINT NOT NULL DEFAULT 22 CHECK (quiet_start BETWEEN 0 AND 23),
+    quiet_end             SMALLINT NOT NULL DEFAULT 7 CHECK (quiet_end BETWEEN 0 AND 23),
+    daily_cap             SMALLINT NOT NULL DEFAULT 2 CHECK (daily_cap BETWEEN 1 AND 3),   -- pushes a day
+    notification_channels JSONB NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(notification_channels) = 'object'),  -- overrides of DEFAULT_CHANNELS
+    reminders_paused_at   TIMESTAMPTZ,                         -- set by the lapse journey's last step, cleared by any log
     created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_users_group ON users(group_id);
@@ -132,20 +141,32 @@ CREATE TABLE IF NOT EXISTS likes (
 CREATE INDEX IF NOT EXISTS idx_likes_goal ON likes(goal_id);
 CREATE INDEX IF NOT EXISTS idx_likes_user ON likes(liker_user_id);
 
--- 004 (+ sent_by in 015): the log that keeps reminders and nudges to one a day. notification_type is
--- 'reminder_daily', 'reminder_closeout' or 'nudge'; the UNIQUE constraint is what makes the claim atomic.
+-- 004 (+ sent_by in 015, reshaped in 017): every push and email a member is sent. notification_type is a
+-- NotificationKind (notifications/types.ts). UNIQUE(user_id, dedupe_key) is what makes a claim atomic:
+-- a key is sent at most once (see "Personalized notifications" for the key conventions).
 CREATE TABLE IF NOT EXISTS notification_log (
     id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id           UUID NOT NULL REFERENCES users(id),
-    notification_type VARCHAR(20) NOT NULL,
-    sent_for          DATE NOT NULL,
+    notification_type VARCHAR(32) NOT NULL,                     -- 017: widened from 20
+    sent_for          DATE NOT NULL,                            -- the member's local date it was for
     sent_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     twilio_sid        VARCHAR(50),                              -- unused since the move to Web Push
     sent_by           UUID REFERENCES users(id) ON DELETE SET NULL,   -- 015: the admin who sent a nudge
-    UNIQUE(user_id, notification_type, sent_for)
+    category          VARCHAR(16),                              -- 017: a Category (pace, streak, family, ...)
+    channel           VARCHAR(8) NOT NULL DEFAULT 'push' CHECK (channel IN ('push','email')),
+    goal_id           UUID REFERENCES goals(id) ON DELETE SET NULL,
+    status            VARCHAR(8) NOT NULL DEFAULT 'sent' CHECK (status IN ('queued','sent','skipped','failed')),
+    deliver_after     TIMESTAMPTZ,                              -- queued sends (quiet hours, snooze) go out after this
+    opened_at         TIMESTAMPTZ,                              -- set when the notification is tapped
+    payload           JSONB,                                    -- title, body, url, ... for a queued send
+    dedupe_key        VARCHAR(160) NOT NULL,                    -- 017: backfilled as type || ':' || sent_for
+    CONSTRAINT notification_log_user_dedupe_key UNIQUE (user_id, dedupe_key)   -- 017: replaced UNIQUE(user_id, notification_type, sent_for)
 );
 CREATE INDEX IF NOT EXISTS idx_notification_log_user ON notification_log(user_id);
 CREATE INDEX notification_log_day_idx ON notification_log (sent_for, notification_type);   -- 015
+CREATE INDEX notification_log_user_sent_idx ON notification_log (user_id, sent_at);       -- 017: the daily cap
+CREATE INDEX notification_log_queued_idx ON notification_log (deliver_after) WHERE status = 'queued';   -- 017
+CREATE INDEX progress_entries_goal_created_idx ON progress_entries (goal_id, created_at);  -- 017: usual log hour
 
 -- 008/009 (+ audit columns in 015): the group's gift card challenge
 CREATE TABLE IF NOT EXISTS gift_card_challenges (
@@ -227,6 +248,15 @@ ALTER TABLE groups
     ADD COLUMN reminder_default_enabled  BOOLEAN  NOT NULL DEFAULT TRUE,
     ADD COLUMN reminder_default_hour     SMALLINT NOT NULL DEFAULT 20 CHECK (reminder_default_hour BETWEEN 0 AND 23),
     ADD COLUMN closeout_reminder_enabled BOOLEAN  NOT NULL DEFAULT FALSE;
+
+-- Personalized notifications (migration 017): defaults copied onto new members, and group-wide switches
+ALTER TABLE groups
+    ADD COLUMN default_smart_timing   BOOLEAN  NOT NULL DEFAULT TRUE,
+    ADD COLUMN default_quiet_start    SMALLINT NOT NULL DEFAULT 22 CHECK (default_quiet_start BETWEEN 0 AND 23),
+    ADD COLUMN default_quiet_end      SMALLINT NOT NULL DEFAULT 7 CHECK (default_quiet_end BETWEEN 0 AND 23),
+    ADD COLUMN share_finishes_enabled BOOLEAN  NOT NULL DEFAULT TRUE,   -- "Share finishes with the group"
+    ADD COLUMN weekly_recap_enabled   BOOLEAN  NOT NULL DEFAULT TRUE,   -- the Sunday recap email
+    ADD COLUMN closeout_hour          SMALLINT NOT NULL DEFAULT 21 CHECK (closeout_hour BETWEEN 0 AND 23);  -- replaces CLOSEOUT_HOUR
 
 CREATE TABLE group_join_requests (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -889,7 +919,111 @@ Body: { subscription: { endpoint, keys: { p256dh, auth } } }
 
 ### Daily completions and the notification log
 
-Members mark a day as done ("Close out") via `POST /api/daily-completions` (see [Daily completions](#daily-completions)). That table, not raw progress entries, drives the streak. `notification_log` (schema above) keeps reminders and nudges to one per member per day.
+Members mark a day as done ("Close out") via `POST /api/daily-completions` (see [Daily completions](#daily-completions)). That table, not raw progress entries, drives the streak. `notification_log` (schema above) records every notification; its `dedupe_key` keeps each one to a single send (see [Personalized notifications](#personalized-notifications)).
+
+## Personalized notifications
+
+Every message names one goal, the exact amount, and what it changes ("Reading: 12 pages keeps you on pace"). It arrives at the member's usual time, never in their quiet hours, and within their daily limit. The design is the "Personalized notifications" and "When people drift" sections of the redesign canvas.
+
+This is being built in stages. Migration 017 and the shared types are in place. Parts marked *(planned)* below are the agreed contract and are not live yet. Each stage updates its part of this section.
+
+### Pipeline (`server/src/services/notifications/`)
+
+```
+trigger (planner, every 15 min) ─┐
+event hook (log, like, nudge...) ┴→ facts → composer(kind, facts) → Message → deliver() → push / email
+```
+
+| File | Role |
+|---|---|
+| `types.ts` | Shared shapes: `Category`, `NotificationKind`, `Message`, `PushPayload`, `DeliveryResult`, `GoalFacts`, `PlannerUser` and `Trigger`. |
+| `categories.ts` | The category list, `DEFAULT_CHANNELS`, `KIND_CATEGORY`, `effectiveChannels(overrides)`, `parseChannelOverrides(raw)` and `countsTowardCap`. |
+| `dispatcher.ts` | `deliver(userId, msg)`. For now it forwards pushes to `sendPushNotification`. *(planned)* The full version runs in order: (1) skip if the category or channel is off, or reminders are paused; (2) hold the message in quiet hours (`status 'queued'`, `deliver_after` = the end of quiet hours); (3) skip once over `daily_cap`; (4) claim `dedupe_key`; (5) send the rich payload or the email; (6) record the outcome. |
+| `triggers/index.ts` | The planner's list of `Trigger`s. Each trigger has its own file in `triggers/`. |
+| `planner.ts` *(planned)* | Runs every 15 minutes (`trackCronRun('notifications')`). It loads each member as a `PlannerUser` on their own clock and runs every trigger whose `due()` is true. It also flushes queued rows whose `deliver_after` has passed. |
+| `pace.ts`, `facts.ts`, `composer.ts`, `usualHour.ts` *(planned)* | `pace.ts` is the server port of the client's pace math. `facts.ts` builds `GoalFacts`. `composer.ts` holds pure templates `(kind, facts) → {title, body, url, actions}` in one voice. `usualHour.ts` learns `usual_log_hour` nightly. |
+
+### Categories
+
+A member chooses Push and/or Email per category in My notifications. Their choices are stored as overrides in `users.notification_channels`, for example `{"recap": {"push": true}}`, on top of these defaults:
+
+| Category | Default | What goes in it (`NotificationKind`) | Counts toward the daily limit |
+|---|---|---|---|
+| `pace` | push | `pace_checkin` | yes |
+| `streak` | push | `streak_at_risk` | yes |
+| `milestone` | push | `milestone` (50%, 80%, done) | yes |
+| `family` | push | `like`, `nudge`, `family_finishes` | yes |
+| `planning` | push + email | `planning_joined`, `planning_month_end`, `planning_no_goals`, `planning_email`, `finished_early` | yes (push) |
+| `recap` | email | `weekly_recap` | no (email) |
+| `welcome_back` | push + email | `lapse_d3`, `lapse_d7`, `lapse_d14` | yes (push) |
+| `group` | push, can't be turned off | `join_request`, `goal_type_proposal`, `goal_type_decision`, `challenge_*`, `test` | no |
+
+### Dedupe keys
+
+`deliver()` sends each `(user, dedupe_key)` at most once. Dates are the member's local date.
+
+| Message | Key |
+|---|---|
+| Once a day | `<kind>:<YYYY-MM-DD>`, e.g. `pace_checkin:2026-12-06` (old rows: `reminder_daily:…`, `nudge:…`) |
+| Milestone | `milestone:<goalId>:<50\|80\|100>` |
+| Lapse journey step | `lapse:<first quiet day>:d3\|d7\|d14` |
+| Planning journey step | `planning:<YYYY-MM>:joined1\|joined3\|month_end\|no_goals\|email` |
+| Weekly recap | `weekly_recap:<Sunday's date>` |
+| Like | `like:<goalId>:<likerId>:<date>` |
+
+### Push payload and deep links *(planned)*
+
+The service worker (`client/public/sw.js`) receives a `PushPayload`:
+
+```json
+{ "title": "Reading: 12 pages keeps you on pace",
+  "body": "You're 4 pages behind for December, and tonight's 12 squares it.",
+  "url": "/?log=<goalId>&amount=12",
+  "tag": "pace",
+  "nid": "<notification_log.id>",
+  "actions": [{ "action": "log", "title": "Log 12 pages" }, { "action": "snooze", "title": "Remind me at 9" }] }
+```
+
+When tapped, the service worker focuses or opens the app at `url` and POSTs `/api/notifications/<nid>/opened`. The `log` action opens `url`, and `snooze` POSTs `/api/notifications/<nid>/snooze`. `/?log=<goalId>&amount=<n>` on Today opens the log sheet for that goal, prefilled with `n`.
+
+### API *(planned)*
+
+```
+GET /api/notifications/preferences
+→ { push_reminders_enabled, reminder_hour, smart_timing, usual_log_hour, timezone,
+    quiet_start, quiet_end, daily_cap,
+    channels: Record<Category, { push: boolean, email: boolean }> }   (effective, group included)
+
+PATCH /api/notifications/preferences
+Body: any of { push_reminders_enabled, reminder_hour (0-23), smart_timing, timezone (IANA),
+               quiet_start (0-23), quiet_end (0-23), daily_cap (1-3),
+               channels: { <user category>: { push?: boolean, email?: boolean } } }   (merged into the overrides)
+→ 200 same shape as GET
+
+POST /api/notifications/:nid/opened     → 204   (only my own rows; sets opened_at once)
+POST /api/notifications/:nid/snooze     Body: { hour?: 0-23 } (default: an hour from now)  → 202 { deliver_after }
+POST /api/notifications/test            → 200 { outcome: DeliveryOutcome }
+GET|POST /api/notifications/unsubscribe?token=<hmac(userId, category)>   (no session; turns that category's email off)
+
+PATCH /api/users/:id/touch              Body: { timezone?: IANA }   (the browser's zone, saved when valid)
+
+GET|PATCH /api/manage/settings          adds: default_smart_timing, default_quiet_start, default_quiet_end,
+                                        share_finishes_enabled, weekly_recap_enabled, closeout_hour
+GET /api/manage/notifications/stats     → { checkins_sent_7d: number, led_to_log_2h_pct: number | null }
+
+POST /api/goals/carry-over              Body: { goals: [{ from_goal_id, target_value }] }
+→ 201 Goal[]   (copies last month's approved goals into the current month; no approval needed)
+```
+
+`PATCH /api/users/:id/preferences` stays as an alias for one release.
+
+### Time zones
+
+Each member's notifications run on their own clock: `users.timezone`, or `APP_TIMEZONE` while it is unset. `appClock.ts` takes an optional zone: `appToday(now, tz)` and `appHour(now, tz)`. It also has `isValidTimeZone(tz)`, and `nextLocalHour(now, tz, hour)` for the next time that zone's clock reads `hour`:00, such as when quiet hours end; it handles :30/:45 offsets and DST. "Logged today" for a trigger means a `progress_entries.created_at` (or a close-out) on the member's local date. Goal months (`period_key`), the streak day and the dashboard's "today" stay on `APP_TIMEZONE`, so a notification never quotes a number the app doesn't show.
+
+### Group defaults
+
+New members copy `reminder_default_enabled`, `reminder_default_hour`, `default_smart_timing`, `default_quiet_start` and `default_quiet_end` from their group when the profile is created (`groupService.createGroup` and `approveJoinRequest`). Changing a default later doesn't change existing members.
 
 ## Observability
 

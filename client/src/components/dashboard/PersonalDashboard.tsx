@@ -7,7 +7,10 @@ import { usePeriodContext } from '../../context/PeriodContext';
 import { usePersonalDashboard } from '../../hooks/useDashboard';
 import { useMarkDayComplete, useUnmarkDayComplete } from '../../hooks/useDailyCompletions';
 import { CARD_SX, COLORS, FONTS, SECTION_LABEL_SX } from '../../theme/tokens';
+import { useNewMonth, useWelcomeBack } from '../../hooks/useTodayScreens';
 import GoalCard from './GoalCard';
+import WelcomeBack from './WelcomeBack';
+import NewMonth from './NewMonth';
 import WeekStrip from './WeekStrip';
 import { MonthSummaryCard, MonthSummaryTiles } from './MonthSummary';
 import GoalDetail from '../progress/GoalDetail';
@@ -89,6 +92,25 @@ export default function PersonalDashboard() {
   const weekday = format(day, 'EEEE');
   const dayCompleted = data?.day_completed ?? false;
 
+  // The two screens that can come before Today. A notification deep link (?log=) or an open
+  // goal is the point of the visit, so neither screen gets in its way.
+  const screenContext = {
+    meId: selectedUser?.id,
+    viewedUserId: selectedUser?.id,
+    data,
+    day: selectedDay,
+    viewingToday: isCurrentPeriod && isToday,
+    suppressed: searchParams.has('log') || searchParams.has('goal'),
+  };
+  const welcomeBack = useWelcomeBack(screenContext);
+  const newMonth = useNewMonth(screenContext);
+  // New month comes first: a member back after a lapse is setting up the month, and goals made a
+  // moment ago need no "Welcome back" plan. Leaving New month also settles this lapse's Welcome back.
+  const leaveNewMonth = () => {
+    newMonth.dismiss();
+    welcomeBack.dismiss();
+  };
+
   const goalParam = searchParams.get('goal');
   const openGoal = (id: string) => setSearchParams({ goal: id });
   const closeGoal = () => setSearchParams({});
@@ -119,6 +141,25 @@ export default function PersonalDashboard() {
         <Typography variant="body2">Check your connection and try again.</Typography>
       </Box>
     );
+  }
+
+  if (data && selectedUser && newMonth.show) {
+    return (
+      <NewMonth
+        userId={selectedUser.id}
+        groupId={selectedUser.group_id}
+        periodKey={newMonth.periodKey}
+        day={selectedDay}
+        lastMonthGoals={newMonth.lastMonthGoals}
+        candidates={newMonth.candidates}
+        onAddGoal={shell.openNewGoal}
+        onDismiss={leaveNewMonth}
+        onDone={welcomeBack.dismiss}
+      />
+    );
+  }
+  if (data && selectedUser && welcomeBack.show) {
+    return <WelcomeBack name={selectedUser.display_name} data={data} day={selectedDay} onDismiss={welcomeBack.dismiss} />;
   }
 
   // Phones show the goal full screen in place of the list
@@ -165,7 +206,7 @@ export default function PersonalDashboard() {
       <Typography component="h2" sx={{ ...SECTION_LABEL_SX, mx: 0.5 }}>
         Your goals
       </Typography>
-      {isLoading ? (
+      {isLoading || newMonth.loading ? (
         <>
           <CardSkeleton />
           <CardSkeleton />

@@ -88,6 +88,24 @@ describe('ProgressLogDialog units', () => {
   });
 });
 
+describe('ProgressLogDialog initialAmount', () => {
+  it('starts at the given amount instead of the middle preset', () => {
+    render(<ProgressLogDialog open onClose={vi.fn()} goal={makeGoal()} initialAmount={5} />);
+    expect(screen.getByRole('spinbutton')).toHaveValue(5);
+  });
+
+  it('logs the given amount as it stands', async () => {
+    render(<ProgressLogDialog open onClose={vi.fn()} goal={makeGoal()} initialAmount={5} />);
+    await userEvent.click(screen.getByRole('button', { name: /^Log 5 pages/ }));
+    expect(mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ goal_id: 'g1', value: 5 }));
+  });
+
+  it('starts at the middle preset without it', () => {
+    render(<ProgressLogDialog open onClose={vi.fn()} goal={makeGoal({ frequency_type: 'daily', target_value: 30, unit: 'minutes', category: null })} />);
+    expect(screen.getByRole('spinbutton')).toHaveValue(30);
+  });
+});
+
 describe('ProgressLogDialog amount field', () => {
   it('sizes the field in the amount\'s own font so a multi-digit amount is not clipped', () => {
     // The field's width is in ch units, which come from the element's font. Set on the inner

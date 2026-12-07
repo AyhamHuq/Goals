@@ -12,8 +12,9 @@ import {
 } from '../challengeService';
 
 jest.mock('../../db/pool', () => ({ pool: { query: jest.fn() } }));
-jest.mock('../pushService', () => ({
-  sendPushNotification: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }),
+jest.mock('../notifications/dispatcher', () => ({
+  ...jest.requireActual('../notifications/dispatcher'),
+  deliver: jest.fn(),
 }));
 jest.mock('../../config', () => ({ config: { timezone: 'America/New_York' } }));
 jest.mock('../progressSnapshot', () => ({
@@ -22,12 +23,12 @@ jest.mock('../progressSnapshot', () => ({
 }));
 
 import { pool } from '../../db/pool';
-import { sendPushNotification } from '../pushService';
+import { deliver } from '../notifications/dispatcher';
 import { groupGoalProgress } from '../progressSnapshot';
 import * as clock from '../appClock';
 
 const mockQuery = pool.query as jest.Mock;
-const mockPush = sendPushNotification as jest.Mock;
+const mockPush = deliver as jest.Mock;
 const mockProgress = groupGoalProgress as jest.Mock;
 
 const GROUP_ID = '22222222-2222-4222-8222-222222222222';
@@ -57,7 +58,7 @@ const challengeRow = (over: Record<string, unknown> = {}) => ({
 beforeEach(() => {
   mockQuery.mockReset();
   mockPush.mockReset();
-  mockPush.mockResolvedValue({ sent: 1, failed: 0 });
+  mockPush.mockResolvedValue({ outcome: 'sent' });
   mockProgress.mockReset();
   mockProgress.mockResolvedValue([]);
   jest.spyOn(clock, 'appToday').mockReturnValue('2026-12-08');
@@ -77,6 +78,15 @@ describe('createChallenge', () => {
     const insert = mockQuery.mock.calls[1];
     expect(insert[1]).toEqual([GROUP_ID, '2026-12-08', '2026-12-21', 'Coffee', '25', ADMIN_ID]);
     expect(mockPush).toHaveBeenCalledTimes(2);
+    expect(mockPush).toHaveBeenCalledWith(
+      'u1',
+      expect.objectContaining({
+        kind: 'challenge_started',
+        channel: 'push',
+        dedupeKey: `challenge_started:${CHALLENGE_ID}`,
+        title: 'Gift Card Challenge Started!',
+      }),
+    );
   });
 
   it('refuses while another challenge is active or judging', async () => {
@@ -148,8 +158,23 @@ describe('pickWinner', () => {
 
     expect(await pickWinner(GROUP_ID, CHALLENGE_ID, MEMBER_ID, ADMIN_ID)).toEqual({ status: 'ok' });
     expect(mockQuery.mock.calls[2][1]).toEqual([CHALLENGE_ID, MEMBER_ID, ADMIN_ID]);
-    expect(mockPush).toHaveBeenCalledWith(MEMBER_ID, expect.stringContaining('Won'), expect.any(String));
-    expect(mockPush).toHaveBeenCalledWith(OTHER_ADMIN_ID, 'Challenge Winner Selected', expect.stringContaining('Omar picked Layla'));
+    expect(mockPush).toHaveBeenCalledWith(
+      MEMBER_ID,
+      expect.objectContaining({
+        kind: 'challenge_winner',
+        dedupeKey: `challenge_winner:${CHALLENGE_ID}`,
+        title: expect.stringContaining('Won'),
+      }),
+    );
+    expect(mockPush).toHaveBeenCalledWith(
+      OTHER_ADMIN_ID,
+      expect.objectContaining({
+        kind: 'challenge_winner',
+        dedupeKey: `challenge_winner:${CHALLENGE_ID}:admin`,
+        title: 'Challenge Winner Selected',
+        body: expect.stringContaining('Omar picked Layla'),
+      }),
+    );
     expect(mockPush).toHaveBeenCalledTimes(2);
   });
 });
@@ -179,7 +204,14 @@ describe('transitionExpiredChallenges', () => {
     await transitionExpiredChallenges();
     expect(mockQuery.mock.calls[0][1]).toEqual(['2026-12-08']);
     expect(mockPush).toHaveBeenCalledTimes(2);
-    expect(mockPush).toHaveBeenCalledWith(ADMIN_ID, 'Challenge Ended!', expect.any(String));
+    expect(mockPush).toHaveBeenCalledWith(
+      ADMIN_ID,
+      expect.objectContaining({
+        kind: 'challenge_judging',
+        dedupeKey: `challenge_judging:${CHALLENGE_ID}`,
+        title: 'Challenge Ended!',
+      }),
+    );
   });
 
   it('sends nothing when no challenge ended', async () => {

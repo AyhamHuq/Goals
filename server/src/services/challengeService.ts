@@ -1,5 +1,5 @@
 import { pool } from '../db/pool';
-import { sendPushNotification } from './pushService';
+import { deliver, eventMessage } from './notifications/dispatcher';
 import { addDays, appToday, daysBetween } from './appClock';
 import { adminIdsOf } from './groupAdmins';
 import { averageByUser, groupGoalProgress } from './progressSnapshot';
@@ -111,10 +111,14 @@ export async function createChallenge(
     ? `a ${giftCardAmount ? `$${giftCardAmount} ` : ''}${giftCardName} gift card`
     : 'a gift card';
   for (const user of usersResult.rows) {
-    sendPushNotification(
+    deliver(
       user.id,
-      'Gift Card Challenge Started!',
-      `A new challenge has started! Log every day for the next ${durationDays} days for a chance to win ${prize}.`,
+      eventMessage(
+        'challenge_started',
+        `challenge_started:${challenge.id}`,
+        'Gift Card Challenge Started!',
+        `A new challenge has started! Log every day for the next ${durationDays} days for a chance to win ${prize}.`,
+      ),
     ).catch((err) => log.error({ err, userId: user.id }, 'notification failed'));
   }
 
@@ -245,10 +249,14 @@ export async function pickWinner(
   );
 
   const winnerName: string = winner.rows[0].display_name;
-  sendPushNotification(
+  deliver(
     winnerId,
-    'Congratulations! You Won!',
-    "You won the gift card challenge! You'll receive your gift card soon.",
+    eventMessage(
+      'challenge_winner',
+      `challenge_winner:${challengeId}`,
+      'Congratulations! You Won!',
+      "You won the gift card challenge! You'll receive your gift card soon.",
+    ),
   ).catch((err) => log.error({ err, userId: winnerId }, 'notification failed'));
 
   // The other admins of the group know who to send the gift card to
@@ -258,10 +266,14 @@ export async function pickWinner(
   ]);
   const by = actor.rows[0]?.display_name ?? 'An admin';
   for (const id of admins) {
-    sendPushNotification(
+    deliver(
       id,
-      'Challenge Winner Selected',
-      `${by} picked ${winnerName} as the winner. Don't forget to send the gift card!`,
+      eventMessage(
+        'challenge_winner',
+        `challenge_winner:${challengeId}:admin`,
+        'Challenge Winner Selected',
+        `${by} picked ${winnerName} as the winner. Don't forget to send the gift card!`,
+      ),
     ).catch((err) => log.error({ err, userId: id }, 'notification failed'));
   }
   return { status: 'ok' };
@@ -287,10 +299,14 @@ export async function transitionExpiredChallenges(): Promise<void> {
   for (const row of result.rows) {
     const admins = await adminIdsOf(pool, row.group_id);
     for (const id of admins) {
-      sendPushNotification(
+      deliver(
         id,
-        'Challenge Ended!',
-        'The gift card challenge has ended! Time to review the standings and pick a winner.',
+        eventMessage(
+          'challenge_judging',
+          `challenge_judging:${row.id}`,
+          'Challenge Ended!',
+          'The gift card challenge has ended! Time to review the standings and pick a winner.',
+        ),
       ).catch((err) => log.error({ err, userId: id }, 'notification failed'));
     }
   }

@@ -3,6 +3,7 @@ import { pool } from '../db/pool';
 import { config } from '../config';
 import { logger } from '../logger';
 import { metrics } from '../metrics';
+import type { PushPayload } from './notifications/types';
 
 const log = logger.child({ module: 'push' });
 
@@ -44,7 +45,17 @@ function initWebPush(): typeof webpush | null {
   return webpush;
 }
 
+/**
+ * Sends a title and body that opens the app. A thin wrapper over sendPushPayload, kept until
+ * every caller goes through notifications/dispatcher.ts's deliver().
+ */
 export async function sendPushNotification(userId: string, title: string, body: string): Promise<PushResult> {
+  return sendPushPayload(userId, { title, body, url: '/' });
+}
+
+/** Sends the full JSON payload (title, body, url, tag, nid, actions) to every device of a member. */
+export async function sendPushPayload(userId: string, payload: PushPayload): Promise<PushResult> {
+  const { title, body } = payload;
   const wp = initWebPush();
   if (!wp) {
     // No VAPID keys: nothing is sent. The body (which can name members) is only logged in development.
@@ -54,6 +65,7 @@ export async function sendPushNotification(userId: string, title: string, body: 
     );
     return { sent: 0, failed: 0 };
   }
+  const json = JSON.stringify(payload);
 
   const result = await pool.query(
     'SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = $1',
@@ -76,7 +88,7 @@ export async function sendPushNotification(userId: string, title: string, body: 
       keys: { p256dh: sub.p256dh, auth: sub.auth },
     };
     try {
-      await wp.sendNotification(subscription, JSON.stringify({ title, body }));
+      await wp.sendNotification(subscription, json);
       metrics.pushSent.inc({ outcome: 'sent' });
       sent++;
     } catch (err: any) {

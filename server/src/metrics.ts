@@ -63,6 +63,12 @@ export const metrics = {
     labelNames: ['outcome'] as const,
     registers: [registry],
   }),
+  notifications: new Counter({
+    name: 'goals_notifications_total',
+    help: 'Notifications by category, channel and delivery outcome (sent, queued, skipped_pref, skipped_cap, duplicate, no_target, failed)',
+    labelNames: ['category', 'channel', 'outcome'] as const,
+    registers: [registry],
+  }),
   cronRuns: new Counter({
     name: 'goals_cron_runs_total',
     help: 'Scheduled job runs by job and outcome (success, failure)',

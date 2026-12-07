@@ -1,0 +1,160 @@
+import { differenceInCalendarDays, parseISO } from 'date-fns';
+import type { GoalWithProgress } from '../types';
+import { isActive } from './goalStatus';
+import { fmtValue } from './frequency';
+import { monthlyTarget, projectFinish, quickAmounts } from './pace';
+import { friendlyStep } from './newMonth';
+
+// The "Welcome back" screen: when it shows, and the fresh plan for the days left in the month.
+
+/** Days without a log that make a lapse. */
+export const LAPSE_DAYS = 3;
+
+/**
+ * A goal is out of reach when the amount it now needs each day is more than this many times its
+ * original daily pace (the month's target spread over the whole month). Past it, the screen
+ * offers to lower the target.
+ */
+export const STRETCH_RATIO = 1.3;
+
+/** Whole days from the last log to `today` (both YYYY-MM-DD), or null when nothing was ever logged. */
+export function daysSinceLog(lastLoggedOn: string | null, today: string): number | null {
+  if (!lastLoggedOn) return null;
+  return Math.max(0, differenceInCalendarDays(parseISO(today), parseISO(lastLoggedOn)));
+}
+
+/** Has the member gone 3 or more days without logging? Never for someone who has not logged at all. */
+export function isLapsed(lastLoggedOn: string | null, today: string): boolean {
+  const days = daysSinceLog(lastLoggedOn, today);
+  return days !== null && days >= LAPSE_DAYS;
+}
+
+export interface PlanContext {
+  /** Day of the month today is (1 = the 1st): the dashboard's days_elapsed */
+  daysElapsed: number;
+  daysInMonth: number;
+}
+
+/** The days after today in the month. */
+export function daysLeftIn(ctx: PlanContext): number {
+  return Math.max(ctx.daysInMonth - ctx.daysElapsed, 0);
+}
+
+export interface PlanRow {
+  goalId: string;
+  name: string;
+  /** "170 pages so far" */
+  progress: string;
+  kind: 'daily' | 'done' | 'reachable' | 'stretch';
+  /** The old daily amount (shown struck through); null when there is none to compare */
+  was: string | null;
+  /** The new daily amount, or "Fresh start today" / "Already done" */
+  now: string;
+  note: string;
+  /** A lower monthly target to offer ("Lower to 80?"), only for a stretch goal that can be lowered */
+  lowerTo: number | null;
+  /** The new daily amount against the old one */
+  ratio: number;
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** "13 a day": whole numbers from 10, tenths from 1, hundredths below, rounded up (or to nearest) */
+function perDay(amount: number, unit: string, mode: 'up' | 'nearest'): string {
+  const round = mode === 'up' ? Math.ceil : Math.round;
+  const scaled = amount >= 10 ? round(amount) : amount >= 1 ? round(amount * 10) / 10 : round(amount * 100) / 100;
+  return `${scaled} ${unit} a day`;
+}
+
+/** The amount still needed each day for the rest of the month, in the goal's own unit. */
+function requiredPerDay(goal: GoalWithProgress, ctx: PlanContext): { amount: number; done: boolean } {
+  const day = `${goal.period_key}-${pad(Math.max(ctx.daysElapsed, 1))}`;
+  const projection = projectFinish(goal, ctx.daysElapsed, day);
+  if (projection) return { amount: projection.requiredPerDay, done: projection.done };
+
+  // Nothing made yet (or moving the wrong way): the whole distance over the days left
+  const left = Math.max(daysLeftIn(ctx), 1);
+  if (goal.goal_type === 'measurement') {
+    const start = goal.start_value ?? goal.current_value;
+    const direction = goal.target_value >= start ? 1 : -1;
+    const remaining = (goal.target_value - goal.current_value) * direction;
+    return { amount: Math.max(remaining, 0) / left, done: remaining <= 0 };
+  }
+  const remaining = monthlyTarget(goal) - goal.current_value;
+  return { amount: Math.max(remaining, 0) / left, done: remaining <= 0 };
+}
+
+/** The month's target spread over every day of the month: the pace the goal was set at. */
+function originalPerDay(goal: GoalWithProgress, ctx: PlanContext): number {
+  if (goal.goal_type === 'measurement') {
+    const start = goal.start_value ?? goal.current_value;
+    return Math.abs(goal.target_value - start) / ctx.daysInMonth;
+  }
+  return monthlyTarget(goal) / ctx.daysInMonth;
+}
+
+/** The monthly target that the original pace would reach by month end from here, rounded; null when none makes sense. */
+function lowerTarget(goal: GoalWithProgress, ctx: PlanContext): number | null {
+  if (goal.goal_type === 'measurement' || goal.frequency_type !== 'total') return null;
+  const reach = goal.current_value + originalPerDay(goal, ctx) * daysLeftIn(ctx);
+  const step = friendlyStep(reach);
+  let target = Math.round(reach / step) * step;
+  if (target <= goal.current_value) target = (Math.floor(goal.current_value / step) + 1) * step;
+  target = Math.round(target * 100) / 100;
+  return target < goal.target_value ? target : null;
+}
+
+/** One row of the plan per active goal: the old daily amount, the new one and what to say about it. */
+export function buildPlan(goals: GoalWithProgress[], ctx: PlanContext): PlanRow[] {
+  return goals.filter(isActive).map((goal): PlanRow => {
+    const name = goal.title || goal.category?.name || 'Goal';
+    const progress =
+      goal.goal_type === 'measurement'
+        ? `Now at ${fmtValue(goal.current_value)} ${goal.unit}`
+        : `${fmtValue(Math.round(goal.current_value * 10) / 10)} ${goal.unit} so far`;
+    const base = { goalId: goal.id, name, progress, lowerTo: null, ratio: 1 };
+
+    if (goal.frequency_type === 'daily') {
+      return { ...base, kind: 'daily', was: null, now: 'Fresh start today', note: 'Daily goals just pick up from today.' };
+    }
+
+    const required = requiredPerDay(goal, ctx);
+    if (required.done) {
+      return { ...base, kind: 'done', was: null, now: 'Already done', note: 'Nothing more needed this month.' };
+    }
+
+    const original = originalPerDay(goal, ctx);
+    const ratio = original > 0 ? required.amount / original : 1;
+    const was = perDay(original, goal.unit, 'nearest');
+    const now = perDay(required.amount, goal.unit, 'up');
+
+    if (ratio > STRETCH_RATIO) {
+      const lowerTo = lowerTarget(goal, ctx);
+      const note = lowerTo
+        ? `${now} would be a stretch. ${fmtValue(lowerTo)} keeps it realistic.`
+        : `${now} would be a stretch. You can lower the target from the goal.`;
+      return { ...base, kind: 'stretch', was, now, note, lowerTo, ratio };
+    }
+    const note = ratio > 1.05 ? 'Still reachable. A little extra each day.' : 'Still reachable.';
+    return { ...base, kind: 'reachable', was, now, note, ratio };
+  });
+}
+
+/** The goal to log first and a small amount to log: the one furthest behind its original pace. */
+export function focusOf(
+  plan: PlanRow[],
+  goals: GoalWithProgress[],
+): { goal: GoalWithProgress; amount?: number } | null {
+  const open = plan.filter((r) => r.kind !== 'done');
+  const pool = open.length > 0 ? open : plan;
+  if (pool.length === 0) return null;
+
+  const paced = pool.filter((r) => r.kind === 'reachable' || r.kind === 'stretch');
+  const pick = (paced.length > 0 ? paced : pool).reduce((a, b) => (b.ratio > a.ratio ? b : a));
+  const goal = goals.find((g) => g.id === pick.goalId);
+  if (!goal) return null;
+
+  if (goal.goal_type === 'measurement') return { goal };
+  const amount = goal.frequency_type === 'daily' ? goal.target_value : quickAmounts(goal)[0];
+  return { goal, amount: amount > 0 ? amount : undefined };
+}

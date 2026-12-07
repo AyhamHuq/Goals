@@ -14,13 +14,23 @@ beforeEach(() => {
 const USER_ID = '123e4567-e89b-12d3-a456-426614174000';
 
 describe('getUserStreak', () => {
-  it('returns 0 when user has no daily completions', async () => {
+  it('reads both progress entries and close-outs, bounded by the reference date', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [] });
+    await getUserStreak(USER_ID, new Date('2026-04-10'));
+    const [sql, params] = mockQuery.mock.calls[0];
+    expect(sql).toContain('progress_entries');
+    expect(sql).toContain('daily_completions');
+    expect(sql).toContain('UNION');
+    expect(params).toEqual([USER_ID, '2026-04-10']);
+  });
+
+  it('returns 0 when user has no active days', async () => {
     mockQuery.mockResolvedValueOnce({ rows: [] });
     const result = await getUserStreak(USER_ID);
     expect(result).toBe(0);
   });
 
-  it('returns 1 when user only completed today', async () => {
+  it('returns 1 when user was only active today', async () => {
     const ref = new Date('2026-04-10');
     mockQuery.mockResolvedValueOnce({
       rows: [{ completed_date: '2026-04-10' }],
@@ -58,7 +68,7 @@ describe('getUserStreak', () => {
     expect(result).toBe(2);
   });
 
-  it('still counts streak if user completed yesterday but not yet today (grace period)', async () => {
+  it('still counts streak if user was active yesterday but not yet today (grace period)', async () => {
     const ref = new Date('2026-04-10');
     mockQuery.mockResolvedValueOnce({
       rows: [
@@ -71,7 +81,7 @@ describe('getUserStreak', () => {
     expect(result).toBe(3);
   });
 
-  it('returns 0 if last completion was 2+ days ago', async () => {
+  it('returns 0 if last active day was 2+ days ago', async () => {
     const ref = new Date('2026-04-10');
     mockQuery.mockResolvedValueOnce({
       rows: [
@@ -83,8 +93,8 @@ describe('getUserStreak', () => {
     expect(result).toBe(0);
   });
 
-  it('retroactive completion repairs streak', async () => {
-    // User missed Apr 8 but went back and marked it done
+  it('a retroactive log or close-out repairs the streak', async () => {
+    // User missed Apr 8 but went back and logged or closed it out
     const ref = new Date('2026-04-10');
     mockQuery.mockResolvedValueOnce({
       rows: [

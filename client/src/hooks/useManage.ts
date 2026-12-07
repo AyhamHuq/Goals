@@ -113,7 +113,7 @@ export function useUpdateManageSettings() {
     mutationFn: (settings: Parameters<typeof updateManageSettings>[0]) => updateManageSettings(settings),
     onSuccess: (settings) => {
       qc.setQueryData([...ROOT, 'settings'], settings);
-      // Members see the close-out switch in "My reminders"
+      // Members see the close-out switch in "My notifications"
       return Promise.all([qc.invalidateQueries({ queryKey: ['group'] }), qc.invalidateQueries({ queryKey: ME_QUERY_KEY })]);
     },
   });

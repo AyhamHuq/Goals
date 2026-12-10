@@ -18,6 +18,7 @@ import {
   projectFinish,
   quickAmounts,
   requiredPerDay,
+  toMainUnit,
   type PaceGoal,
 } from '../pace';
 
@@ -301,5 +302,32 @@ describe('buildPaceGoal', () => {
     );
     expect(g.expected).toBeCloseTo(188.03, 1);
     expect(g.onTrack).toBe(false);
+  });
+});
+
+describe('toMainUnit', () => {
+  const units: CategoryUnit[] = [
+    { id: 'u1', name: 'pages', to_base: 1, is_main: true, sort_order: 0 },
+    { id: 'u2', name: 'chapters', to_base: 20, is_main: false, sort_order: 1 },
+    { id: 'u3', name: 'books', to_base: null, is_main: false, sort_order: 2 },
+  ];
+
+  it('multiplies by the unit rate', () => {
+    expect(toMainUnit(3, 'chapters', units)).toBe(60);
+    expect(toMainUnit(12, 'pages', units)).toBe(12);
+  });
+
+  it('matches the unit name case-insensitively', () => {
+    expect(toMainUnit(2, 'Chapters', units)).toBe(40);
+  });
+
+  it('is null for a unit without a rate, instead of passing the value through', () => {
+    expect(toMainUnit(2, 'books', units)).toBeNull();
+  });
+
+  it('is null for a unit the type does not have, or no units at all', () => {
+    expect(toMainUnit(2, 'laps', units)).toBeNull();
+    expect(toMainUnit(2, 'pages', null)).toBeNull();
+    expect(toMainUnit(2, 'pages', undefined)).toBeNull();
   });
 });

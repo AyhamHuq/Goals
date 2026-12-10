@@ -184,3 +184,29 @@ export interface UserGoalSummary {
 export interface GroupDashboardResponse {
   users: UserGoalSummary[];
 }
+
+/** One person's logged amounts in a goal type, in the type's main unit. */
+export interface GroupCompareMember {
+  user: UserGoalSummary['user'];
+  /** Goals of this type whose unit converts, added up */
+  goal_count: number;
+  /** Main-unit amount logged each day; index 0 = day 1 of the month, length = days */
+  daily: number[];
+  total: number;
+}
+
+/** GET /api/dashboard/group/compare: everyone's amounts in one goal type, for the race view. */
+export interface GroupCompareResponse {
+  /** Approved units, main first; to_base null = no rate yet */
+  category: { id: string; name: string; units: CategoryUnit[] };
+  period_key: string;
+  /** YYYY-MM-01 */
+  start_date: string;
+  /** Inclusive: the viewed day clamped to the month */
+  end_date: string;
+  days: number;
+  /** People with at least one convertible goal; total desc, then sort_order */
+  members: GroupCompareMember[];
+  /** Goals left out because their unit has no rate to the main unit */
+  unconverted: { user: UserGoalSummary['user']; unit: string }[];
+}

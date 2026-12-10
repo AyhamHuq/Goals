@@ -7,11 +7,12 @@ import { useUserContext } from '../../context/UserContext';
 import { GoalWithProgress, UserGoalSummary } from '../../types';
 import { formatPercentage, getMonthlyLabel } from '../../utils/frequency';
 import { PACE_LABEL, paceColor, paceStatus } from '../../utils/pace';
-import { CARD_SX, COLORS, FONTS, SECTION_LABEL_SX } from '../../theme/tokens';
+import { CARD_SX, COLORS, FONTS } from '../../theme/tokens';
 import BottomSheet from '../shared/BottomSheet';
 import { Figure, InitialAvatar, PaceBar, SegmentedControl } from '../shared/ui';
 import GoalDetail from '../progress/GoalDetail';
 import ChallengeCard from './ChallengeCard';
+import GoalTypeRace from './race/GoalTypeRace';
 import { useIsDesktop } from '../shell/shell';
 
 type View = 'people' | 'type';
@@ -27,38 +28,6 @@ function avgPercentage(goals: GoalWithProgress[]): number {
 }
 
 const goalTitle = (goal: GoalWithProgress) => goal.title || getMonthlyLabel(goal);
-
-interface CategorySection {
-  key: string;
-  name: string;
-  entries: { user: UserGoalSummary['user']; goal: GoalWithProgress; rank: number }[];
-}
-
-/** Everyone's goals grouped by category, best first within each. */
-function buildCategoryView(users: UserGoalSummary[]): CategorySection[] {
-  const map = new Map<string, { name: string; entries: { user: UserGoalSummary['user']; goal: GoalWithProgress }[] }>();
-  for (const { user, goals } of users) {
-    for (const goal of goals) {
-      const key = goal.category?.id ?? '__none__';
-      if (!map.has(key)) map.set(key, { name: goal.category?.name ?? 'Other', entries: [] });
-      map.get(key)!.entries.push({ user, goal });
-    }
-  }
-  const sections: CategorySection[] = [];
-  for (const [key, section] of map) {
-    const sorted = [...section.entries].sort((a, b) => b.goal.percentage - a.goal.percentage);
-    let rank = 1;
-    sections.push({
-      key,
-      name: section.name,
-      entries: sorted.map((e, i) => {
-        if (i > 0 && e.goal.percentage < sorted[i - 1].goal.percentage) rank = i + 1;
-        return { ...e, rank };
-      }),
-    });
-  }
-  return sections.sort((a, b) => (a.key === '__none__' ? 1 : b.key === '__none__' ? -1 : a.name.localeCompare(b.name)));
-}
 
 /** One goal as a labelled bar; opens the goal. */
 function GoalRow({ goal, onOpen }: { goal: GoalWithProgress; onOpen: () => void }) {
@@ -220,50 +189,6 @@ function PeopleGrid({
   );
 }
 
-function ByGoalType({ users, onOpenGoal }: { users: UserGoalSummary[]; onOpenGoal: (o: OpenGoal) => void }) {
-  const sections = buildCategoryView(users);
-  if (sections.length === 0) {
-    return <Typography sx={{ py: 4, textAlign: 'center', color: COLORS.muted }}>No goals to compare yet.</Typography>;
-  }
-  return (
-    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(auto-fill, minmax(380px, 1fr))' }, gap: 3 }}>
-      {sections.map((section) => (
-        <Box component="section" key={section.key} aria-label={section.name} sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
-          <Typography component="h2" sx={{ ...SECTION_LABEL_SX, mx: 0.5 }}>
-            {section.name}
-          </Typography>
-          <Box sx={{ ...CARD_SX, display: 'flex', flexDirection: 'column', '& > * + *': { borderTop: `1px solid ${COLORS.divider}` } }}>
-            {section.entries.map(({ user, goal, rank }) => (
-              <ButtonBase
-                key={goal.id}
-                onClick={() => onOpenGoal({ goal, ownerName: user.display_name })}
-                sx={{ display: 'flex', alignItems: 'center', gap: 1.5, px: 2, py: 1.5, textAlign: 'left', fontFamily: FONTS.body }}
-              >
-                <Box component="span" sx={{ width: 20, fontSize: 13, fontWeight: 700, color: COLORS.muted, textAlign: 'center' }}>
-                  {rank}
-                </Box>
-                <InitialAvatar name={user.display_name} color={user.avatar_color} size={32} />
-                <Box component="span" sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
-                  <Box component="span" sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}>
-                    <Box component="span" sx={{ minWidth: 0 }}>
-                      <Box component="span" sx={{ fontSize: 14, fontWeight: 600, color: COLORS.ink, display: 'block' }}>{user.display_name}</Box>
-                      <Box component="span" sx={{ fontSize: 12, color: COLORS.muted, display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {goalTitle(goal)}
-                      </Box>
-                    </Box>
-                    <Figure size={16} sx={{ color: paceColor(goal), flexShrink: 0 }}>{formatPercentage(goal.percentage)}</Figure>
-                  </Box>
-                  <PaceBar pct={goal.percentage} color={paceColor(goal)} height={6} />
-                </Box>
-              </ButtonBase>
-            ))}
-          </Box>
-        </Box>
-      ))}
-    </Box>
-  );
-}
-
 export default function GroupDashboard() {
   const { selectedUser } = useUserContext();
   const { periodKey, selectedDay, isToday } = usePeriodContext();
@@ -307,7 +232,7 @@ export default function GroupDashboard() {
   } else if (!users.some((u) => u.goals.length > 0)) {
     content = <Typography sx={{ py: 4, textAlign: 'center', color: COLORS.muted }}>No one has set goals for this month yet.</Typography>;
   } else if (view === 'type') {
-    content = <ByGoalType users={users} onOpenGoal={setOpenGoal} />;
+    content = <GoalTypeRace users={users} currentUserId={currentUserId} />;
   } else if (isDesktop) {
     content = <PeopleGrid users={users} currentUserId={currentUserId} isToday={isToday} onOpenGoal={setOpenGoal} />;
   } else {

@@ -99,6 +99,20 @@ function rateOf(name: string, units: readonly CategoryUnit[] | null | undefined)
   return units?.find((u) => sameName(u.name, name))?.to_base ?? null;
 }
 
+/**
+ * `value` of `unit` in the category's main unit (value * the unit's to_base), or null when the unit
+ * is not one of `units` or has no rate yet. Unlike convertUnit it never passes a value through
+ * unconverted, so a caller that adds amounts up can leave out what it cannot convert.
+ */
+export function toMainUnit(
+  value: number,
+  unit: string,
+  units: readonly CategoryUnit[] | null | undefined,
+): number | null {
+  const rate = rateOf(unit, units);
+  return rate === null ? null : value * rate;
+}
+
 /** Convert a value between two units of a category; unchanged when either has no rate. */
 export function convertUnit(
   value: number,

@@ -504,7 +504,16 @@ GET /api/dashboard/personal?user_id=<uuid>&period_key=<YYYY-MM>
 
 GET /api/dashboard/group?period_key=<YYYY-MM>&reference_date=<YYYY-MM-DD>
 → GroupDashboardResponse  (always my group; a group_id param is ignored; active goals only)
+
+GET /api/dashboard/group/compare?category_id=<uuid>&period_key=<YYYY-MM>&reference_date=<YYYY-MM-DD>
+→ GroupCompareResponse  (the Family "By goal type" race: everyone's amounts in one goal type, in its main unit;
+                         always my group; reference_date optional, default today on the group clock)
+   400  missing or malformed category_id / period_key / reference_date
+   400 { error: "not_comparable" }  a measurement type: a reading is not an amount you can add up
+   404  the category is not in my group, or is not approved (a type under review is hidden from the Family view)
 ```
+
+The window runs from the 1st of `period_key` to the viewed day: `reference_date` (or today) clamped into the month, so a past month covers all of it. A month that has not started has `days: 0`, empty `daily` arrays and `end_date` = `start_date` (the other dashboards pin such a month to day 1; a race over no days has nothing to draw). Only active, unarchived goals of the month count (goals waiting for approval are private to their owner). `progress_entries.value` is stored in each goal's own unit, so every goal converts with `value * to_base` of its unit (names match case-insensitively); the service (`services/compareService.ts`) reads the whole group in one query rather than one per member.
 
 ### History
 
@@ -726,7 +735,7 @@ Approval fields of a goal (see [Goal types & approval](#goal-types--approval)):
 - A measurement goal with `start_value: null` (its type was switched to a measurement type during review) reports `percentage: 0`, `expected_value: null` and `on_track: null` until the owner sets a start value.
 
 ### GroupDashboardResponse
-Every member of my group with their goals for the period, each active goal in the same shape as `PersonalDashboardResponse.goals` (pending and rejected goals are left out; including `expected_value`, `on_track`, `day_entry_count` for the reference day). The Family screen computes averages, "logged today" and pace colours from these.
+Every member of my group with their goals for the period, each active goal in the same shape as `PersonalDashboardResponse.goals` (pending and rejected goals are left out; including `expected_value`, `on_track`, `day_entry_count` for the reference day). The Family screen's "By person" view computes averages, "logged today" and pace colours from these. Its "By goal type" view is a race and reads `GET /api/dashboard/group/compare` instead (next section): the member picks a goal type (only types with at least two people this month; measurement types are not compared) and a display unit (rated units only), and sees each person's running total from day 1 to the viewed day in that unit, a headline rank ("You are 2nd, 36 pages behind Layla") and a per-day pace over the last 7 days. It compares amounts, never each person's percentage of their own target. Members whose goal unit has no rate to the main unit are listed as not ranked.
 ```json
 {
   "users": [
@@ -735,6 +744,27 @@ Every member of my group with their goals for the period, each active goal in th
       "goals": [ { "id": "uuid", "title": "Read 300 pages", "percentage": 61, "expected_value": 170, "on_track": true, "day_entry_count": 1 } ]
     }
   ]
+}
+```
+
+### GroupCompareResponse
+One goal type, everyone's logged amounts in its main unit, for the Family race view. `members` holds only people with at least one goal whose unit converts (even when they logged nothing yet), ordered by `total` descending, then profile `sort_order`. `daily[i]` is the main-unit amount logged on day `i + 1` of the month, so `daily.length === days`; amounts are rounded to 2 decimals. `unconverted` has one entry per goal left out because its unit has no rate to the main unit (or is not one of the type's approved units); those goals add nothing to anyone's total.
+```json
+{
+  "category": {
+    "id": "uuid", "name": "Reading",
+    "units": [ { "id": "uuid", "name": "pages", "to_base": 1, "is_main": true, "sort_order": 0 },
+               { "id": "uuid", "name": "books", "to_base": null, "is_main": false, "sort_order": 1 } ]
+  },
+  "period_key": "2026-12",
+  "start_date": "2026-12-01",
+  "end_date": "2026-12-10",
+  "days": 10,
+  "members": [
+    { "user": { "id": "uuid", "display_name": "Layla", "avatar_color": "#5C6BC0" },
+      "goal_count": 1, "daily": [40, 0, 0, 0, 0, 0, 0, 0, 0, 10], "total": 50 }
+  ],
+  "unconverted": [ { "user": { "id": "uuid", "display_name": "Adam", "avatar_color": "#26A69A" }, "unit": "books" } ]
 }
 ```
 
@@ -978,7 +1008,7 @@ event hook (log, like, nudge...) ┴→ facts → composer(kind, facts) → Mess
 
 All of these are pure except `facts.ts` and `usualHour.ts`, which read the database. Amounts are in the goal's own unit: `progress_entries.value` is already stored in it (`logged_unit` and `logged_value` only remember what the member typed), so there is nothing to convert.
 
-- **`pace.ts`** (`PaceGoal`, `buildPaceGoal`): `paceStatus`, `paceDeltaText`, `goalFigures`, `monthlyTarget`, `projectFinish` and `quickAmounts` are ports of `client/src/utils/pace.ts`, and `__tests__/pace.test.ts` carries over the client's test cases so the two cannot drift. The server-only helpers are `paceDelta` (ahead positive, in the goal's unit and direction), `neededToday` (the gap to pace rounded up, 0 when on pace), `requiredPerDay` (what is left over the days left, today included), `daysElapsedIn` and `daysInPeriod`.
+- **`pace.ts`** (`PaceGoal`, `buildPaceGoal`): `paceStatus`, `paceDeltaText`, `goalFigures`, `monthlyTarget`, `projectFinish` and `quickAmounts` are ports of `client/src/utils/pace.ts`, and `__tests__/pace.test.ts` carries over the client's test cases so the two cannot drift. The server-only helpers are `paceDelta` (ahead positive, in the goal's unit and direction), `neededToday` (the gap to pace rounded up, 0 when on pace), `requiredPerDay` (what is left over the days left, today included), `daysElapsedIn`, `daysInPeriod` and `toMainUnit(value, unit, units)` (value times the unit's `to_base`, or `null` when the unit has no rate; unlike `convertUnit` it never passes a value through, which the group compare endpoint relies on to leave unrated goals out).
 - **`facts.ts`**: `goalFacts(userId, localDate)` returns a `GoalFacts` for each active, unarchived goal of the month, with `percentage`, `paceDelta`, `neededToday`, `daysLeft`, `requiredPerDay` and `paceGapPct` (points of the month's target behind pace, comparable across goal types). `pickFocusGoal(facts)` returns the goal furthest behind relative to its target among goals with `neededToday > 0`, or `null` when everything is on pace; a daily goal with nothing logged yet today counts as needing today's target. `streakFacts(userId, date)` wraps `getUserStreak`. `loggedToday(userId, localDate, timeZone)` is true for any entry created on that date on the member's clock, or a close-out. `familyFinishes(groupId, localDate, excludeUserId)` lists the members whose goal crossed 100% with an entry on `localDate`; callers only ever say who finished.
 - **`usualHour.ts`**: `computeUsualLogHours(now)` takes each member's most common `created_at` hour over the last 28 days on their own clock (`users.timezone`, else `APP_TIMEZONE`), needs 5 entries, breaks ties toward the earlier hour, and writes `users.usual_log_hour` (NULL below 5 entries). `computeUsualLogHours` does everyone in one pass; the nightly trigger uses a per-member version of the same rule (`usualLogHourFor`).
 - **`composer.ts`**: `compose(kind, input)` returns `{ title, body, url, tag?, actions? }` and the trigger adds the dedupe key, category and channel. Numbers are whole when whole and one decimal otherwise, units agree with the number ("1 page", "12 pages"), and a goal is named by its category ("Reading"), else its title. The email kinds (`lapse_d7`, `lapse_d14`, `planning_email`, `weekly_recap`) are composed by the email templates, not here.

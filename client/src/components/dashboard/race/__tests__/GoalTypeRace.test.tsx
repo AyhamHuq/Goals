@@ -191,7 +191,7 @@ describe('GoalTypeRace', () => {
       expect(within(sheet).getByText(/Most-tracked types come first/)).toBeInTheDocument();
     });
 
-    it('disables types only one person tracks, and leaves out measurements', async () => {
+    it('disables types only one person tracks and compares measurement progress from zero', async () => {
       const user = userEvent.setup();
       renderRace();
       await user.click(typeButton());
@@ -199,7 +199,21 @@ describe('GoalTypeRace', () => {
       const swimming = within(sheet).getByRole('button', { name: /Swimming/ });
       expect(swimming).toBeDisabled();
       expect(swimming).toHaveTextContent('1 person · laps');
-      expect(within(sheet).queryByRole('button', { name: /Weight/ })).not.toBeInTheDocument();
+      const weight = within(sheet).getByRole('button', { name: /Weight/ });
+      expect(weight).toBeEnabled();
+      getGroupCompare.mockResolvedValue(quranResponse({
+        category: { id: 'weight', name: 'Weight', units: [unit('kg', 1, true)] },
+        members: [member(me, [2, 0, -1]), member(adam, [-1, 0, 0])],
+        unconverted: [],
+        days: 3,
+        end_date: '2026-12-03',
+      }));
+      await user.click(weight);
+      const chart = await screen.findByRole('img', { name: /Change from starting readings for Weight in kg/ });
+      expect(chart).toHaveAttribute('aria-label', expect.stringContaining('You 1, Adam -1'));
+      const lines = [...chart.querySelectorAll('polyline')].map((line) => line.getAttribute('points')!.split(' '));
+      expect(lines.map((points) => points.length)).toEqual([4, 4]);
+      expect(lines[0][0]).toBe(lines[1][0]);
     });
 
     it('filters by the search text and says when nothing matches', async () => {

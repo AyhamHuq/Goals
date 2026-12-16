@@ -6,7 +6,7 @@ export interface RaceLine {
   id: string;
   name: string;
   isMe: boolean;
-  /** Running total at the end of each day, from day 1, in the unit being shown */
+  /** Progress through the month in the unit being shown */
   values: number[];
 }
 
@@ -38,8 +38,8 @@ const shortName = (name: string) => (name.length > MAX_NAME ? `${name.slice(0, M
 export default function RaceChart({ lines, startLabel, endLabel, ariaLabel, width = 316, height = 230 }: RaceChartProps) {
   const top = 8;
   const plotH = height - top - 22;
-  const dataMax = Math.max(0, ...lines.flatMap((l) => l.values));
-  const grid = gridLines(dataMax);
+  const values = lines.flatMap((line) => line.values);
+  const grid = gridLines(Math.max(0, ...values), Math.min(0, ...values));
 
   const labels = lines.map((l) => `${shortName(l.name)} ${fmt(l.values[l.values.length - 1] ?? 0)}`);
   const gridChars = Math.max(...grid.values.map((v) => fmt(v).length));
@@ -49,7 +49,7 @@ export default function RaceChart({ lines, startLabel, endLabel, ariaLabel, widt
   const plotW = right - left;
 
   const x = (i: number, n: number) => (n > 1 ? left + (i / (n - 1)) * plotW : right);
-  const y = (v: number) => top + plotH - (v / grid.max) * plotH;
+  const y = (v: number) => top + plotH - ((v - grid.min) / (grid.max - grid.min)) * plotH;
 
   const placed = placeEndLabels(
     lines.map((l) => y(l.values[l.values.length - 1] ?? 0) + 4),

@@ -175,14 +175,6 @@ describe('GET /api/dashboard/group/compare', () => {
     expect(res.status).toBe(404);
   });
 
-  it('returns 400 not_comparable for a measurement type', async () => {
-    mockQuery.mockResolvedValueOnce({ rows: [{}] });
-    mockCompare.mockResolvedValueOnce({ error: 'not_comparable' });
-    const res = await request(app).get(url(`category_id=${CATEGORY_ID}&period_key=2026-12`));
-    expect(res.status).toBe(400);
-    expect(res.body).toEqual({ error: 'not_comparable' });
-  });
-
   it('returns 401 when signed out', async () => {
     mockSignedOut();
     const res = await request(app).get(url(`category_id=${CATEGORY_ID}&period_key=2026-12`));

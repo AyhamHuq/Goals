@@ -70,7 +70,7 @@ interface Standing {
   id: string;
   name: string;
   isMe: boolean;
-  /** Daily amounts in the unit being shown, day 1 to the end date */
+  /** Daily progress in the displayed unit, from day 1 to the viewed day */
   daily: number[];
 }
 
@@ -89,12 +89,14 @@ function standingsOf(data: GroupCompareResponse, unit: CategoryUnit, currentUser
 
 function Race({
   data,
+  measurement,
   unit,
   currentUserId,
   isToday,
   isDesktop,
 }: {
   data: GroupCompareResponse;
+  measurement: boolean;
   unit: CategoryUnit;
   currentUserId: string;
   isToday: boolean;
@@ -107,7 +109,7 @@ function Race({
     mainUnit,
     data.unconverted.map((u) => ({ name: u.user.id === currentUserId ? 'You' : u.user.display_name, unit: u.unit })),
   );
-  const paceLabel = `${cap(unit.name)} a day, last 7 days`;
+  const paceLabel = `${cap(unit.name)}${measurement ? ' change' : ''} a day, last 7 days`;
 
   if (standings.length === 0) {
     return (
@@ -119,27 +121,31 @@ function Race({
   }
 
   const lines: RaceLine[] = standings
-    .map((s) => ({ id: s.id, name: s.name, isMe: s.isMe, values: runningTotals(s.daily) }))
+    .map((s) => {
+      const values = runningTotals(s.daily);
+      return { id: s.id, name: s.name, isMe: s.isMe, values: measurement && values.length > 0 ? [0, ...values] : values };
+    })
     .sort((a, b) => (b.values[b.values.length - 1] ?? 0) - (a.values[a.values.length - 1] ?? 0));
   const totals = lines.map((l) => ({ name: l.name, isMe: l.isMe, total: l.values[l.values.length - 1] ?? 0 }));
 
   const start = parseISO(data.start_date);
   const end = parseISO(data.end_date);
-  const ariaLabel = `Running total of ${data.category.name} in ${unit.name}, ${format(start, 'MMMM d')} to ${format(end, 'd')}. ${totals
+  const metric = measurement ? 'Change from starting readings for' : 'Running total of';
+  const ariaLabel = `${metric} ${data.category.name} in ${unit.name}, ${format(start, 'MMMM d')} to ${format(end, 'd')}. ${totals
     .map((t) => `${t.name} ${fmt(t.total)}`)
     .join(', ')}.`;
 
   const pace = standings
     .map((s) => ({ id: s.id, name: s.name, isMe: s.isMe, perDay: paceLast7(s.daily) }))
     .sort((a, b) => b.perDay - a.perDay);
-  const fastest = pace[0].perDay || 1;
+  const fastest = pace[0].perDay > 0 ? pace[0].perDay : 1;
 
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: isDesktop ? '2fr 1fr' : '1fr', gap: isDesktop ? 2 : 1.5, alignItems: 'start' }}>
       <Box sx={{ ...CARD_SX, p: 2, display: 'flex', flexDirection: 'column', gap: '10px' }}>
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
           <Typography component="span" sx={{ fontSize: 12, fontWeight: 600, color: COLORS.muted }}>
-            {cap(unit.name)} this month, running total
+            {cap(unit.name)} {measurement ? 'from starting reading' : 'this month, running total'}
           </Typography>
           <Typography component="p" sx={{ m: 0, fontFamily: FONTS.display, fontSize: 18, fontWeight: 600, lineHeight: 1.25, color: COLORS.ink }}>
             {headline(totals, unit.name)}
@@ -175,7 +181,10 @@ function Race({
             </Box>
           ))}
         </Box>
-        <Typography sx={{ px: 2, pt: 1, pb: 1.5, fontSize: 12, lineHeight: 1.4, color: COLORS.muted }}>{note}</Typography>
+        <Typography sx={{ px: 2, pt: 1, pb: 1.5, fontSize: 12, lineHeight: 1.4, color: COLORS.muted }}>
+          {measurement && 'Positive values show change in your goal?s direction. '}
+          {note}
+        </Typography>
       </Box>
     </Box>
   );
@@ -183,7 +192,7 @@ function Race({
 
 /**
  * Family, by goal type: the month as a race. Pick a goal type and the unit to show it in, and
- * see everyone's running total in that type, and how fast each person is going.
+ * see everyone's progress and recent pace.
  */
 export default function GoalTypeRace({ users, currentUserId }: { users: UserGoalSummary[]; currentUserId: string }) {
   const { selectedUser } = useUserContext();
@@ -254,7 +263,16 @@ export default function GoalTypeRace({ users, currentUserId }: { users: UserGoal
       </Box>
     );
   } else {
-    body = <Race data={compare.data} unit={unit} currentUserId={currentUserId} isToday={isToday} isDesktop={isDesktop} />;
+    body = (
+      <Race
+        data={compare.data}
+        measurement={selected.goalType === 'measurement'}
+        unit={unit}
+        currentUserId={currentUserId}
+        isToday={isToday}
+        isDesktop={isDesktop}
+      />
+    );
   }
 
   return (

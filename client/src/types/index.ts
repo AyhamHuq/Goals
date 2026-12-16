@@ -185,12 +185,12 @@ export interface GroupDashboardResponse {
   users: UserGoalSummary[];
 }
 
-/** One person's logged amounts in a goal type, in the type's main unit. */
+/** One person's progress in a goal type, in the type's main unit. */
 export interface GroupCompareMember {
   user: UserGoalSummary['user'];
   /** Goals of this type whose unit converts, added up */
   goal_count: number;
-  /** Main-unit amount logged each day; index 0 = day 1 of the month, length = days */
+  /** Main-unit logged amount or signed measurement change per day, starting on day 1 */
   daily: number[];
   total: number;
 }

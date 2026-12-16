@@ -19,6 +19,18 @@ describe('RaceChart', () => {
     expect(svg.querySelectorAll('line')).toHaveLength(5);
   });
 
+  it('shows progress of either sign inside the plotting area', () => {
+    chart([{ id: 'me', name: 'You', isMe: true, values: [0, -3, 2] }]);
+    const svg = screen.getByRole('img', { name: 'Race' });
+    const grid = [...svg.querySelectorAll('line')].map((line) => Number(line.getAttribute('y1')));
+    const [zero, negative, positive] = svg.querySelector('polyline')!.getAttribute('points')!
+      .split(' ').map((point) => Number(point.split(',')[1]));
+    expect(positive).toBeLessThan(zero);
+    expect(negative).toBeGreaterThan(zero);
+    expect(positive).toBeGreaterThanOrEqual(Math.min(...grid));
+    expect(negative).toBeLessThanOrEqual(Math.max(...grid));
+  });
+
   it('draws you thicker and darker than the others', () => {
     chart([
       { id: 'a', name: 'Layla', isMe: false, values: [1, 2] },

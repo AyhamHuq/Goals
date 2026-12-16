@@ -155,7 +155,7 @@ export interface GroupCompareMember {
   user: GroupDashboardUserEntry['user'];
   /** Goals of this type whose unit converts, added up */
   goal_count: number;
-  /** Main-unit amount logged each day; index 0 = day 1 of the month, length = days */
+  /** Main-unit logged amount or signed measurement change per day, starting on day 1 */
   daily: number[];
   total: number;
 }

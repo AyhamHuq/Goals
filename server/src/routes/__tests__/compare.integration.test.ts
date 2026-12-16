@@ -1,7 +1,6 @@
 /*
  * GET /api/dashboard/group/compare against real Postgres: amounts per person in the type's main
- * unit, measurement types refused, other groups' types invisible, and only active, unarchived
- * goals counted.
+ * unit, signed changes for measurement types, and group and goal visibility.
  */
 jest.mock('../../db/pool', () => {
   const { createTestPool } = jest.requireActual('../../test/db');
@@ -58,12 +57,13 @@ async function goal(
   over: Record<string, unknown> = {},
   period = PERIOD,
 ) {
-  const row = { frequency_type: 'total', goal_type: 'accumulation', status: 'active', is_archived: false, ...over };
+  const row = { frequency_type: 'total', goal_type: 'accumulation', status: 'active', is_archived: false,
+    target_value: 100, start_value: null, ...over };
   return (
     await one<{ id: string }>(
-      `INSERT INTO goals (user_id, category_id, period_key, title, target_value, unit, frequency_type, goal_type, status, is_archived)
-       VALUES ($1, $2, $3, 'A goal', 100, $4, $5, $6, $7, $8) RETURNING id`,
-      [user, cat, period, unit, row.frequency_type, row.goal_type, row.status, row.is_archived],
+      `INSERT INTO goals (user_id, category_id, period_key, title, target_value, unit, frequency_type, goal_type, status, is_archived, start_value)
+       VALUES ($1, $2, $3, 'A goal', $9, $4, $5, $6, $7, $8, $10) RETURNING id`,
+      [user, cat, period, unit, row.frequency_type, row.goal_type, row.status, row.is_archived, row.target_value, row.start_value],
     )
   ).id;
 }
@@ -169,11 +169,29 @@ describe('GET /api/dashboard/group/compare (integration)', () => {
     expect(res.body.members[0].daily[1]).toBe(30);
   });
 
-  it('refuses a measurement type', async () => {
-    const weight = await category(groupId, 'Weight', 'measurement', [['lbs', 1]]);
-    const res = await compare(`category_id=${weight}&period_key=${PERIOD}`);
-    expect(res.status).toBe(400);
-    expect(res.body).toEqual({ error: 'not_comparable' });
+  it('uses the latest reading per day and only the readings within the selected window', async () => {
+    const weight = await category(groupId, 'Weight Loss', 'measurement', [['lbs', 1]]);
+    const mine = await goal(meId, weight, 'lbs', { goal_type: 'measurement', start_value: 200, target_value: 180 });
+    const layla = await goal(laylaId, weight, 'lbs', { goal_type: 'measurement', start_value: 170, target_value: 160 });
+    await log(mine, '2026-11-30', 190);
+    // Insert out of order to ensure the result uses the last reading that day by creation time.
+    await pool.query(
+      `INSERT INTO progress_entries (goal_id, value, logged_for, created_at)
+       VALUES ($1, 198, '2026-12-02', '2026-12-02T18:00:00Z'),
+              ($1, 197, '2026-12-02', '2026-12-02T09:00:00Z')`,
+      [mine],
+    );
+    await log(mine, '2026-12-04', 199);
+    await log(mine, '2026-12-06', 195);
+    await log(layla, '2026-12-01', 172);
+
+    const res = await compare(`category_id=${weight}&period_key=${PERIOD}&reference_date=2026-12-05`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.members).toMatchObject([
+      { user: { id: meId }, daily: [0, 2, 0, -1, 0], total: 1 },
+      { user: { id: laylaId }, daily: [-2, 0, 0, 0, 0], total: -2 },
+    ]);
   });
 
   it("answers 404 for another group's category", async () => {

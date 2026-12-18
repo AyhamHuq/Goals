@@ -5,15 +5,13 @@ import { toMainUnit } from './notifications/pace';
 import type { GroupCompareMember, GroupCompareResponse } from './dashboardService';
 
 /**
- * The Family race view: for one goal type, what each member logged this month, in the type's main
- * unit. Amounts are compared, never each person's percentage of their own target, so frequency
- * (daily, weekly, total) does not matter here.
+ * The Family race compares each member's progress this month in the selected type's main unit.
+ * Accumulation goals add logged amounts. Measurement goals track change from the starting reading.
  */
 
 type CompareUser = GroupCompareMember['user'];
 
-/** Why there is nothing to compare: the type is not one of the group's approved types, or has no amounts. */
-export type CompareRefusal = { error: 'not_found' | 'not_comparable' };
+type CompareRefusal = { error: 'not_found' };
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -24,13 +22,15 @@ interface GoalDayRow {
   sort_order: number;
   goal_id: string;
   unit: string;
+  start_value: string | number | null;
+  target_value: string | number;
   /** YYYY-MM-DD, null for a goal with no entries in the window */
   day: string | null;
   amount: string | number;
 }
 
 /**
- * Everyone's logged amounts in `categoryId` for `periodKey`, from the 1st to the viewed day
+ * Everyone's progress in `categoryId` for `periodKey`, from the 1st to the viewed day
  * (`referenceDate`, or today on the group's clock) clamped into the month.
  *
  * - A month that has not started has `days: 0` and empty `daily` arrays (the dashboards pin such a
@@ -38,8 +38,9 @@ interface GoalDayRow {
  * - Only active, unarchived goals count. Goals waiting for approval are private to their owner.
  * - `progress_entries.value` is stored in the goal's own unit; each goal converts to the main unit
  *   with its unit's to_base. A goal whose unit has no rate is listed in `unconverted` and adds nothing.
- * - Answers `not_found` for a category of another group or one that is not approved, and
- *   `not_comparable` for a measurement type (a reading is not an amount you can add up).
+ * - A measurement goal contributes the change between its latest reading each day and its
+ *   previous reading (or start value). Movement toward the target is positive.
+ * - Answers `not_found` for a category of another group or one that is not approved.
  */
 export async function getGroupCompare(
   groupId: string,
@@ -55,7 +56,7 @@ export async function getGroupCompare(
   );
   const cat = catResult.rows[0];
   if (!cat || cat.status !== 'approved') return { error: 'not_found' };
-  if (cat.goal_type === 'measurement') return { error: 'not_comparable' };
+  const measurement = cat.goal_type === 'measurement';
   const units = parseUnits(cat.units);
 
   const start = `${periodKey}-01`;
@@ -66,11 +67,14 @@ export async function getGroupCompare(
 
   // One query for the whole group. `end` is before `start` for a month that has not begun, so the
   // window is empty and only the goals come back.
+  const dailyValue = measurement
+    ? '(ARRAY_AGG(pe.value ORDER BY pe.created_at DESC, pe.id DESC))[1]'
+    : 'SUM(pe.value)';
   const { rows } = await pool.query<GoalDayRow>(
     `SELECT u.id AS user_id, u.display_name, u.avatar_color, u.sort_order,
-            g.id AS goal_id, g.unit,
+            g.id AS goal_id, g.unit, g.start_value, g.target_value,
             to_char(pe.logged_for, 'YYYY-MM-DD') AS day,
-            COALESCE(SUM(pe.value), 0) AS amount
+            COALESCE(${dailyValue}, 0) AS amount
      FROM goals g
      JOIN users u ON u.id = g.user_id
      LEFT JOIN progress_entries pe ON pe.goal_id = g.id AND pe.logged_for BETWEEN $4 AND $5
@@ -89,6 +93,7 @@ export async function getGroupCompare(
   }
   const people = new Map<string, Acc>();
   const rateByGoal = new Map<string, number | null>();
+  const latestByGoal = new Map<string, number>();
   const unconverted: GroupCompareResponse['unconverted'] = [];
 
   for (const row of rows) {
@@ -110,16 +115,28 @@ export async function getGroupCompare(
     if (rate == null || row.day === null) continue;
     const index = daysBetween(start, row.day);
     if (index < 0 || index >= days) continue;
-    people.get(row.user_id)!.daily[index] += Number(row.amount) * rate;
+    const reading = Number(row.amount);
+    let amount = reading;
+    if (measurement) {
+      if (row.start_value === null) continue;
+      const startValue = Number(row.start_value);
+      const previous = latestByGoal.get(row.goal_id) ?? startValue;
+      amount = (reading - previous) * Math.sign(Number(row.target_value) - startValue);
+      latestByGoal.set(row.goal_id, reading);
+    }
+    people.get(row.user_id)!.daily[index] += amount * rate;
   }
 
-  const members: (GroupCompareMember & { sortOrder: number })[] = [...people.values()].map((p) => ({
-    user: p.user,
-    goal_count: p.goalIds.size,
-    daily: p.daily.map(round2),
-    total: round2(p.daily.reduce((sum, v) => sum + v, 0)),
-    sortOrder: p.sortOrder,
-  }));
+  const members: (GroupCompareMember & { sortOrder: number })[] = [...people.values()].map((p) => {
+    let total = 0;
+    const daily = p.daily.map((amount) => {
+      const previousTotal = total;
+      total += amount;
+      // Round the change between displayed measurement totals so small conversions build up.
+      return measurement ? round2(round2(total) - round2(previousTotal)) : round2(amount);
+    });
+    return { user: p.user, goal_count: p.goalIds.size, daily, total: round2(total), sortOrder: p.sortOrder };
+  });
   members.sort((a, b) => b.total - a.total || a.sortOrder - b.sortOrder);
 
   return {

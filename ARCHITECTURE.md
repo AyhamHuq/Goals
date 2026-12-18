@@ -506,14 +506,13 @@ GET /api/dashboard/group?period_key=<YYYY-MM>&reference_date=<YYYY-MM-DD>
 → GroupDashboardResponse  (always my group; a group_id param is ignored; active goals only)
 
 GET /api/dashboard/group/compare?category_id=<uuid>&period_key=<YYYY-MM>&reference_date=<YYYY-MM-DD>
-→ GroupCompareResponse  (the Family "By goal type" race: everyone's amounts in one goal type, in its main unit;
+→ GroupCompareResponse  (the Family "By goal type" race: everyone's progress in one goal type, in its main unit;
                          always my group; reference_date optional, default today on the group clock)
    400  missing or malformed category_id / period_key / reference_date
-   400 { error: "not_comparable" }  a measurement type: a reading is not an amount you can add up
    404  the category is not in my group, or is not approved (a type under review is hidden from the Family view)
 ```
 
-The window runs from the 1st of `period_key` to the viewed day: `reference_date` (or today) clamped into the month, so a past month covers all of it. A month that has not started has `days: 0`, empty `daily` arrays and `end_date` = `start_date` (the other dashboards pin such a month to day 1; a race over no days has nothing to draw). Only active, unarchived goals of the month count (goals waiting for approval are private to their owner). `progress_entries.value` is stored in each goal's own unit, so every goal converts with `value * to_base` of its unit (names match case-insensitively); the service (`services/compareService.ts`) reads the whole group in one query rather than one per member.
+The window runs from the 1st of `period_key` to the viewed day: `reference_date` (or today) clamped into the month, so a past month covers all of it. A month that has not started has `days: 0`, empty `daily` arrays and `end_date` = `start_date` (the other dashboards pin such a month to day 1; a race over no days has nothing to draw). Only active, unarchived goals of the month count (goals waiting for approval are private to their owner). `progress_entries.value` is stored in each goal's own unit, so every goal converts with `value * to_base` of its unit (names match case-insensitively); the service (`services/compareService.ts`) reads goals and entries for the whole group in one query.
 
 ### History
 
@@ -735,7 +734,7 @@ Approval fields of a goal (see [Goal types & approval](#goal-types--approval)):
 - A measurement goal with `start_value: null` (its type was switched to a measurement type during review) reports `percentage: 0`, `expected_value: null` and `on_track: null` until the owner sets a start value.
 
 ### GroupDashboardResponse
-Every member of my group with their goals for the period, each active goal in the same shape as `PersonalDashboardResponse.goals` (pending and rejected goals are left out; including `expected_value`, `on_track`, `day_entry_count` for the reference day). The Family screen's "People" view computes averages, "logged today" and pace colours from these. Its "By goal type" view is a race and reads `GET /api/dashboard/group/compare` instead (next section): the member picks a goal type (only types with at least two people this month; measurement types are not compared) and a display unit (rated units only), and sees each person's running total from day 1 to the viewed day in that unit, a headline rank ("You are 2nd, 36 pages behind Layla") and a per-day pace over the last 7 days. It compares amounts, never each person's percentage of their own target. Members whose goal unit has no rate to the main unit are listed as not ranked.
+Every member of my group with their goals for the period, each active goal in the same shape as `PersonalDashboardResponse.goals` (pending and rejected goals are left out; including `expected_value`, `on_track`, `day_entry_count` for the reference day). The Family screen's "People" view computes averages, "logged today" and pace colours from these. Its "By goal type" view is a race and reads `GET /api/dashboard/group/compare` instead (next section): the member picks a goal type (only types with at least two people this month) and a display unit (rated units only), and sees each person's progress from day 1 to the viewed day in that unit, a headline rank ("You are 2nd, 36 pages behind Layla") and a per-day pace over the last 7 days. It compares amounts, never each person's percentage of their own target. Members whose goal unit has no rate to the main unit are listed as not ranked.
 ```json
 {
   "users": [
@@ -748,7 +747,9 @@ Every member of my group with their goals for the period, each active goal in th
 ```
 
 ### GroupCompareResponse
-One goal type, everyone's logged amounts in its main unit, for the Family race view. `members` holds only people with at least one goal whose unit converts (even when they logged nothing yet), ordered by `total` descending, then profile `sort_order`. `daily[i]` is the main-unit amount logged on day `i + 1` of the month, so `daily.length === days`; amounts are rounded to 2 decimals. `unconverted` has one entry per goal left out because its unit has no rate to the main unit (or is not one of the type's approved units); those goals add nothing to anyone's total.
+One goal type, everyone's progress in its main unit, for the Family race view. `members` holds only people with at least one goal whose unit converts (even when they logged nothing yet), ordered by `total` descending, then profile `sort_order`. `daily[i]` is the main-unit progress on day `i + 1` of the month. `daily.length === days`, and amounts are rounded to two decimal places. `unconverted` has one entry per goal left out because its unit has no rate to the main unit (or is not one of the type's approved units); those goals add nothing to anyone's total.
+
+For running-total goals, each day contributes the sum of its entries. For latest-reading goals, each person's line starts at zero at their goal's starting reading. Each day with a log uses the latest reading that day and contributes the signed change from the previous reading. Change in the direction set by the target is positive. A day without a reading, or a goal without a starting reading or with a target equal to its starting reading, contributes zero. The race ranks the net change and uses the same daily changes for the last-seven-days pace.
 ```json
 {
   "category": {

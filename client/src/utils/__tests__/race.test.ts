@@ -119,7 +119,7 @@ describe('niceStep and gridLines', () => {
     expect(niceStep(-3)).toBe(1);
   });
   it('builds five grid values from zero', () => {
-    expect(gridLines(186)).toEqual({ step: 50, max: 200, values: [0, 50, 100, 150, 200] });
+    expect(gridLines(186)).toEqual({ step: 50, min: 0, max: 200, values: [0, 50, 100, 150, 200] });
     expect(gridLines(0).values).toEqual([0, 1, 2, 3, 4]);
   });
 });
@@ -285,7 +285,7 @@ describe('typeGroups', () => {
     expect(quranType.units.map((u) => u.name)).toEqual(['pages', 'juz', 'hizb', 'surahs']);
   });
 
-  it('leaves out measurement goals, goals with no type and goals not approved', () => {
+  it('includes measurement goals and leaves out goals with no type or awaiting approval', () => {
     const mixed = [
       person('me', [
         goal('weight', 'Weight', [unit('kg', 1, true)], { goal_type: 'measurement' }),
@@ -294,7 +294,9 @@ describe('typeGroups', () => {
       ]),
       person('a', [goal('weight', 'Weight', [unit('kg', 1, true)], { goal_type: 'measurement' })]),
     ];
-    expect(typeGroups(mixed, 'me', '')).toEqual([]);
+    expect(typeGroups(mixed, 'me', '')).toMatchObject([
+      { key: 'mine', types: [{ id: 'weight', name: 'Weight', people: 2 }] },
+    ]);
   });
 
   it('filters by name, ignoring case, and drops empty groups', () => {

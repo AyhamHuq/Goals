@@ -250,9 +250,39 @@ describe('getGroupCompare', () => {
     expect(mockQuery).toHaveBeenCalledTimes(1);
   });
 
-  it('returns not_comparable for a measurement type without reading goals', async () => {
-    mockDb([], categoryRow({ goal_type: 'measurement' }));
-    expect(await getGroupCompare(GROUP, CATEGORY, '2026-12')).toEqual({ error: 'not_comparable' });
-    expect(mockQuery).toHaveBeenCalledTimes(1);
+  it('retains net progress when individual measurement changes round to zero', async () => {
+    mockDb([
+      { ...entry(ME, 'g1', 'lbs', '2026-12-01', 199.99), start_value: '200', target_value: '180' },
+      { ...entry(ME, 'g1', 'lbs', '2026-12-02', 199.98), start_value: '200', target_value: '180' },
+    ], categoryRow({ goal_type: 'measurement', units: [
+      { ...UNITS[0], name: 'kg' }, { ...UNITS[1], name: 'lbs', to_base: '0.45' },
+    ] }));
+
+    const res = await getGroupCompare(GROUP, CATEGORY, '2026-12', '2026-12-02');
+
+    expect(res).toMatchObject({ members: [{ daily: [0, 0.01], total: 0.01 }] });
+  });
+
+  it("compares signed movement from each goal's starting reading and converts units", async () => {
+    const mine = { start_value: '200', target_value: '180' };
+    const layla = { start_value: '50', target_value: '55' };
+    mockDb([
+      { ...entry(ME, 'g1', 'lbs', '2026-12-02', 197), ...mine },
+      { ...entry(ME, 'g1', 'lbs', '2026-12-04', 198), ...mine },
+      { ...entry(LAYLA, 'g2', 'kg', '2026-12-01', 49), ...layla },
+      { ...entry(LAYLA, 'g2', 'kg', '2026-12-05', 52), ...layla },
+      { ...entry(LAYLA, 'g3', 'kg', '2026-12-02', 99), start_value: null, target_value: '50' },
+      { ...entry(ADAM, 'g4', 'kg', null, 0), start_value: '80', target_value: '75' },
+    ], categoryRow({ goal_type: 'measurement', units: [
+      { ...UNITS[0], name: 'kg' }, { ...UNITS[1], name: 'lbs', to_base: '0.45' },
+    ] }));
+
+    const res = await getGroupCompare(GROUP, CATEGORY, '2026-12', '2026-12-06');
+
+    expect(res).toMatchObject({ members: [
+      { user: { id: LAYLA.user_id }, daily: [-1, 0, 0, 0, 3, 0], total: 2 },
+      { user: { id: ME.user_id }, daily: [0, 1.35, 0, -0.45, 0, 0], total: 0.9 },
+      { user: { id: ADAM.user_id }, daily: [0, 0, 0, 0, 0, 0], total: 0 },
+    ] });
   });
 });

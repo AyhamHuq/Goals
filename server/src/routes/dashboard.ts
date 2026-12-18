@@ -59,7 +59,7 @@ function isIsoDay(value: string): boolean {
 }
 
 // GET /api/dashboard/group/compare?category_id=&period_key=&reference_date=
-// Everyone's amounts in one goal type, in its main unit (the Family race view). Always my own group.
+// Everyone's progress in one goal type, in its main unit (the Family race view). Always my own group.
 router.get('/group/compare', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { category_id, period_key, reference_date } = req.query;
@@ -82,11 +82,7 @@ router.get('/group/compare', async (req: Request, res: Response, next: NextFunct
     }
     const data = await getGroupCompare(me.group_id, category_id, period_key, reference_date);
     if ('error' in data) {
-      if (data.error === 'not_comparable') {
-        res.status(400).json({ error: 'not_comparable' });
-      } else {
-        res.status(404).json({ error: 'Category not found' });
-      }
+      res.status(404).json({ error: 'Category not found' });
       return;
     }
     res.json(data);

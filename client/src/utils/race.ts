@@ -1,4 +1,4 @@
-import type { CategoryUnit, UserGoalSummary } from '../types';
+import type { CategoryUnit, GoalType, UserGoalSummary } from '../types';
 import { unitFor } from './units';
 
 /*
@@ -41,11 +41,15 @@ export function niceStep(max: number): number {
   return [1, 2, 2.5, 5, 10].map((k) => k * mag).find((s) => s >= raw - raw * 1e-9) ?? 10 * mag;
 }
 
-/** Five grid values from 0 up in nice steps; `max` is the top one, which the chart scales to. */
-export function gridLines(dataMax: number): { step: number; max: number; values: number[] } {
-  const step = niceStep(dataMax);
-  const values = [0, 1, 2, 3, 4].map((k) => parseFloat((k * step).toPrecision(12)));
-  return { step, max: values[4], values };
+/** Grid values in nice steps, with room below zero for negative progress. */
+export function gridLines(dataMax: number, dataMin = 0): { step: number; min: number; max: number; values: number[] } {
+  const step = niceStep(dataMax - dataMin);
+  const first = Math.floor(dataMin / step);
+  const last = dataMin < 0 ? Math.ceil(dataMax / step) : 4;
+  const values = Array.from({ length: last - first + 1 }, (_, i) =>
+    parseFloat(((first + i) * step).toPrecision(12)),
+  );
+  return { step, min: values[0], max: values[values.length - 1], values };
 }
 
 /**
@@ -175,6 +179,7 @@ export interface RaceType {
   name: string;
   /** Approved units, main first */
   units: CategoryUnit[];
+  goalType: GoalType;
   /** People with at least one goal of this type */
   people: number;
 }
@@ -196,17 +201,24 @@ const GROUP_TITLES: Record<RaceGroupKey, string> = {
 /**
  * The goal types in the picker, from the group dashboard's goals: types you track that two or
  * more people do, other types two or more people do, and the rest (one person; not comparable).
- * Each group has the most-tracked first. Measurement goals are left out: they are not summed.
+ * Each group has the most-tracked first.
  * `query` narrows the list by name; empty groups are dropped.
  */
 export function typeGroups(users: UserGoalSummary[], currentUserId: string, query: string): RaceTypeGroup[] {
   const byType = new Map<string, RaceType & { members: Set<string> }>();
   for (const { user, goals } of users) {
     for (const goal of goals) {
-      if (!goal.category || goal.goal_type !== 'accumulation' || goal.status !== 'active') continue;
+      if (!goal.category || goal.status !== 'active') continue;
       let entry = byType.get(goal.category.id);
       if (!entry) {
-        entry = { id: goal.category.id, name: goal.category.name, units: goal.category.units, people: 0, members: new Set() };
+        entry = {
+          id: goal.category.id,
+          name: goal.category.name,
+          units: goal.category.units,
+          goalType: goal.goal_type,
+          people: 0,
+          members: new Set(),
+        };
         byType.set(goal.category.id, entry);
       }
       entry.members.add(user.id);

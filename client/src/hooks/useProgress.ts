@@ -5,6 +5,7 @@ import {
   updateProgress,
   deleteProgress,
   CreateProgressInput,
+  UpdateProgressInput,
 } from '../api/progress';
 
 export function useProgress(goalId: string | undefined) {
@@ -31,7 +32,7 @@ export function useCreateProgress() {
 export function useUpdateProgress() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: Partial<CreateProgressInput> }) =>
+    mutationFn: ({ id, data }: { id: string; data: UpdateProgressInput }) =>
       updateProgress(id, data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['progress'] });

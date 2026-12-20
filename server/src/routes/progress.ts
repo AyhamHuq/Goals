@@ -115,6 +115,25 @@ router.put(
     try {
       const { id } = req.params;
       const fields = req.body as z.infer<typeof updateProgressSchema>;
+      const me = memberOf(req);
+
+      // A unit set on an entry must convert to its goal's unit, as when it is first logged
+      if (fields.logged_unit) {
+        const { rows: goals } = await pool.query(
+          `SELECT g.unit, g.category_id
+           FROM progress_entries p JOIN goals g ON g.id = p.goal_id
+           WHERE p.id = $1 AND g.user_id = $2`,
+          [id, me.id],
+        );
+        if (goals.length === 0) {
+          res.status(404).json({ error: 'Progress entry not found' });
+          return;
+        }
+        if (!(await canLogInUnit(goals[0].category_id, goals[0].unit, fields.logged_unit))) {
+          res.status(400).json({ error: 'Unit cannot be converted for this goal type' });
+          return;
+        }
+      }
 
       const setClauses: string[] = [];
       const values: unknown[] = [];
@@ -147,7 +166,7 @@ router.put(
       }
 
       setClauses.push(`updated_at = NOW()`);
-      values.push(id, memberOf(req).id);
+      values.push(id, me.id);
 
       const result = await pool.query(
         `UPDATE progress_entries SET ${setClauses.join(', ')}

@@ -13,8 +13,9 @@ import {
   Typography,
 } from '@mui/material';
 import { format, getDaysInMonth, isToday as isTodayDate, isYesterday, parseISO } from 'date-fns';
-import { GoalWithProgress, ProgressEntry } from '../../types';
+import { CategoryUnit, GoalWithProgress, ProgressEntry } from '../../types';
 import { fetchGoalLikes, likeGoal, unlikeGoal } from '../../api/likes';
+import { UpdateProgressInput } from '../../api/progress';
 import { useProgress, useUpdateProgress, useDeleteProgress } from '../../hooks/useProgress';
 import { useUserContext } from '../../context/UserContext';
 import { useToast } from '../Toast';
@@ -60,21 +61,58 @@ function entryDay(loggedFor: string): string {
   return format(d, 'EEE, MMM d');
 }
 
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
 function EditEntryRow({
   entry,
-  unit,
+  goalUnit,
+  categoryUnits,
   onSave,
   onCancel,
 }: {
   entry: ProgressEntry;
-  unit: string;
-  onSave: (id: string, value: number, note: string) => void;
+  goalUnit: string;
+  categoryUnits: readonly CategoryUnit[] | undefined;
+  onSave: (id: string, data: UpdateProgressInput) => void;
   onCancel: () => void;
 }) {
-  const [val, setVal] = useState(String(entry.value));
+  const units = convertibleUnits(goalUnit, categoryUnits);
+  // Open in the unit the entry was logged in, when it can still be shown in it
+  const named = (name: string) => units.find((u) => u.toLowerCase() === name.toLowerCase());
+  const loggedUnit = entry.logged_unit !== null && entry.logged_value !== null ? named(entry.logged_unit) : undefined;
+  const [unit, setUnit] = useState(loggedUnit ?? named(goalUnit) ?? goalUnit);
+  const [val, setVal] = useState(String(round2(Number(loggedUnit ? entry.logged_value : entry.value))));
   const [note, setNote] = useState(entry.note ?? '');
+  const inGoalUnit = unit.toLowerCase() === goalUnit.toLowerCase();
+
+  const changeUnit = (next: string) => {
+    const n = parseFloat(val);
+    setVal(isNaN(n) ? '' : String(round2(convertUnit(n, unit, next, categoryUnits))));
+    setUnit(next);
+  };
+
+  const save = () => {
+    const n = parseFloat(val);
+    onSave(entry.id, {
+      value: inGoalUnit ? n : round2(convertUnit(n, unit, goalUnit, categoryUnits)),
+      note: note.trim() || undefined,
+      logged_unit: inGoalUnit ? null : unit,
+      logged_value: inGoalUnit ? null : n,
+    });
+  };
+
   return (
     <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap', py: 1 }}>
+      {units.length > 1 && (
+        <SegmentedControl
+          ariaLabel="Unit"
+          size="small"
+          options={units.map((u) => ({ value: u, label: u }))}
+          value={unit}
+          onChange={changeUnit}
+          sx={{ flexBasis: '100%' }}
+        />
+      )}
       <TextField
         size="small"
         type="number"
@@ -82,10 +120,10 @@ function EditEntryRow({
         onChange={(e) => setVal(e.target.value)}
         label={unit}
         sx={{ width: 104 }}
-        inputProps={{ step: 'any' }}
+        inputProps={{ step: 'any', 'aria-label': `Amount (${unit})` }}
       />
       <TextField size="small" value={note} onChange={(e) => setNote(e.target.value)} label="Note" sx={{ flex: 1, minWidth: 120 }} />
-      <Button size="small" variant="contained" onClick={() => onSave(entry.id, parseFloat(val), note)}>
+      <Button size="small" variant="contained" onClick={save}>
         Save
       </Button>
       <Button size="small" variant="text" onClick={onCancel}>
@@ -195,10 +233,10 @@ export default function GoalDetail({
     }
   };
 
-  const handleSaveEntry = async (id: string, value: number, note: string) => {
-    if (isNaN(value) || value <= 0) return;
+  const handleSaveEntry = async (id: string, data: UpdateProgressInput) => {
+    if (data.value === undefined || isNaN(data.value) || data.value <= 0) return;
     try {
-      await updateProgress.mutateAsync({ id, data: { value, note: note.trim() || undefined } });
+      await updateProgress.mutateAsync({ id, data });
       showToast({ message: 'Entry updated', severity: 'success' });
     } catch {
       showToast({ message: 'Could not update the entry.', severity: 'error' });
@@ -327,7 +365,7 @@ export default function GoalDetail({
     if (editingId === entry.id) {
       return (
         <Box key={entry.id} sx={{ px: variant === 'panel' ? 0 : 2 }}>
-          <EditEntryRow entry={entry} unit={goal.unit} onSave={handleSaveEntry} onCancel={() => setEditingId(null)} />
+          <EditEntryRow entry={entry} goalUnit={goal.unit} categoryUnits={categoryUnits} onSave={handleSaveEntry} onCancel={() => setEditingId(null)} />
         </Box>
       );
     }

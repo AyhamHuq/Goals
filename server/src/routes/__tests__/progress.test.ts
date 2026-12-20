@@ -269,6 +269,51 @@ describe('PUT /api/progress/:id', () => {
     const res = await request(app).put(`/api/progress/${VALID_UUID}`).send({ value: 10 });
     expect(res.status).toBe(404);
   });
+
+  describe('logged_unit', () => {
+    const entryGoal = (over: Record<string, unknown> = {}) => ({
+      rows: [{ unit: 'pages', category_id: 'cat-1', ...over }],
+    });
+    const change = { value: 40, logged_unit: 'juz', logged_value: 2 };
+
+    it('accepts a unit that converts to the goal unit, looking the goal up through the entry', async () => {
+      mockQuery
+        .mockResolvedValueOnce(entryGoal())
+        .mockResolvedValueOnce({ rows: [{ name: 'pages', to_base: '1' }, { name: 'juz', to_base: '20' }] })
+        .mockResolvedValueOnce({ rows: [{ ...sampleEntry, value: '40.00', logged_unit: 'juz', logged_value: '2.00' }] });
+      const res = await request(app).put(`/api/progress/${VALID_UUID}`).send(change);
+
+      expect(res.status).toBe(200);
+      expect(res.body.logged_unit).toBe('juz');
+      expect(mockQuery.mock.calls[0][1]).toEqual([VALID_UUID, ME_ID]);
+      expect(mockQuery.mock.calls[2][1]).toEqual([40, 'juz', 2, VALID_UUID, ME_ID]);
+    });
+
+    it('answers 400 for a unit the type cannot convert, updating nothing', async () => {
+      mockQuery.mockResolvedValueOnce(entryGoal()).mockResolvedValueOnce({ rows: [{ name: 'pages', to_base: '1' }] });
+      const res = await request(app).put(`/api/progress/${VALID_UUID}`).send(change);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toMatch(/unit/i);
+      expect(mockQuery).toHaveBeenCalledTimes(2);
+    });
+
+    it('answers 404 when the entry is not on one of my goals', async () => {
+      mockQuery.mockResolvedValueOnce({ rows: [] });
+      const res = await request(app).put(`/api/progress/${VALID_UUID}`).send(change);
+      expect(res.status).toBe(404);
+      expect(mockQuery).toHaveBeenCalledTimes(1);
+    });
+
+    it('clears the logged unit back to the goal unit without any unit check', async () => {
+      mockQuery.mockResolvedValueOnce({ rows: [sampleEntry] });
+      const res = await request(app)
+        .put(`/api/progress/${VALID_UUID}`)
+        .send({ value: 40, logged_unit: null, logged_value: null });
+      expect(res.status).toBe(200);
+      expect(mockQuery).toHaveBeenCalledTimes(1);
+      expect(mockQuery.mock.calls[0][1]).toEqual([40, null, null, VALID_UUID, ME_ID]);
+    });
+  });
 });
 
 describe('DELETE /api/progress/:id', () => {

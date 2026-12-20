@@ -488,8 +488,10 @@ Body: { goal_id, value, logged_for (YYYY-MM-DD), note?, logged_unit?, logged_val
   units of the goal's type with a rate)
 
 PUT /api/progress/:id
-Body: { value?, logged_for?, note?, logged_unit?, logged_value? }
+Body: { value?, logged_for?, note?, logged_unit?, logged_value? }  (logged_unit and logged_value take null to go back to
+      the goal's own unit; `value` is always in the goal's unit)
 → ProgressEntry  (404 unless the entry is on my goal)
+→ 400 when logged_unit is set and cannot be converted within the goal's type, as for POST
 
 DELETE /api/progress/:id
 → 204  (404 unless the entry is on my goal)

@@ -10,6 +10,12 @@ export interface CreateProgressInput {
   logged_value?: number;
 }
 
+/** An edit: the logged unit and amount are cleared with null (back to the goal's own unit) */
+export type UpdateProgressInput = Partial<Omit<CreateProgressInput, 'goal_id' | 'logged_unit' | 'logged_value'>> & {
+  logged_unit?: string | null;
+  logged_value?: number | null;
+};
+
 export async function getProgress(goalId: string): Promise<ProgressEntry[]> {
   const res = await apiClient.get<ProgressEntry[]>('/progress', { params: { goal_id: goalId } });
   return res.data;
@@ -22,7 +28,7 @@ export async function createProgress(data: CreateProgressInput): Promise<Progres
 
 export async function updateProgress(
   id: string,
-  data: Partial<CreateProgressInput>
+  data: UpdateProgressInput
 ): Promise<ProgressEntry> {
   const res = await apiClient.put<ProgressEntry>(`/progress/${id}`, data);
   return res.data;

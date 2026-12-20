@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { GoalWithProgress, ProgressEntry, User } from '../../../types';
 
@@ -8,13 +8,14 @@ const entries: ProgressEntry[] = [
   { id: 'e2', goal_id: 'g1', value: 12, logged_for: '2026-11-16', note: null, logged_unit: null, logged_value: null, created_at: '2026-11-16T08:00:00Z', updated_at: '' },
   { id: 'e1', goal_id: 'g1', value: 20, logged_for: '2026-11-15', note: 'Weekend catch-up', logged_unit: 'juz', logged_value: 1, created_at: '2026-11-15T08:00:00Z', updated_at: '' },
 ];
+const updateEntry = vi.fn();
 const fetchGoalLikes = vi.fn();
 const likeGoal = vi.fn();
 const unlikeGoal = vi.fn();
 
 vi.mock('../../../hooks/useProgress', () => ({
   useProgress: () => ({ data: entries, isLoading: false }),
-  useUpdateProgress: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useUpdateProgress: () => ({ mutateAsync: (args: unknown) => updateEntry(args), isPending: false }),
   useDeleteProgress: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 vi.mock('../../../hooks/useGoals', () => ({
@@ -88,7 +89,8 @@ function renderDetail(props: Partial<React.ComponentProps<typeof GoalDetail>> = 
 }
 
 beforeEach(() => {
-  [fetchGoalLikes, likeGoal, unlikeGoal].forEach((m) => m.mockReset());
+  [updateEntry, fetchGoalLikes, likeGoal, unlikeGoal].forEach((m) => m.mockReset());
+  updateEntry.mockResolvedValue({});
   fetchGoalLikes.mockResolvedValue({ likes_by_date: {} });
 });
 
@@ -122,6 +124,71 @@ describe('GoalDetail', () => {
     expect(screen.getByText('+1 juz')).toBeInTheDocument();
     expect(screen.getByText('Weekend catch-up')).toBeInTheDocument();
     expect(screen.getByText('No note')).toBeInTheDocument();
+  });
+
+  describe('editing an entry', () => {
+    const editRow = async (amount: string) => {
+      renderDetail();
+      const row = screen.getByText(amount).closest('div')!.parentElement!;
+      await userEvent.click(within(row).getByRole('button', { name: 'Edit entry' }));
+    };
+
+    it('opens in the unit the entry was logged in, with the amount as logged', async () => {
+      await editRow('+1 juz');
+      expect(screen.getByRole('tab', { name: 'juz', selected: true })).toBeInTheDocument();
+      expect(screen.getByLabelText('Amount (juz)')).toHaveValue(1);
+    });
+
+    it('offers only units that convert, and none for a goal without any', async () => {
+      await editRow('+12 pages');
+      expect(screen.getByRole('tab', { name: 'pages', selected: true })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: 'juz' })).toBeInTheDocument();
+      expect(screen.queryByRole('tab', { name: 'hizb' })).not.toBeInTheDocument();
+    });
+
+    it('changes an entry to another unit, saving the goal-unit value and what was typed', async () => {
+      await editRow('+12 pages');
+      await userEvent.click(screen.getByRole('tab', { name: 'juz' }));
+      const amount = screen.getByLabelText('Amount (juz)');
+      await userEvent.clear(amount);
+      await userEvent.type(amount, '2');
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+      expect(updateEntry).toHaveBeenCalledWith({
+        id: 'e2',
+        data: { value: 40, note: undefined, logged_unit: 'juz', logged_value: 2 },
+      });
+    });
+
+    it('changes a converted entry back to the goal unit, clearing the logged unit', async () => {
+      await editRow('+1 juz');
+      await userEvent.click(screen.getByRole('tab', { name: 'pages' }));
+      const amount = screen.getByLabelText('Amount (pages)');
+      await userEvent.clear(amount);
+      await userEvent.type(amount, '25');
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+      expect(updateEntry).toHaveBeenCalledWith({
+        id: 'e1',
+        data: { value: 25, note: 'Weekend catch-up', logged_unit: null, logged_value: null },
+      });
+    });
+
+    it('keeps the logged unit in step when only the amount of a converted entry changes', async () => {
+      await editRow('+1 juz');
+      const amount = screen.getByLabelText('Amount (juz)');
+      await userEvent.clear(amount);
+      await userEvent.type(amount, '1.5');
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+      expect(updateEntry).toHaveBeenCalledWith({
+        id: 'e1',
+        data: { value: 30, note: 'Weekend catch-up', logged_unit: 'juz', logged_value: 1.5 },
+      });
+    });
+
+    it('re-converts the amount when the unit is switched, rather than leaving the old number', async () => {
+      await editRow('+1 juz');
+      await userEvent.click(screen.getByRole('tab', { name: 'pages' }));
+      expect(screen.getByLabelText('Amount (pages)')).toHaveValue(20);
+    });
   });
 
   it('shows who cheered an entry on my own goal', async () => {

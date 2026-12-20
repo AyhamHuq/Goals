@@ -488,8 +488,10 @@ Body: { goal_id, value, logged_for (YYYY-MM-DD), note?, logged_unit?, logged_val
   units of the goal's type with a rate)
 
 PUT /api/progress/:id
-Body: { value?, logged_for?, note?, logged_unit?, logged_value? }
+Body: { value?, logged_for?, note?, logged_unit?, logged_value? }  (logged_unit and logged_value take null to go back to
+      the goal's own unit; `value` is always in the goal's unit)
 → ProgressEntry  (404 unless the entry is on my goal)
+→ 400 when logged_unit is set and cannot be converted within the goal's type, as for POST
 
 DELETE /api/progress/:id
 → 204  (404 unless the entry is on my goal)
@@ -807,6 +809,7 @@ Re-claiming a profile deliberately replaces its `auth_user_id`; it doubles as th
 | `GET`/`PATCH /api/manage/settings`, `GET /api/manage/notifications/stats` | 60 per minute, shared (admin panel) |
 | `GET`/`PATCH /api/notifications/preferences`, `POST /api/notifications/:nid/opened`, `POST /api/notifications/:nid/snooze` | 60 per minute, shared |
 | `POST /api/notifications/test` | 10 per 15 minutes (each one buzzes my phones) |
+| `PUT /api/progress/:id` | 60 per minute (editing a logged entry) |
 
 Over the limit the API answers `429 { error }` with draft-7 `RateLimit` headers. The limiters are skipped under `NODE_ENV=test` except in their own tests.
 

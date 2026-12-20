@@ -5,6 +5,7 @@ import { validate } from '../middleware/validate';
 import { memberOf } from '../middleware/requireAuth';
 import { goalInMyGroup } from '../services/accessService';
 import { canLogInUnit } from '../services/goalTypeService';
+import { progressEditLimiter } from '../middleware/rateLimit';
 import { metrics } from '../metrics';
 import { logger } from '../logger';
 import { onProgressLogged } from '../services/notifications/progressHook';
@@ -110,6 +111,7 @@ router.post(
 // PUT /api/progress/:id — only entries of my own goals
 router.put(
   '/:id',
+  progressEditLimiter,
   validate(updateProgressSchema),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {

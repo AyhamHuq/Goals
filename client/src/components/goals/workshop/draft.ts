@@ -11,7 +11,14 @@ import { TypeDraft, emptyDraft } from '../typeDraft';
 
 export type Selection = { kind: 'none' } | { kind: 'existing'; id: string } | { kind: 'proposed' };
 
-export type WhenKind = 'month' | 'months' | 'own';
+export type WhenKind = 'month' | 'months' | 'season' | 'own';
+
+/** A season as chosen: its dates are the goal's. */
+export interface ChosenSeason {
+  id: string;
+  start: string;
+  end: string;
+}
 
 export interface WhenState {
   kind: WhenKind;
@@ -22,6 +29,8 @@ export interface WhenState {
   /** Where "Several months" starts, and the starts it offers */
   monthsStart: string;
   starts: string[];
+  /** The last season picked, or the goal's own */
+  season: ChosenSeason | null;
 }
 
 export interface GoalDraft {
@@ -51,11 +60,12 @@ export function newDraft(today: string, goal?: Goal): GoalDraft {
     selection: goal?.category_id ? { kind: 'existing', id: goal.category_id } : { kind: 'none' },
     proposal: emptyDraft(),
     when: {
-      kind: !goal || isMonthGoal({ start_date: start, end_date: end }) ? 'month' : 'own',
+      kind: goal?.season_id ? 'season' : !goal || isMonthGoal({ start_date: start, end_date: end }) ? 'month' : 'own',
       start,
       end,
       monthsStart: goal?.start_date ?? (Number(today.slice(8)) > NEARLY_OVER ? next : now),
       starts: [...new Set([...(goal ? [goal.start_date] : []), now, next])].sort(),
+      season: goal?.season_id ? { id: goal.season_id, start, end } : null,
     },
     details: goal
       ? {
@@ -72,7 +82,8 @@ export function newDraft(today: string, goal?: Goal): GoalDraft {
 
 /** The first and last day the draft's goal runs. `periodKey` is the month being viewed. */
 export function draftRange(draft: GoalDraft, periodKey: string): { start: string; end: string } {
-  const { kind, start, end, monthsStart } = draft.when;
+  const { kind, start, end, monthsStart, season } = draft.when;
+  if (kind === 'season' && season) return { start: season.start, end: season.end };
   if (kind === 'month') return { start: `${periodKey}-01`, end: monthEndOf(`${periodKey}-01`) };
   return { start: kind === 'months' ? monthsStart : start, end };
 }
@@ -162,18 +173,22 @@ export interface PayloadContext {
 }
 
 /**
- * What to POST for a new goal, or PUT for an edited one. A new goal for one month names the month;
- * anything else sends its dates, and an edit sends them only when they changed.
+ * What to POST for a new goal, or PUT for an edited one. A new goal for one month names the month,
+ * a goal on a season names the season (never with dates), anything else sends its dates, and an
+ * edit sends them only when they changed.
  */
 export function draftToPayload(draft: GoalDraft, context: PayloadContext): CreateGoalInput {
   const { userId, categoryId, unit, goalType, periodKey, editing } = context;
   const measurement = goalType === 'measurement';
   const { start, end } = draftRange(draft, periodKey);
-  let dates: Pick<CreateGoalInput, 'period_key' | 'start_date' | 'end_date'> = {
+  let dates: Pick<CreateGoalInput, 'period_key' | 'start_date' | 'end_date' | 'season_id'> = {
     start_date: start,
     end_date: end,
   };
-  if (editing) {
+  const { season } = draft.when;
+  if (draft.when.kind === 'season' && season) {
+    dates = editing?.season_id === season.id ? {} : { season_id: season.id };
+  } else if (editing) {
     if (start === editing.start_date && end === editing.end_date) dates = {};
   } else if (draft.when.kind === 'month') {
     dates = { period_key: periodKey };

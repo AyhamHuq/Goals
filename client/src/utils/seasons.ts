@@ -7,6 +7,9 @@ import { dayOfGoal, goalLength } from './goalPlan';
 /** "Ramadan 2027" without its year. */
 export const seasonBaseName = (name: string): string => name.replace(/\s+\d{4}$/, '');
 
+/** A season whose days the moon decides. */
+export const followsTheMoon = (name: string): boolean => /ramadan|eid|hajj/i.test(name);
+
 /** The name without the year, when no other season in `all` would then read the same. */
 export function seasonShortName(season: Pick<Season, 'id' | 'name'>, all: Pick<Season, 'id' | 'name'>[]): string {
   const base = seasonBaseName(season.name);

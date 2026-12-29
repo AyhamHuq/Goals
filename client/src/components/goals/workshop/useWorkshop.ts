@@ -5,7 +5,9 @@ import type { Category, Goal } from '../../../types';
 import { useCategories, useProposeGoalType, useProposeUnit } from '../../../hooks/useCategories';
 import { useCreateGoal, useGoalsInMonths, useRecentPace, useUpdateGoal } from '../../../hooks/useGoals';
 import { useProgress } from '../../../hooks/useProgress';
+import { useSeasons } from '../../../hooks/useSeasons';
 import { useUserContext } from '../../../context/UserContext';
+import { seasonBaseName } from '../../../utils/seasons';
 import { parsePositive, toBaseFromReference } from '../../../utils/unitRates';
 import { useToast } from '../../Toast';
 import { DetailsErrors, DetailsState, SelectedType, effectiveUnit, referenceUnit } from '../goalFormState';
@@ -71,6 +73,7 @@ export function useWorkshop({
   const isEdit = !!goal;
 
   const { data: categories = [], isLoading: categoriesLoading } = useCategories(selectedUser?.group_id);
+  const { data: seasons = [] } = useSeasons();
   const createGoal = useCreateGoal();
   const updateGoal = useUpdateGoal();
   const proposeType = useProposeGoalType();
@@ -194,6 +197,7 @@ export function useWorkshop({
 
   // ── What the draft says ───────────────────────────────────────────────────
   const range = draftRange(draft, periodKey);
+  const season = draft.when.kind === 'season' ? seasons.find((s) => s.id === draft.when.season?.id) : undefined;
   const rangeProblem = draft.when.kind === 'month' ? undefined : datesProblem(range.start, range.end);
   const measurement = type?.goal_type === 'measurement';
   const unit = type ? effectiveUnit(type, details) : '';
@@ -362,6 +366,8 @@ export function useWorkshop({
     isEdit,
     isAdmin,
     today,
+    seasons,
+    seasonName: season ? seasonBaseName(season.name) : null,
     draft,
     view: shown,
     reached,

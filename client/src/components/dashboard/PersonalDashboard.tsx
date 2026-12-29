@@ -5,6 +5,8 @@ import { format, parseISO } from 'date-fns';
 import { useUserContext } from '../../context/UserContext';
 import { usePeriodContext } from '../../context/PeriodContext';
 import { usePersonalDashboard } from '../../hooks/useDashboard';
+import { useSeasons } from '../../hooks/useSeasons';
+import { runningSeason } from '../../utils/seasons';
 import { useMarkDayComplete, useUnmarkDayComplete } from '../../hooks/useDailyCompletions';
 import { CARD_SX, COLORS, FONTS, SECTION_LABEL_SX } from '../../theme/tokens';
 import { useNewMonth, useWelcomeBack } from '../../hooks/useTodayScreens';
@@ -89,6 +91,8 @@ export default function PersonalDashboard() {
 
   const { data, isLoading, isError } = usePersonalDashboard(selectedUser?.id, periodKey, selectedDay);
   const goals = data?.goals ?? [];
+  const { data: seasons } = useSeasons();
+  const season = runningSeason(seasons ?? [], selectedDay);
   const upcoming = data?.upcoming ?? [];
   const ended = data?.ended ?? [];
   const today = format(new Date(), 'yyyy-MM-dd');
@@ -302,7 +306,7 @@ export default function PersonalDashboard() {
           </Box>
         </Box>
 
-        {data && hasActiveGoals && <MonthSummaryTiles data={data} />}
+        {data && hasActiveGoals && <MonthSummaryTiles data={data} season={season} />}
 
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 3, alignItems: 'flex-start' }}>
           <Box sx={{ flex: '3 1 440px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
@@ -360,7 +364,7 @@ export default function PersonalDashboard() {
       </Box>
 
       {weekStrip}
-      {data && hasActiveGoals && <MonthSummaryCard data={data} />}
+      {data && hasActiveGoals && <MonthSummaryCard data={data} season={season} />}
       {goalList}
       {otherGoals}
 

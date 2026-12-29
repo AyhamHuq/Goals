@@ -303,3 +303,28 @@ describe('GoalCard for a longer goal', () => {
     expect(screen.queryByRole('button', { name: /log progress/i })).not.toBeInTheDocument();
   });
 });
+
+describe('GoalCard on a season', () => {
+  const season = (over: Partial<GoalWithProgress> = {}) =>
+    makeGoal({
+      start_date: '2027-02-08',
+      end_date: '2027-03-08',
+      period_key: '2027-02',
+      season: { id: 's', name: 'Ramadan 2027' },
+      month: { planned: 200, done: 30, percentage: 15 },
+      category: { id: 'c1', name: 'Arabic Learning', units: [] },
+      ...over,
+    });
+
+  it('names the season above the title and says which day of it this is', () => {
+    renderCard(season(), { day: '2027-02-10' });
+    expect(screen.getByText('Arabic Learning · Ramadan')).toBeInTheDocument();
+    expect(screen.getByText('Day 3 of 29')).toBeInTheDocument();
+    expect(screen.queryByText(/^February:/)).not.toBeInTheDocument();
+  });
+
+  it('does the same on desktop', () => {
+    renderCard(season(), { day: '2027-02-10', variant: 'desktop' });
+    expect(screen.getByText('Day 3 of 29')).toBeInTheDocument();
+  });
+});

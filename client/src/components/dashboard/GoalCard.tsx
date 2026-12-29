@@ -7,6 +7,7 @@ import { decisionAttribution, reviewSubject, statusEyebrow } from '../../utils/g
 import { goalFigures, paceColor, paceDeltaText, paceTickPct, todayLoggedText } from '../../utils/pace';
 import { monthShareText } from '../../utils/goalMonth';
 import { dayOfGoal, goalLength, isMonthGoal } from '../../utils/goalPlan';
+import { seasonBaseName } from '../../utils/seasons';
 import { Figure, PaceBar, Pill } from '../shared/ui';
 import { ClockIcon, LockIcon } from '../shell/icons';
 import QuickLogButton from '../progress/QuickLogButton';
@@ -79,10 +80,12 @@ function valueParts(goal: GoalWithProgress): { value: string; target: string } {
   };
 }
 
-/** "Quran", and for a longer goal where in it the day is: "Quran · day 41 of 90". */
+/** "Quran", plus the season, or for a longer goal where in it the day is: "Quran · day 41 of 90". */
 function eyebrow(goal: GoalWithProgress, day: string): string {
-  if (isMonthGoal(goal)) return goal.category?.name ?? '';
-  const where = `day ${dayOfGoal(goal, day)} of ${goalLength(goal)}`;
+  if (!goal.season && isMonthGoal(goal)) return goal.category?.name ?? '';
+  const where = goal.season
+    ? seasonBaseName(goal.season.name)
+    : `day ${dayOfGoal(goal, day)} of ${goalLength(goal)}`;
   return goal.category ? `${goal.category.name} · ${where}` : where[0].toUpperCase() + where.slice(1);
 }
 
@@ -99,7 +102,8 @@ function ActiveGoalCard({
   const color = paceColor(goal, day);
   const tick = paceTickPct(goal, day);
   const delta = paceDeltaText(goal, day, { short: desktop });
-  const share = monthShareText(goal, day);
+  // A season goal says where in the season the day is
+  const share = goal.season ? `Day ${dayOfGoal(goal, day)} of ${goalLength(goal)}` : monthShareText(goal, day);
   const above = eyebrow(goal, day);
   const title = goal.title || getMonthlyLabel(goal);
   const { value, target } = valueParts(goal);

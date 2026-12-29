@@ -25,6 +25,7 @@ import { goalFigures, legOn, paceColor, paceStatus, PaceStatus, progressSeries, 
 import { formatLongDate, formatShortDate } from '../../utils/dates';
 import { canLogOn, goalMonths } from '../../utils/goalMonth';
 import { dayOfGoal, goalLength, isMonthGoal, planCurve, plannedOn, planTotal } from '../../utils/goalPlan';
+import { seasonBaseName } from '../../utils/seasons';
 import MonthByMonth from './MonthByMonth';
 import { COLORS, EYEBROW_SX, SECTION_LABEL_SX } from '../../theme/tokens';
 import DeleteGoalDialog from '../goals/DeleteGoalDialog';
@@ -246,6 +247,7 @@ export default function GoalDetail({
   if (!oneMonth && notStarted) when = `${formatLongDate(goal.start_date)} to ${formatLongDate(goal.end_date)}`;
   else if (!oneMonth && over) when = `ended ${formatLongDate(goal.end_date)}`;
   else if (!oneMonth) when = `day ${dayOfGoal(goal, selectedDay)} of ${length}`;
+  if (goal.season && !notStarted && !over) when = seasonBaseName(goal.season.name);
 
   // ── Actions ────────────────────────────────────────────────────────────────
   const handleCheer = async (date: string) => {

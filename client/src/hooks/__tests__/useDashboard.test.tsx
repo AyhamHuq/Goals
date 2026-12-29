@@ -65,3 +65,15 @@ describe('usePersonalDashboard', () => {
     expect(getPersonalDashboard).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('usePersonalDashboard, a goal that starts later', () => {
+  it('keeps checking while it waits for an admin', async () => {
+    getPersonalDashboard.mockResolvedValue({ goals: [], upcoming: [{ id: 'g1', status: 'pending' }] });
+    const { result } = setup();
+    await waitFor(() => expect(result.current.data).toBeDefined());
+
+    await tick(PENDING_POLL_MS);
+
+    expect(getPersonalDashboard).toHaveBeenCalledTimes(2);
+  });
+});

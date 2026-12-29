@@ -1,13 +1,14 @@
 import React from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { Box, Typography } from '@mui/material';
-import { PersonalDashboardResponse } from '../../types';
+import { PersonalDashboardResponse, Season } from '../../types';
+import { followsTheMoon, seasonBaseName, seasonDay } from '../../utils/seasons';
 import { CARD_SX, COLORS } from '../../theme/tokens';
 import { isActive } from '../../utils/goalStatus';
 import { paceStatus } from '../../utils/pace';
 import { monthStats as monthAverage } from '../../utils/goalMonth';
 import { Figure, Pill } from '../shared/ui';
-import { FlameIcon, GiftIcon } from '../shell/icons';
+import { CalendarIcon, FlameIcon, GiftIcon, MoonIcon } from '../shell/icons';
 
 /** "Challenge: 6 days left", or a note while the winner is being picked. */
 function challengeText(challenge: NonNullable<PersonalDashboardResponse['active_challenge']>): string {
@@ -24,8 +25,24 @@ function monthStats(data: PersonalDashboardResponse) {
   return { onCount, total: goals.length, avg, monthPct: (data.days_elapsed / data.days_in_month) * 100 };
 }
 
-/** Phone: one card with goals on pace, month progress, streak and challenge chips. */
-export function MonthSummaryCard({ data }: { data: PersonalDashboardResponse }) {
+interface SummaryProps {
+  data: PersonalDashboardResponse;
+  /** The season running on the day shown */
+  season?: Season | null;
+}
+
+/** "Ramadan, day 3" while a season runs. */
+function SeasonPill({ season, day }: { season: Season; day: string }) {
+  const Icon = followsTheMoon(season.name) ? MoonIcon : CalendarIcon;
+  return (
+    <Pill bg={COLORS.info.bg} fg={COLORS.info.fg} icon={<Icon size={14} />}>
+      {seasonBaseName(season.name)}, day {seasonDay(season, day).day}
+    </Pill>
+  );
+}
+
+/** Phone: one card with goals on pace, month progress, streak, season and challenge chips. */
+export function MonthSummaryCard({ data, season }: SummaryProps) {
   const { onCount, total, monthPct } = monthStats(data);
   return (
     <Box component="section" aria-label="Month summary" sx={{ ...CARD_SX, p: 2, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
@@ -51,13 +68,14 @@ export function MonthSummaryCard({ data }: { data: PersonalDashboardResponse }) 
       >
         <Box sx={{ width: `${monthPct}%`, height: '100%', bgcolor: COLORS.ink }} />
       </Box>
-      {(data.streak > 0 || data.active_challenge) && (
+      {(data.streak > 0 || season || data.active_challenge) && (
         <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
           {data.streak > 0 && (
             <Pill bg={COLORS.streak.bg} fg={COLORS.streak.fg} icon={<FlameIcon size={14} />}>
               {data.streak}-day streak
             </Pill>
           )}
+          {season && <SeasonPill season={season} day={data.selected_day} />}
           {data.active_challenge && (
             <Box component={RouterLink} to="/group" sx={{ textDecoration: 'none', borderRadius: '999px' }}>
               <Pill bg={COLORS.info.bg} fg={COLORS.info.fg} icon={<GiftIcon size={14} />}>
@@ -97,7 +115,7 @@ function Tile({ label, children, tint }: { label: string; children: React.ReactN
 }
 
 /** Desktop: a row of stat tiles. */
-export function MonthSummaryTiles({ data }: { data: PersonalDashboardResponse }) {
+export function MonthSummaryTiles({ data, season }: SummaryProps) {
   const { onCount, total, avg } = monthStats(data);
   const challenge = data.active_challenge;
   return (
@@ -113,6 +131,11 @@ export function MonthSummaryTiles({ data }: { data: PersonalDashboardResponse })
         {data.streak} day{data.streak === 1 ? '' : 's'}
       </Tile>
       <Tile label="Month so far">{avg}%</Tile>
+      {season && (
+        <Tile label={seasonBaseName(season.name)}>
+          Day {seasonDay(season, data.selected_day).day} of {seasonDay(season, data.selected_day).length}
+        </Tile>
+      )}
       {challenge && (
         <Box component={RouterLink} to="/group" sx={{ textDecoration: 'none', borderRadius: '18px' }}>
           <Tile label={challenge.gift_card_name ? `${challenge.gift_card_name} challenge` : 'Gift card challenge'} tint>

@@ -18,7 +18,7 @@ import { CARD_SX, COLORS, FONTS } from '../../../theme/tokens';
 import { formatShortDate } from '../../../utils/dates';
 import { localToday } from '../../../utils/goalMonth';
 import { goalLength } from '../../../utils/goalPlan';
-import { suggestedRamadan } from '../../../utils/seasons';
+import { followsTheMoon, suggestedRamadan } from '../../../utils/seasons';
 import { Field, FieldError, TextInput } from '../../goals/fields';
 import { InitialAvatar, Pill } from '../../shared/ui';
 import { CalendarIcon, MoonIcon, PlusIcon } from '../../shell/icons';
@@ -28,9 +28,6 @@ import { errorMessage } from '../errorMessage';
 import { plural } from '../format';
 
 const SEASON_CARD_SX = { ...CARD_SX, p: 2.5, display: 'flex', flexDirection: 'column', gap: 1.75, minWidth: 0 } as const;
-
-/** Seasons whose days the moon decides. */
-const BY_THE_MOON = /ramadan|eid|hajj/i;
 
 const rangeText = (start: string, end: string) => `${formatShortDate(start)} to ${formatShortDate(end)}`;
 
@@ -42,7 +39,7 @@ function datesProblem(start: string, end: string): string | undefined {
 }
 
 function SeasonIcon({ name, size = 40 }: { name: string; size?: number }) {
-  const Icon = BY_THE_MOON.test(name) ? MoonIcon : CalendarIcon;
+  const Icon = followsTheMoon(name) ? MoonIcon : CalendarIcon;
   return (
     <Box
       component="span"
@@ -131,7 +128,7 @@ function SeasonCard({ season, today }: { season: SeasonSummary; today: string })
 
       <DateFields start={start} end={end} onStart={setStart} onEnd={setEnd} />
       <Typography sx={{ fontSize: 13, color: COLORS.muted, lineHeight: 1.45 }}>
-        {BY_THE_MOON.test(name) && 'Moon sighting can shift these by a day. '}
+        {followsTheMoon(name) && 'Moon sighting can shift these by a day. '}
         When you save, every goal using this season moves with it.
       </Typography>
 

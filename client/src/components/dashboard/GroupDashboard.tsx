@@ -66,6 +66,9 @@ function personStatus(goals: GoalWithProgress[], isToday: boolean) {
   };
 }
 
+/** Someone whose goals have all ended did have some this month. */
+const noGoalsText = (ended: GoalWithProgress[]) => (ended.length > 0 ? 'No goals running' : 'No goals this month');
+
 function PeopleList({
   users,
   currentUserId,
@@ -84,7 +87,7 @@ function PeopleList({
   return (
     <>
       <Box component="ul" sx={{ ...CARD_SX, listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', '& > li + li': { borderTop: `1px solid ${COLORS.divider}` } }}>
-        {users.map(({ user, goals }) => {
+        {users.map(({ user, goals, ended }) => {
           const isMe = user.id === currentUserId;
           const name = isMe ? `${user.display_name} (you)` : user.display_name;
           const status = personStatus(goals, isToday);
@@ -113,11 +116,11 @@ function PeopleList({
                       ))}
                     </Box>
                   ) : (
-                    <Box component="span" sx={{ fontSize: 12, color: COLORS.muted }}>No goals this month</Box>
+                    <Box component="span" sx={{ fontSize: 12, color: COLORS.muted }}>{noGoalsText(ended)}</Box>
                   )}
                 </Box>
                 <Figure size={18} sx={{ width: 48, textAlign: 'right', color: COLORS.ink }}>
-                  {monthStats(goals).avg}%
+                  {monthStats([...goals, ...ended]).avg}%
                 </Figure>
               </ButtonBase>
               <Collapse in={open} unmountOnExit>
@@ -154,7 +157,7 @@ function PeopleGrid({
 }) {
   return (
     <Box component="section" aria-label="People" sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 2 }}>
-      {users.map(({ user, goals }) => {
+      {users.map(({ user, goals, ended }) => {
         const isMe = user.id === currentUserId;
         const status = personStatus(goals, isToday);
         return (
@@ -173,7 +176,7 @@ function PeopleGrid({
                   {status.text}
                 </Typography>
               </Box>
-              <Figure size={22}>{monthStats(goals).avg}%</Figure>
+              <Figure size={22}>{monthStats([...goals, ...ended]).avg}%</Figure>
             </Box>
             {goals.length > 0 ? (
               <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
@@ -182,7 +185,7 @@ function PeopleGrid({
                 ))}
               </Box>
             ) : (
-              <Typography sx={{ fontSize: 13, color: COLORS.muted }}>No goals this month</Typography>
+              <Typography sx={{ fontSize: 13, color: COLORS.muted }}>{noGoalsText(ended)}</Typography>
             )}
           </Box>
         );

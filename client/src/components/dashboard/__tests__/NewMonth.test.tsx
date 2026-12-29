@@ -55,6 +55,7 @@ const PRAY = goal({ id: 'pray', title: 'Pray on time', unit: 'times', frequency_
 const member = (id: string, name: string, goals: number) => ({
   user: { id, display_name: name, avatar_color: '#000' },
   goals: Array.from({ length: goals }, () => goal({})),
+  ended: [],
 });
 
 beforeEach(() => {

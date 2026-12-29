@@ -234,7 +234,7 @@ export default function GroupDashboard() {
         ))}
       </Box>
     );
-  } else if (!users.some((u) => u.goals.length > 0)) {
+  } else if (!users.some((u) => u.goals.length + u.ended.length > 0)) {
     content = <Typography sx={{ py: 4, textAlign: 'center', color: COLORS.muted }}>No one has set goals for this month yet.</Typography>;
   } else if (view === 'type') {
     content = <GoalTypeRace users={users} currentUserId={currentUserId} />;

@@ -68,6 +68,9 @@ export const clientErrorLimiter = createRateLimiter({ windowMs: FIFTEEN_MINUTES,
 /** The admin panel's notification settings and stats (/api/manage/settings, /api/manage/notifications/stats). */
 export const manageLimiter = createRateLimiter({ windowMs: ONE_MINUTE, max: 60 });
 
+/** Creating, changing, copying and deleting goals (/api/goals). */
+export const goalWriteLimiter = createRateLimiter({ windowMs: ONE_MINUTE, max: 60 });
+
 /** PUT /api/progress/:id: editing a logged entry. Far above how fast anyone edits by hand. */
 export const progressEditLimiter = createRateLimiter({ windowMs: ONE_MINUTE, max: 60 });
 

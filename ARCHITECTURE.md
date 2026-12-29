@@ -872,6 +872,7 @@ Re-claiming a profile deliberately replaces its `auth_user_id`; it doubles as th
 | `GET`/`PATCH /api/notifications/preferences`, `POST /api/notifications/:nid/opened`, `POST /api/notifications/:nid/snooze` | 60 per minute, shared |
 | `POST /api/notifications/test` | 10 per 15 minutes (each one buzzes my phones) |
 | `PUT /api/progress/:id` | 60 per minute (editing a logged entry) |
+| `POST`/`PUT`/`DELETE /api/goals`, copy and carry-over | 60 per minute, shared |
 
 Over the limit the API answers `429 { error }` with draft-7 `RateLimit` headers. The limiters are skipped under `NODE_ENV=test` except in their own tests.
 

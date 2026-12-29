@@ -50,8 +50,9 @@ export default function QuickLogButton({ goal, day, compact = false }: QuickLogB
         <PlusIcon size={16} />
         Log
       </ButtonBase>
-      {/* React events bubble out of the dialog's portal; keep them from opening the card underneath */}
-      <span onClick={(e) => e.stopPropagation()}>
+      {/* React events bubble out of the dialog's portal; keep them from opening the card
+          underneath. "contents": an empty box here would take a place in the card's row */}
+      <span style={{ display: 'contents' }} onClick={(e) => e.stopPropagation()}>
         <ProgressLogDialog open={open} onClose={() => setOpen(false)} goal={goal} />
       </span>
     </>

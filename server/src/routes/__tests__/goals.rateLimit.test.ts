@@ -43,5 +43,6 @@ describe('rate limiting on writing goals', () => {
     const read = () => request(app).get(`/api/goals/recent-pace?category_id=${GOAL}`);
     expect((await read()).status).not.toBe(429);
     expect((await read()).status).toBe(429);
+    expect((await request(app).get('/api/seasons')).status).toBe(429);
   });
 });

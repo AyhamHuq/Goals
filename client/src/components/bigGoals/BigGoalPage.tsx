@@ -83,7 +83,14 @@ export default function BigGoalPage({ id }: { id: string }) {
 
   if (!desktop && openedGoal) {
     return (
-      <GoalDetail goal={openedGoal} variant="page" readOnly={!mine} selectedDay={selectedDay} onBack={closeGoal} />
+      <GoalDetail
+        goal={openedGoal}
+        variant="page"
+        readOnly={!mine}
+        selectedDay={selectedDay}
+        onBack={closeGoal}
+        backLabel="Back to the big goal"
+      />
     );
   }
 
@@ -102,9 +109,20 @@ export default function BigGoalPage({ id }: { id: string }) {
   const lists = { groupId: selectedUser?.group_id, onOpen: openGoal, selectedId: desktop ? openedGoal?.id : undefined };
 
   return (
-    <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: 3, pt: desktop ? 0 : 1 }}>
+    <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: desktop ? 'flex-start' : 'stretch', gap: 3, pt: desktop ? 0 : 1 }}>
       <Celebration trigger={celebrating} />
-      <Box sx={{ flex: '3 1 320px', maxWidth: 640, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <Box
+        sx={{
+          flex: '3 1 320px',
+          maxWidth: 640,
+          minWidth: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 2,
+          // Phones: "Mark as achieved" rests at the bottom of a short page
+          ...(!desktop && { minHeight: 'calc(100dvh - 60px - env(safe-area-inset-top, 0px))' }),
+        }}
+      >
         <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           {backButton}
           {mine && (
@@ -202,7 +220,7 @@ export default function BigGoalPage({ id }: { id: string }) {
         )}
 
         {mine && (
-          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1, mt: 2 }}>
+          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1, mt: 'auto', pt: 2 }}>
             <Button variant="outlined" size="large" fullWidth disabled={update.isPending} onClick={() => void setAchieved(achieved ? null : today)}>
               {achieved ? 'Undo' : 'Mark as achieved'}
             </Button>

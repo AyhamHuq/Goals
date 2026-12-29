@@ -89,6 +89,20 @@ CREATE TABLE seasons (
 CREATE UNIQUE INDEX seasons_name_idx ON seasons (group_id, lower(name));
 CREATE INDEX seasons_group_dates_idx ON seasons (group_id, start_date);
 
+-- 020: what a member works toward that is not logged itself; smaller goals point at it. Nothing about
+-- pace, averages, streaks or reminders reads this table
+CREATE TABLE big_goals (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title       VARCHAR(120) NOT NULL,  -- not blank
+    note        VARCHAR(300),
+    target_date DATE,                   -- "by when"
+    achieved_on DATE,                   -- set by the owner; NULL while open
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX idx_big_goals_user ON big_goals (user_id, created_at);
+
 CREATE TABLE IF NOT EXISTS goals (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id         UUID NOT NULL REFERENCES users(id),
@@ -98,6 +112,7 @@ CREATE TABLE IF NOT EXISTS goals (
     end_date        DATE NOT NULL,      -- 019: inclusive, not before start_date
     schedule        JSONB,              -- 019: how the work is spread (GoalSchedule); NULL = steady
     season_id       UUID REFERENCES seasons(id) ON DELETE SET NULL,  -- 019
+    big_goal_id     UUID REFERENCES big_goals(id) ON DELETE SET NULL,  -- 020: always the same owner's (checked by the API)
     title           VARCHAR(255) NOT NULL,
     target_value    NUMERIC(10,2) NOT NULL,
     unit            VARCHAR(50) NOT NULL,
@@ -113,6 +128,7 @@ CREATE INDEX IF NOT EXISTS idx_goals_user_period ON goals(user_id, period_key);
 CREATE INDEX IF NOT EXISTS idx_goals_category ON goals(category_id);
 CREATE INDEX idx_goals_user_dates ON goals (user_id, end_date, start_date);                -- 019
 CREATE INDEX idx_goals_season ON goals (season_id) WHERE season_id IS NOT NULL;            -- 019
+CREATE INDEX idx_goals_big_goal ON goals (big_goal_id) WHERE big_goal_id IS NOT NULL;      -- 020
 -- 019: trigger goals_fill_dates (BEFORE INSERT OR UPDATE OF start_date, end_date) fills missing dates
 -- with the month in period_key and sets period_key from start_date, so code that only knows
 -- period_key (the previous release after a rollback) keeps working
@@ -350,7 +366,7 @@ To add a migration: create the next numbered file (for example `016_add_somethin
 | `POST /api/groups`, `GET /api/groups/lookup/:code`, `POST/DELETE /api/groups/join` | session required, profile not required (`requireSession`) |
 | `GET /api/groups/current` | member (`requireMember`) |
 | `GET /api/groups/requests`, `POST /api/groups/requests/:id/approve\|reject`, `POST /api/groups/invite-code/regenerate`, `PATCH /api/groups/members/:id/role` | group admin (`requireGroupAdmin`) |
-| `/api/users`, `/api/goals`, `/api/seasons`, `/api/progress`, `/api/dashboard`, `/api/history`, `/api/daily-completions`, `/api/likes`, the rest of `/api/push` | member (`requireMember`) |
+| `/api/users`, `/api/goals`, `/api/big-goals`, `/api/seasons`, `/api/progress`, `/api/dashboard`, `/api/history`, `/api/daily-completions`, `/api/likes`, the rest of `/api/push` | member (`requireMember`) |
 | `POST /api/categories`, `POST /api/categories/:id/units` | member (`requireMember`); an admin's proposal is approved on the spot |
 | `GET /api/categories/requests`, `POST /api/categories/:id/approve\|reject`, `POST /api/categories/units/:unitId/approve\|reject`, `PATCH /api/categories/:id` | group admin (`requireGroupAdmin`) |
 | `/api/manage/*` | group admin (`requireGroupAdmin`); always the caller's own group, ids of other groups answer 404 |
@@ -472,6 +488,7 @@ GET /api/goals/recent-pace?category_id=<uuid>
 POST /api/goals
 Body: { category_id, title, target_value, unit, frequency_type, start_value?, schedule? } plus exactly one of
       period_key (YYYY-MM: that whole month) | start_date + end_date | season_id (the season's dates)
+      big_goal_id? makes it a smaller goal of one of my big goals (400 { error: 'Unknown big goal' } otherwise)
       Dates: real days, end on or after start, at most 5 years long, from 2000 to 2100
       (user_id and goal_type are ignored: the goal is mine, and goal_type comes from the type;
        start_value is required when the type is a measurement type)
@@ -482,7 +499,8 @@ Body: { category_id, title, target_value, unit, frequency_type, start_value?, sc
 → 400 for a schedule that does not fit the goal (see [Schedules](#schedules))
 
 PUT /api/goals/:id
-Body: { title?, target_value?, unit?, frequency_type?, start_value?, category_id?, start_date?, end_date?, season_id?, schedule? }
+Body: { title?, target_value?, unit?, frequency_type?, start_value?, category_id?, start_date?, end_date?, season_id?, schedule?, big_goal_id? }
+  big_goal_id: one of my big goals, or null to take the goal off it (the goal itself stays)
 → Goal  (404 unless it is my goal)
   Either date alone is checked against the stored other one. season_id puts the goal on a season and copies its
   dates; null takes it off and keeps them; changing a date by hand takes it off too. A season and dates → 400.
@@ -512,6 +530,36 @@ Body: { goals: [{ from_goal_id: uuid, target_value: number > 0 }] }   (1 to 50 g
 A **one-month goal** runs from the 1st to the last day of one month and is on no season; only these are carried over and copied, and the copies have no season. Their schedule keeps only the slider and the days of the week.
 
 Carry-over is the bulk version of copy-from-previous with a target per goal. It runs in one transaction (all or none) and starts with `SELECT … FROM users WHERE id = me FOR UPDATE`, so two quick taps run one after the other and the second is refused with 409 instead of creating duplicates; the check is "any one-month goal of that type this month" (a longer goal does not block; the goals of one request may share a type, they are only checked against what existed before it). The new goals are created `active` with no approval round-trip: the type and unit must already be `approved` (the same test as copy-from-previous), the unit is stored in the type's spelling and `goal_type` comes from the type. A measurement goal starts at last month's latest reading (`start_value`; the old start value when nothing was logged).
+
+A goal copied or carried over into a new month keeps its `big_goal_id` unless that big goal is achieved.
+
+### Big goals
+
+```
+GET /api/big-goals?user_id=<uuid>
+→ BigGoal[]  (oldest first; user_id defaults to me, must be in my group else 404)
+  BigGoal: { id, user_id, title, note, target_date, achieved_on, goal_count, created_at, updated_at }
+  goal_count: its smaller goals; for someone else's, the active ones
+
+GET /api/big-goals/:id?day=<YYYY-MM-DD>          (day defaults to today on the group's clock)
+→ BigGoal & { goals: GoalWithProgress[] }   every smaller goal (running, upcoming and ended) as of that day,
+  in the dashboard's shape; only active ones for someone else's. 404 unless it is in my group.
+
+POST /api/big-goals
+Body: { title (1-120), note? (≤300), target_date?, goals?: [the body of POST /api/goals] (≤10) }
+→ 201 BigGoal   The big goal and its smaller goals are saved together or not at all, each smaller goal
+  checked and created exactly as by POST /api/goals.
+→ 400 validation, or the smaller goal's own error · 409 I already have 20 big goals that are not achieved
+
+PUT /api/big-goals/:id        { title?, note?, target_date?, achieved_on? }
+  achieved_on: a day up to today on my own clock; null undoes it
+→ 200 BigGoal · 400 · 404 unless mine · 409 undoing would pass the limit of 20
+
+DELETE /api/big-goals/:id
+→ 204  (404 unless mine; its smaller goals stay, with big_goal_id null)
+```
+
+Writes are limited to 60 a minute per member. Dashboard goals carry `big_goal: { id, title } | null`.
 
 ### Progress
 
@@ -792,6 +840,7 @@ GET  /api/manage/exports/:id/download        → text/csv for one file, applicat
       "end_date": "2026-04-30",
       "schedule": null,
       "season": null,
+      "big_goal": null,
       "month": null,
       "category": {
         "id": "uuid", "name": "Reading",
@@ -1064,6 +1113,8 @@ A schedule changes the plan like this: the slider slides each day's weight from 
 - `quickAmounts`: the preset chips in the log sheet (half, one and two days of pace, or of what a schedule plans for the day; ± a small step for measurement goals).
 - **Rest days** (`isResting`): a day the schedule leaves free has no pace status or delta and a neutral bar, the card and the Family page say "Rest day" with the next working day, and "On pace with X of Y" counts the goal as on pace. Logging stays open.
 - **Turning points** (`currentPart`): the card heads for the end of the part the day is in ("/ 150 lbs", "until Mar 31"), with the bar and tick measured within it; the goal page lists the parts and the chart marks each turning point.
+
+**Big goals in the app** (`components/bigGoals/`). "A big goal" sits above the types on the workshop's first step: name, why, by when, then **Just keep it in sight** or **Split it into smaller goals**. Suggestions come from plain keyword rules on the title (`constants/goalBreakdowns.ts`: running, Quran, reading, weight); they use the group's own types where one matches and otherwise propose one first (`POST /api/categories`, so a member's goals on it wait for an admin), and never fill in where a reading starts. Smaller goals run from today to the by-when date, or for three months. Today lists big goals (one achieved before today moves under "Achieved"), and `?big=<id>` opens a big goal's page: its smaller goals with their usual cards, how many are on pace, and **Mark as achieved**. Nothing adds the smaller goals up.
 
 ## Streak Tracking
 

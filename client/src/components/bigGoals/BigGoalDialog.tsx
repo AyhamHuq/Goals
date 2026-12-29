@@ -121,8 +121,13 @@ export default function BigGoalDialog({
     setSubmitError(null);
     setSubmitting(true);
     try {
-      const goals = split ? await smaller.build() : [];
-      if (!goals) return;
+      const built = split ? await smaller.build() : { goals: [] };
+      if (!built) return;
+      if ('error' in built) {
+        setSubmitError(built.error);
+        return;
+      }
+      const { goals } = built;
       let id: string;
       if (existing) {
         id = existing.id;
@@ -151,8 +156,7 @@ export default function BigGoalDialog({
       });
       onSaved(id, split);
     } catch (err) {
-      // An Error without a response already carries the message to show
-      setSubmitError(errorMessage(err, err instanceof Error && !('response' in err) ? err.message : 'Could not save. Please try again.'));
+      setSubmitError(errorMessage(err, 'Could not save. Please try again.'));
     } finally {
       setSubmitting(false);
     }
@@ -174,7 +178,7 @@ export default function BigGoalDialog({
       : {
           label: count > 0 ? `Create with ${count} smaller ${count === 1 ? 'goal' : 'goals'}` : 'Add to Today',
           onClick: () => void save(true),
-          disabled: !!existing && count === 0,
+          disabled: smaller.loading || (!!existing && count === 0),
         };
   const backCloses = step === 'start' || !!existing;
   const back = () => (backCloses ? onClose() : setStep('start'));

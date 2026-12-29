@@ -179,6 +179,16 @@ describe('BigGoalDialog', () => {
     ]);
   });
 
+  it('says which type could not be proposed', async () => {
+    proposeGoalType.mockRejectedValue({ isAxiosError: true, response: { data: { error: 'A goal type with that name already exists' } } });
+    open();
+    await name('Run a 5K');
+    await userEvent.click(screen.getByRole('button', { name: 'Next: smaller goals' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Create with 1 smaller goal' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Running: A goal type with that name already exists. Untick it to go on.');
+    expect(createBigGoal).not.toHaveBeenCalled();
+  });
+
   it('does not propose a type twice when saving is tried again', async () => {
     createBigGoal.mockRejectedValueOnce(new Error('offline'));
     const onSaved = open();

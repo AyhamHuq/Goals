@@ -37,7 +37,7 @@ const startingValues = ({ suggestion, amount }: ResolvedSuggestion): SuggestionN
 export function useSmallerGoals(userId: string, title: string, targetDate: string) {
   const { selectedUser } = useUserContext();
   const isAdmin = selectedUser?.role === 'admin';
-  const { data: categories = [] } = useCategories(selectedUser?.group_id);
+  const { data: categories = [], isLoading: loading } = useCategories(selectedUser?.group_id);
   const proposeType = useProposeGoalType();
 
   const today = format(new Date(), 'yyyy-MM-dd');
@@ -100,9 +100,9 @@ export function useSmallerGoals(userId: string, title: string, targetDate: strin
 
   /**
    * The ticked goals, ready to send, after proposing any new types; null when a number is missing
-   * (the card says so). Throws with the message to show when a type cannot be proposed.
+   * (the card says so), or the message to show when a type cannot be proposed.
    */
-  const build = async (): Promise<{ key: string; goal: CreateGoalInput }[] | null> => {
+  const build = async (): Promise<{ goals: { key: string; goal: CreateGoalInput }[] } | { error: string } | null> => {
     const filled = picked.map((row) => ({ row, goal: suggestedGoal(row.resolved, row.values, dates) }));
     const missing = filled.filter((f) => !f.goal);
     setErrors(
@@ -125,7 +125,7 @@ export function useSmallerGoals(userId: string, title: string, targetDate: strin
           categoryId = res.category.id;
           proposed.current.set(typeName, categoryId);
         } catch (err) {
-          throw new Error(`${typeName}: ${errorMessage(err, 'could not add this type')}. Untick it to go on.`);
+          return { error: `${typeName}: ${errorMessage(err, 'could not add this type')}. Untick it to go on.` };
         }
       }
       goals.push({
@@ -133,15 +133,15 @@ export function useSmallerGoals(userId: string, title: string, targetDate: strin
         goal: { ...goal!, user_id: userId, category_id: categoryId, goal_type: suggestion.goalType },
       });
     }
-    return [...goals, ...pickedOwn.map((g) => ({ key: g.key, goal: g.payload }))];
+    return { goals: [...goals, ...pickedOwn.map((g) => ({ key: g.key, goal: g.payload }))] };
   };
 
   return {
+    loading,
     breakdown,
     rows,
     own,
     dates,
-    byWhen,
     newTypes,
     count: picked.length + pickedOwn.length,
     adding,

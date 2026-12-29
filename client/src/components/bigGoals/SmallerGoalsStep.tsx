@@ -6,10 +6,17 @@ import { ApprovalNotice } from '../goals/GoalDetailsFields';
 import { DashedButton } from '../goals/fields';
 import GoalFormDialog from '../goals/GoalFormDialog';
 import SuggestionCard from './SuggestionCard';
-import type { SmallerGoals } from './useSmallerGoals';
+import type { OwnGoal, SmallerGoals } from './useSmallerGoals';
 import { formatShortDate } from '../../utils/dates';
+import { unitFor } from '../../utils/units';
 
 const PER = { total: '', daily: 'a day', weekly: 'a week' } as const;
+
+/** "Fitness, 90 minutes a week" */
+function ownDetail({ typeName, payload }: OwnGoal): string {
+  const { target_value, unit, frequency_type } = payload;
+  return [`${typeName}, ${target_value} ${unitFor(target_value, unit)}`, PER[frequency_type]].filter(Boolean).join(' ');
+}
 
 /** "Running and 5K time are new types for your group. ..." */
 function newTypesText(names: string[]): string {
@@ -28,7 +35,7 @@ export default function SmallerGoalsStep({
   userId: string;
   desktop: boolean;
 }) {
-  const { breakdown, rows, own, dates, byWhen } = smaller;
+  const { breakdown, rows, own, dates } = smaller;
   const until = formatShortDate(dates.end);
   return (
     <>
@@ -75,7 +82,7 @@ export default function SmallerGoalsStep({
           key={goal.key}
           icon={goal.icon}
           heading={goal.name}
-          detail={goal.typeName}
+          detail={ownDetail(goal)}
           checked={goal.checked}
           onToggle={() => smaller.toggle(goal.key)}
         />
@@ -90,7 +97,7 @@ export default function SmallerGoalsStep({
           onClose={() => smaller.setAdding(false)}
           userId={userId}
           periodKey={format(parseISO(dates.start), 'yyyy-MM')}
-          prefill={{ end: byWhen }}
+          prefill={{ end: dates.end }}
           collect={smaller.addOwn}
         />
       )}

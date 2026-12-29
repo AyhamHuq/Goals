@@ -4,7 +4,10 @@ import { appToday, isValidTimeZone } from '../appClock';
 import { compose } from './composer';
 import { deliver } from './dispatcher';
 import { goalFacts } from './facts';
-import { progressOf } from '../goalPlan';
+import { phaseOn, progressOf } from '../goalPlan';
+import type { PlanGoal } from '../goalPlan';
+import { addDays } from '../appClock';
+import type { TurnReached } from './composer';
 import { GOAL_DATE_COLUMNS, planGoalOf } from '../goalDates';
 import type { PlanRow } from '../goalDates';
 import type { Message } from './types';
@@ -19,6 +22,8 @@ import type { Message } from './types';
  *     milestone. Several thresholds at once send only the highest. Crossing 100% with days left
  *     in the goal sends
  *     "finished early" (with the offer of a stretch goal) instead of the 100% milestone.
+ *     A reading goal with turning points sends no 50% or 80%: it sends one as each turning point
+ *     is reached (`milestone:<goal>:turn:<n>`), and the 100% one at its target.
  *
  * Corrections (0 or a negative amount) never send anything. Dedupe keys (`milestone:<goal>:<n>`,
  * `finished_early:<goal>`) make a threshold fire once per goal, even if a member logs it away and
@@ -35,6 +40,17 @@ export function crossedThreshold(before: number, after: number): Threshold | nul
     if (before < t && after >= t) crossed = t;
   }
   return crossed;
+}
+
+/** The turning point that going from reading `before` to `after` on `day` reaches, if any. */
+function turnCrossed(plan: PlanGoal, before: number, after: number, day: string): (TurnReached & { index: number }) | null {
+  const phase = phaseOn(plan, day);
+  if (!phase || phase.index === phase.count - 1 || phase.direction === 0) return null;
+  const { direction, to, index, until } = phase;
+  const reached = (reading: number) => (reading - to) * direction >= 0;
+  if (reached(before) || !reached(after)) return null;
+  const next = phaseOn(plan, addDays(until, 1))!;
+  return { index, direction, reading: to, nextReading: next.to, nextUntil: next.until };
 }
 
 export interface ProgressLogged {
@@ -103,14 +119,36 @@ export async function onProgressLogged(input: ProgressLogged, now: Date = new Da
   const plan = planGoalOf(row);
   const percentage = (current: number) => progressOf(plan, current, today);
 
-  const threshold = crossedThreshold(percentage(valueOf(row, row.before_value)), percentage(valueOf(row, row.after_value)));
-  if (threshold === null) return;
+  const before = valueOf(row, row.before_value);
+  const after = valueOf(row, row.after_value);
+  const phased = plan.goal_type === 'measurement' && !!plan.schedule?.phases.length;
+  const crossed = crossedThreshold(percentage(before), percentage(after));
+  // Turning points take the place of the percentages on the way there
+  const threshold = phased && crossed !== 100 ? null : crossed;
+  const turn = phased ? turnCrossed(plan, before, after, today) : null;
+  if (threshold === null && !turn) return;
 
   const goal = (await goalFacts(userId, today)).find((g) => g.goalId === goalId);
   if (!goal) return;
 
   const zone = row.timezone && isValidTimeZone(row.timezone) ? row.timezone : config.timezone;
   const sentFor = appToday(now, zone);
+
+  if (turn) {
+    await deliver(
+      userId,
+      {
+        kind: 'milestone',
+        channel: 'push',
+        dedupeKey: `milestone:${goalId}:turn:${turn.index}`,
+        sentFor,
+        goalId,
+        ...compose('milestone', { goal, turn, localDate: today }),
+      },
+      now,
+    );
+    return;
+  }
 
   const finishedEarly = threshold === 100 && goal.daysLeft > 0;
   const message: Message = finishedEarly
@@ -128,7 +166,7 @@ export async function onProgressLogged(input: ProgressLogged, now: Date = new Da
         dedupeKey: `milestone:${goalId}:${threshold}`,
         sentFor,
         goalId,
-        ...compose('milestone', { goal, threshold }),
+        ...compose('milestone', { goal, threshold: threshold! }),
       };
   await deliver(userId, message, now);
 }

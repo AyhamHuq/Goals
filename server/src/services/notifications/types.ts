@@ -94,7 +94,8 @@ export interface Message {
   channel: Channel;
   /**
    * Unique per member: deliver() sends a key at most once (notification_log UNIQUE(user_id, dedupe_key)).
-   * Convention: `<kind>:<local date>` for once a day, `milestone:<goalId>:<50|80|100>`,
+   * Convention: `<kind>:<local date>` for once a day, `milestone:<goalId>:<50|80|100>` or
+   * `milestone:<goalId>:turn:<n>`,
    * `lapse:<first quiet day>:d7`.
    */
   dedupeKey: string;
@@ -135,6 +136,12 @@ export interface GoalFacts {
   frequencyType: FrequencyType;
   goalType: GoalType;
   target: number;
+  /** The whole target: a daily or weekly goal's amounts added up; unset for a reading goal */
+  total?: number;
+  /** True when the goal's schedule makes this a rest day for the member */
+  restDay?: boolean;
+  /** What a scheduled goal plans for the day itself; 0 on a rest day, unset without a schedule */
+  plannedToday?: number;
   /** Progress so far, in the goal's unit */
   done: number;
   percentage: number;

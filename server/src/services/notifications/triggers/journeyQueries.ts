@@ -56,7 +56,7 @@ export function monthLabel(date: string): string {
 /** The smallest log that would count, from the focus goal first, else the first goal that has one. */
 export function smallStepFor(goals: readonly GoalFacts[], focus: GoalFacts | null) {
   const ordered = focus ? [focus, ...goals.filter((g) => g.goalId !== focus.goalId)] : goals;
-  for (const goal of ordered) {
+  for (const goal of ordered.filter((g) => !g.restDay)) {
     const quick = smallestLogFor(goal);
     if (quick) return quick;
   }

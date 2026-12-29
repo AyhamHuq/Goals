@@ -13,7 +13,7 @@
  * with the dashboard to the hour pass `appToday()` instead.
  */
 import { pool } from '../../db/pool';
-import { dayOfGoal, goalLength, isMonthGoal, planTotal, progressOf } from '../goalPlan';
+import { dayOfGoal, goalLength, isMonthGoal, isRestDay, plannedOn, planTotal, progressOf } from '../goalPlan';
 import { GOAL_DATE_COLUMNS, oneMonthGoalSql, planGoalOf, runsOnSql } from '../goalDates';
 import type { PlanRow } from '../goalDates';
 import { getUserStreak } from '../streakService';
@@ -64,12 +64,13 @@ const PLAN_COLUMNS = `g.schedule, ${GOAL_DATE_COLUMNS}`;
  * The member's active goals running on `localDate`, as the composer needs them: progress, how far
  * ahead or behind pace, what puts them back on pace today, and the days left. Oldest goal first.
  * Goals waiting for approval or archived are left out. `oneMonthOnly` keeps just the goals that
- * are that calendar month, for what is said about a month ending or carrying over.
+ * are that calendar month, for what is said about a month ending or carrying over. `memberDay`,
+ * when the member's own date differs from `localDate`, decides their rest days.
  */
 export async function goalFacts(
   userId: string,
   localDate: string,
-  options: { oneMonthOnly?: boolean } = {},
+  options: { oneMonthOnly?: boolean; memberDay?: string } = {},
 ): Promise<GoalFacts[]> {
   const { rows } = await pool.query<GoalRow>(
     `SELECT g.id, g.title, g.unit, g.target_value, g.frequency_type, g.goal_type, g.start_value,
@@ -83,10 +84,10 @@ export async function goalFacts(
      ORDER BY g.created_at ASC`,
     options.oneMonthOnly ? [userId, localDate, `${localDate.slice(0, 7)}-01`] : [userId, localDate],
   );
-  return rows.map((row) => toFacts(row, localDate));
+  return rows.map((row) => toFacts(row, localDate, options.memberDay ?? localDate));
 }
 
-function toFacts(row: GoalRow, localDate: string): GoalFacts {
+function toFacts(row: GoalRow, localDate: string, memberDay: string): GoalFacts {
   const plan = planGoalOf(row);
   const pace = buildPaceGoal({ ...plan, current: currentOf(row), unit: row.unit }, localDate);
   const done = pace.percentage >= 100;
@@ -109,6 +110,10 @@ function toFacts(row: GoalRow, localDate: string): GoalFacts {
     frequencyType: plan.frequency_type,
     goalType: plan.goal_type,
     target: plan.target_value,
+    ...(plan.goal_type === 'accumulation' && { total: Math.round(planTotal(plan) * 100) / 100 }),
+    restDay: isRestDay(plan, memberDay),
+    ...(plan.schedule &&
+      plan.goal_type === 'accumulation' && { plannedToday: Math.round(plannedOn(plan, memberDay) * 100) / 100 }),
     done: pace.current,
     percentage: pace.percentage,
     paceDelta: delta === null ? null : Math.round(delta * 100) / 100,
@@ -124,13 +129,13 @@ function toFacts(row: GoalRow, localDate: string): GoalFacts {
 
 /**
  * The goal that most needs attention: the one furthest behind pace relative to its target, among
- * goals that need something today (`neededToday > 0`). Ties go to the goal that is less complete,
- * then to the earlier goal in the list. null when every goal is on pace, ahead or done.
+ * goals that need something today (`neededToday > 0`) and are not resting. Ties go to the goal that is less complete,
+ * then to the earlier goal in the list. null when every goal is on pace, ahead, done or resting.
  */
 export function pickFocusGoal(facts: readonly GoalFacts[]): GoalFacts | null {
   let best: GoalFacts | null = null;
   for (const f of facts) {
-    if (f.neededToday <= 0 || f.percentage >= 100) continue;
+    if (f.restDay || f.neededToday <= 0 || f.percentage >= 100) continue;
     if (best === null || behindRank(f) > behindRank(best) || (behindRank(f) === behindRank(best) && f.percentage < best.percentage)) {
       best = f;
     }

@@ -105,20 +105,23 @@ export interface QuickLog {
   unit: string;
 }
 
+/** A day's share: what the schedule plans for today, else what is left spread over the days left. */
+const dayShare = (goal: GoalFacts): number | undefined => goal.plannedToday || goal.requiredPerDay;
+
 /**
  * The amount worth suggesting for a goal today: what puts it back on pace, else a day's share.
  * null for measurement goals (a reading is a value, not an amount) and finished goals.
  */
 export function quickLogFor(goal: GoalFacts): QuickLog | null {
   if (goal.goalType === 'measurement') return null;
-  const amount = goal.neededToday > 0 ? goal.neededToday : roundUpAmount(goal.requiredPerDay ?? 0);
+  const amount = goal.neededToday > 0 ? goal.neededToday : roundUpAmount(dayShare(goal) ?? 0);
   return amount > 0 ? { goalId: goal.goalId, amount, unit: goal.unit } : null;
 }
 
 /** The smallest log that still counts: half a day's pace, for the "pick up where you left off" step. */
 export function smallestLogFor(goal: GoalFacts): QuickLog | null {
   if (goal.goalType === 'measurement') return null;
-  const perDay = goal.requiredPerDay ?? goal.neededToday;
+  const perDay = dayShare(goal) ?? goal.neededToday;
   if (!(perDay > 0)) return null;
   return { goalId: goal.goalId, amount: niceAmount(perDay / 2), unit: goal.unit };
 }
@@ -143,10 +146,19 @@ export interface StreakAtRiskInput {
   quick?: (QuickLog & { label: string }) | null;
 }
 
-export interface MilestoneInput {
-  goal: GoalFacts;
-  threshold: 50 | 80 | 100;
+/** A turning point of a reading goal that has just been reached, and where it heads next. */
+export interface TurnReached {
+  /** 1 when readings were rising to it, -1 when falling */
+  direction: 1 | -1;
+  reading: number;
+  nextReading: number;
+  nextUntil: string;
 }
+
+export type MilestoneInput = { goal: GoalFacts } & (
+  | { threshold: 50 | 80 | 100 }
+  | { turn: TurnReached; localDate: string }
+);
 
 export interface FinishedEarlyInput {
   goal: GoalFacts;
@@ -305,7 +317,7 @@ export function paceCheckin(input: PaceCheckinInput): Composed {
   }
 
   // On pace or ahead: a day's share keeps it that way
-  const perDay = roundUpAmount(goal.requiredPerDay ?? 0);
+  const perDay = roundUpAmount(dayShare(goal) ?? 0);
   if (perDay <= 0) {
     return { title: `${label} is done${forPeriod}`, body: 'Nicely done.', url: '/', tag: 'pace' };
   }
@@ -415,7 +427,21 @@ export function familyFinishes(input: FamilyFinishesInput): Composed {
 
 // ── Event kinds ──────────────────────────────────────────────────────────────
 
+/** "Down to 150. Next: up to 160 by Jul 31." The year is added when it is not this one. */
+function turnReached(goal: GoalFacts, turn: TurnReached, localDate: string): Composed {
+  const { direction, reading, nextReading, nextUntil } = turn;
+  const year = nextUntil.slice(0, 4) === localDate.slice(0, 4) ? '' : `, ${nextUntil.slice(0, 4)}`;
+  const by = `${monthName(nextUntil).slice(0, 3)} ${Number(nextUntil.slice(8, 10))}${year}`;
+  const next = nextReading > reading ? 'up' : 'down';
+  return {
+    title: `${goalLabel(goal)}: you reached ${amountText(reading, goal.unit)}`,
+    body: `${direction > 0 ? 'Up' : 'Down'} to ${fmt(reading)}. Next: ${next} to ${fmt(nextReading)} by ${by}.`,
+    url: '/',
+  };
+}
+
 export function milestone(input: MilestoneInput): Composed {
+  if ('turn' in input) return turnReached(input.goal, input.turn, input.localDate);
   const { goal, threshold } = input;
   const label = goalLabel(goal);
   const days = goal.daysLeft;
@@ -433,10 +459,11 @@ export function milestone(input: MilestoneInput): Composed {
     };
   }
 
-  const left = Math.max(goal.target - goal.done, 0);
+  const target = goal.total ?? goal.target;
+  const left = Math.max(target - goal.done, 0);
   if (threshold === 100) {
     return {
-      title: `${fmt(goal.done)} of ${amountText(goal.target, goal.unit)}. ${label} is done`,
+      title: `${fmt(goal.done)} of ${amountText(target, goal.unit)}. ${label} is done`,
       body: days > 0 ? `Done with ${daysText(days)} to spare. Nicely done.` : 'Done on the last day. Nicely done.',
       url,
     };
@@ -445,8 +472,8 @@ export function milestone(input: MilestoneInput): Composed {
   return {
     title:
       threshold === 50
-        ? `Halfway on ${label}: ${fmt(goal.done)} of ${amountText(goal.target, goal.unit)}`
-        : `${fmt(goal.done)} of ${amountText(goal.target, goal.unit)}. ${label}, nicely done`,
+        ? `Halfway on ${label}: ${fmt(goal.done)} of ${amountText(target, goal.unit)}`
+        : `${fmt(goal.done)} of ${amountText(target, goal.unit)}. ${label}, nicely done`,
     body:
       days > 0
         ? `${amountText(left, goal.unit)} left with ${daysText(days)} to go.${pace}`

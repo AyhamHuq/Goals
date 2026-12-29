@@ -149,7 +149,7 @@ describe('lapseJourney.build: day 3 push', () => {
     mockLastActive.mockResolvedValue('2026-12-07');
     mockGoalFacts.mockResolvedValue([goal()]);
     const [m] = await lapseJourney.build(user(), NOW);
-    expect(mockGoalFacts).toHaveBeenCalledWith('u1', '2026-12-10');
+    expect(mockGoalFacts).toHaveBeenCalledWith('u1', '2026-12-10', { memberDay: '2026-12-10' });
     expect(m).toMatchObject({
       kind: 'lapse_d3',
       channel: 'push',
@@ -261,7 +261,7 @@ describe('lapseJourney: member clocks', () => {
       KOLKATA_NOW,
     );
     expect(m).toMatchObject({ kind: 'lapse_d3', sentFor: '2026-12-10', dedupeKey: 'lapse:2026-12-07:d3' });
-    expect(mockGoalFacts).toHaveBeenCalledWith('u1', '2026-12-09');
+    expect(mockGoalFacts).toHaveBeenCalledWith('u1', '2026-12-09', { memberDay: '2026-12-10' });
   });
 
   it('is due in the member hour on a :30 zone', () => {

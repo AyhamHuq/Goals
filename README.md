@@ -8,6 +8,7 @@ A lightweight, self-hostable web app for small, trusted groups (families, close 
 
 - **Monthly goals**: Each member creates goals with a title, goal type (a category such as Fitness or Reading; each group has its own, with its own units), target value, unit, and frequency (total, daily, or weekly).
 - **Guided new goal**: pick what, then how much and by when: this month (a few taps), several months (starting today or on a 1st), or your own dates. It shows your recent daily pace next to what the goal needs, and longer goals are reviewed before they are created.
+- **Seasons**: an admin adds a stretch of days the whole group shares, like Ramadan (its dates are worked out in the browser from the Umm al-Qura calendar and can be adjusted). Anyone can put a goal on it, moving the season moves those goals, and the Family race can be over it.
 - **Goal type approval**: a member can propose a new goal type, or a new unit on an existing one. The group admin approves it (optionally fixing the name, icon or rates) or rejects it with a note. A goal on a type or unit that is waiting shows for its owner but cannot be logged until it is approved. See [ARCHITECTURE.md](ARCHITECTURE.md#goal-types--approval).
 - **Multi-unit logging**: Log progress in any unit that has an exchange rate to the goal's unit (for example pages or juz, minutes or hours). Values are converted automatically. Goal types, their units and the rates between them are stored per group, not hardcoded.
 - **Progress logging**: Log incremental progress with support for backdating. The current value is always the `SUM` of entries, never cached.
@@ -17,7 +18,7 @@ A lightweight, self-hostable web app for small, trusted groups (families, close 
 - **History**: past months with goals completed, a calendar of closed-out days and each goal's final result; copy a month's one-month goals to the current month (longer goals carry on by themselves). A longer goal counts only that month's share.
 - **Welcome back and New month**: after 3 or more days without a log, Today opens with a fresh plan for the days left in the month (and offers to lower a goal that is out of reach). In the first week of a month with no goals yet, it offers last month's goals with suggested targets, created in one tap. Both can be dismissed.
 - **Groups and invites**: sign up, then create a group (you become its admin) or join one with an invite link or code, which an admin approves. Existing profiles can be attached to a login with a one-time claim link. One group per person for now.
-- **Manage group**: the admin panel inside the app, for group admins only: insights, members, goal types, gift card challenges, reminders and CSV export. Admins can nudge quiet members.
+- **Manage group**: the admin panel inside the app, for group admins only: insights, members, goal types, seasons, gift card challenges, reminders and CSV export. Admins can nudge quiet members.
 - **Accounts and notifications**: email and password sign-in, optional Google sign-in, optional password-reset email, Web Push (a check-in at each member's usual time, never in their quiet hours and within a daily limit, plus nudges, cheers and challenge updates), and optional emails: a weekly recap, planning and welcome-back messages, each with a one-click unsubscribe. Members choose push and email per category in My notifications.
 
 ## Tech stack

@@ -238,6 +238,8 @@ export function roundUpAmount(x: number): number {
 export function neededToday(goal: PaceGoal): number {
   const delta = paceDelta(goal);
   if (delta === null || delta >= 0) return 0;
+  // A reading this close is shown as right on pace
+  if (goal.goal_type === 'measurement' && round1(-delta) === 0) return 0;
   return roundUpAmount(-delta);
 }
 

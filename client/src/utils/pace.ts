@@ -98,7 +98,8 @@ export function legOn(goal: GoalWithProgress, day: string) {
 
 export function paceStatus(goal: GoalWithProgress, day: string): PaceStatus | null {
   if (goal.on_track === null || goal.expected_value === null || isResting(goal, day)) return null;
-  if (goal.on_track) return 'on';
+  // A gap too small to show ("Right on pace") is not one to be behind by
+  if (goal.on_track || shownDelta(goal, day).amount === 0) return 'on';
   if (goal.goal_type === 'measurement') {
     const { from, direction } = legOn(goal, day);
     const expectedMove = (goal.expected_value - from) * direction;
@@ -107,6 +108,24 @@ export function paceStatus(goal: GoalWithProgress, day: string): PaceStatus | nu
   }
   if (goal.expected_value <= 0) return 'behind';
   return goal.current_value / goal.expected_value >= CLOSE_RATIO ? 'close' : 'behind';
+}
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+/** How far from the plan the goal is, as its card shows it: to one decimal, in the unit it is shown in. */
+function shownDelta(goal: GoalWithProgress, day: string): { amount: number; ahead: boolean; unit: string } {
+  let delta: number;
+  let unit: string;
+  if (goal.goal_type === 'measurement') {
+    delta = (goal.current_value - goal.expected_value!) * (legOn(goal, day).direction || 1);
+    unit = goal.unit;
+  } else {
+    // Same unit the card shows (goalFigures), e.g. minutes as hours
+    const display = goalFigures(goal);
+    delta = display.current - (display.expected ?? 0);
+    unit = display.unit;
+  }
+  return { amount: round1(Math.abs(delta)), ahead: delta > 0, unit };
 }
 
 const clampPct = (n: number) => Math.max(0, Math.min(100, n));
@@ -126,28 +145,13 @@ export function paceTickPct(goal: GoalWithProgress, day: string): number | null 
   return clampPct((goal.expected_value / total) * 100);
 }
 
-const round1 = (n: number) => Math.round(n * 10) / 10;
-
 /** "12 pages ahead of pace" / "0.4 lbs behind pace" ("12 pages ahead" with short), or null. */
 export function paceDeltaText(goal: GoalWithProgress, day: string, opts: { short?: boolean } = {}): string | null {
   if (goal.expected_value === null || goal.on_track === null || isResting(goal, day)) return null;
-
-  let delta: number;
-  let unit: string;
-  if (goal.goal_type === 'measurement') {
-    delta = (goal.current_value - goal.expected_value) * (legOn(goal, day).direction || 1);
-    unit = goal.unit;
-  } else {
-    // Same unit the card shows (goalFigures), e.g. minutes as hours
-    const display = goalFigures(goal);
-    delta = display.current - (display.expected ?? 0);
-    unit = display.unit;
-  }
-
-  const amount = round1(Math.abs(delta));
+  const { amount, ahead, unit } = shownDelta(goal, day);
   if (amount === 0) return 'Right on pace';
-  const word = delta > 0 ? 'ahead' : 'behind';
-  const suffix = opts.short ? '' : delta > 0 ? ' of pace' : ' pace';
+  const word = ahead ? 'ahead' : 'behind';
+  const suffix = opts.short ? '' : ahead ? ' of pace' : ' pace';
   return `${fmtValue(amount)} ${unit} ${word}${suffix}`;
 }
 

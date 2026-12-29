@@ -66,3 +66,15 @@ describe('a goal with turning points', () => {
     expect(currentPart(makeGoal(), '2026-11-18')).toBeNull();
   });
 });
+
+describe('a gap too small to show', () => {
+  it('counts as on pace, as its text says', () => {
+    const time = makeGoal({
+      start_date: '2026-12-29', end_date: '2027-05-31', goal_type: 'measurement', unit: 'minutes',
+      start_value: 24, target_value: 20, current_value: 24, expected_value: 23.97, on_track: false,
+    });
+    expect(paceDeltaText(time, '2026-12-29')).toBe('Right on pace');
+    expect(paceStatus(time, '2026-12-29')).toBe('on');
+    expect(paceStatus({ ...time, expected_value: 23.9 }, '2026-12-29')).toBe('behind');
+  });
+});

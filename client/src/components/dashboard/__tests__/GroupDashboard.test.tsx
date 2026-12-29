@@ -2,10 +2,11 @@ import React from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi, describe, it, expect } from 'vitest';
-import type { GoalWithProgress, UserGoalSummary } from '../../../types';
+import { makeGoal } from '../../../test/makeGoal';
+import type { UserGoalSummary } from '../../../types';
 
 const users: UserGoalSummary[] = [
-  { user: { id: 'me', display_name: 'Me', avatar_color: '#111' }, goals: [{ id: 'g1', title: 'Read', percentage: 40, status: 'active', goal_type: 'accumulation', day_entry_count: 0 } as GoalWithProgress], ended: [{ id: 'g0', title: 'Swim', percentage: 100, status: 'active', goal_type: 'accumulation', day_entry_count: 0 } as GoalWithProgress] },
+  { user: { id: 'me', display_name: 'Me', avatar_color: '#111' }, goals: [makeGoal({ id: 'g1', title: 'Read', period_key: '2026-12', percentage: 40, current_value: 40, on_track: false })], ended: [makeGoal({ id: 'g0', title: 'Swim', period_key: '2026-12', percentage: 100 })] },
   { user: { id: 'layla', display_name: 'Layla', avatar_color: '#222' }, goals: [], ended: [] },
 ];
 

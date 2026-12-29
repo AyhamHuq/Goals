@@ -3,7 +3,7 @@ import { GoalWithProgress } from '../types';
 import { COLORS } from '../theme/tokens';
 import { convertibleUnits, convertUnit } from '../constants/unitConversions';
 import { fmtValue, getMonthlyDisplay, MonthlyDisplay } from './frequency';
-import { dayOfGoal, goalLength, isRestDay, nextWorkDay, phaseOn, plannedOn, planTotal, progressOf } from './goalPlan';
+import { dayOfGoal, goalLength, isRestDay, nextWorkDay, phaseOn, plannedOn, planTotal, progressOf, workDaysBetween } from './goalPlan';
 import type { PhaseInfo } from './goalPlan';
 
 // Pace helpers for the redesign: where a goal should be by the selected day and how it compares.
@@ -158,8 +158,18 @@ export interface FinishProjection {
   perDay: number;
   /** Per-day amount still needed to finish by the goal's end (the phase's, for a reading with phases). */
   requiredPerDay: number;
+  /** The same two amounts for each day worked on, for a goal with rest days; null for any other. */
+  workDay: { made: number; required: number } | null;
   onTime: boolean;
   done: boolean;
+}
+
+const tomorrow = (day: string) => format(addDays(parseISO(day), 1), 'yyyy-MM-dd');
+
+/** How many days of the goal are worked on after `day` (at least 1), when it has rest days; null otherwise. */
+export function workDaysLeft(goal: GoalWithProgress, day: string): number | null {
+  if (goal.goal_type === 'measurement' || workDaysBetween(goal, goal.start_date, goal.end_date) === goalLength(goal)) return null;
+  return Math.max(workDaysBetween(goal, tomorrow(day), goal.end_date), 1);
 }
 
 /** Projects when the goal is reached if the average daily rate so far continues. Null before it starts. */
@@ -187,17 +197,22 @@ export function projectFinish(goal: GoalWithProgress, selectedDay: string): Fini
   }
 
   if (remaining <= 0) {
-    return { finishDate: selectedDay, perDay: made / elapsed, requiredPerDay: 0, onTime: true, done: true };
+    return { finishDate: selectedDay, perDay: made / elapsed, requiredPerDay: 0, workDay: null, onTime: true, done: true };
   }
   if (made <= 0) return null;
 
   const perDay = made / elapsed;
   const finishDate = format(addDays(parseISO(selectedDay), Math.ceil(remaining / perDay)), 'yyyy-MM-dd');
   const daysLeft = days - elapsed;
+  const workLeft = workDaysLeft(goal, selectedDay);
   return {
     finishDate,
     perDay,
     requiredPerDay: daysLeft > 0 ? remaining / daysLeft : remaining,
+    workDay: workLeft === null ? null : {
+      made: made / Math.max(workDaysBetween(goal, goal.start_date, selectedDay), 1),
+      required: remaining / workLeft,
+    },
     onTime: finishDate <= endDate,
     done: false,
   };

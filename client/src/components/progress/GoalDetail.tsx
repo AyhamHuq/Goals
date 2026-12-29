@@ -238,10 +238,15 @@ export default function GoalDetail({
     if (due > 0) captionRight = `${fmtPlanned(due)} ${goal.unit} ${dayLabel === 'Today' ? 'today' : `on ${dayLabel}`}`;
   } else if (projection?.onTime) {
     caption = `Finishes around ${formatShortDate(projection.finishDate)}`;
-    captionRight = `at ${fmtValue(round1(projection.perDay))} ${goal.unit} a day`;
+    captionRight = projection.workDay
+      ? `at ${fmtValue(round1(projection.workDay.made))} ${goal.unit} each planned day`
+      : `at ${fmtValue(round1(projection.perDay))} ${goal.unit} a day`;
   } else if (projection) {
-    caption = `Needs ${fmtValue(round1(projection.requiredPerDay))} ${goal.unit} a day to finish`;
-    captionRight = `now ${fmtValue(round1(projection.perDay))} a day`;
+    const { workDay } = projection;
+    caption = workDay
+      ? `Needs ${fmtValue(round1(workDay.required))} ${goal.unit} each planned day`
+      : `Needs ${fmtValue(round1(projection.requiredPerDay))} ${goal.unit} a day to finish`;
+    captionRight = workDay ? `now ${fmtValue(round1(workDay.made))}` : `now ${fmtValue(round1(projection.perDay))} a day`;
   }
   const ownPlan = !oneMonth || !!goal.schedule;
   const chartTarget = part ? `${turns.map((t) => fmtValue(t.value)).join(', then ')}, then ` : '';

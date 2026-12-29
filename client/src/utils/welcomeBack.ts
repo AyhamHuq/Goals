@@ -2,8 +2,8 @@ import { differenceInCalendarDays, parseISO } from 'date-fns';
 import type { GoalWithProgress } from '../types';
 import { isActive } from './goalStatus';
 import { fmtValue } from './frequency';
-import { legOn, projectFinish, quickAmounts } from './pace';
-import { dayOfGoal, goalLength, isMonthGoal, planTotal } from './goalPlan';
+import { legOn, projectFinish, quickAmounts, workDaysLeft } from './pace';
+import { dayOfGoal, goalLength, isMonthGoal, planTotal, workDaysBetween } from './goalPlan';
 import { formatLongDate } from './dates';
 import { friendlyStep } from './newMonth';
 import { amountText, unitFor } from './units';
@@ -73,7 +73,7 @@ const goalDaysLeft = (goal: GoalWithProgress, today: string) => goalLength(goal)
 /** The amount still needed each day for the rest of the goal, in the goal's own unit. */
 function requiredPerDay(goal: GoalWithProgress, today: string): { amount: number; done: boolean } {
   const projection = projectFinish(goal, today);
-  if (projection) return { amount: projection.requiredPerDay, done: projection.done };
+  if (projection) return { amount: projection.workDay?.required ?? projection.requiredPerDay, done: projection.done };
 
   // Nothing made yet (or moving the wrong way): the whole distance over the days left
   const left = Math.max(goalDaysLeft(goal, today), 1);
@@ -83,16 +83,16 @@ function requiredPerDay(goal: GoalWithProgress, today: string): { amount: number
     return { amount: Math.max(remaining, 0) / left, done: remaining <= 0 };
   }
   const remaining = planTotal(goal) - goal.current_value;
-  return { amount: Math.max(remaining, 0) / left, done: remaining <= 0 };
+  return { amount: Math.max(remaining, 0) / (workDaysLeft(goal, today) ?? left), done: remaining <= 0 };
 }
 
-/** The target spread over every day of the goal: the pace it was set at. */
+/** The target spread over every day of the goal that is worked on: the pace it was set at. */
 function originalPerDay(goal: GoalWithProgress, today: string): number {
   if (goal.goal_type === 'measurement') {
     const leg = legOn(goal, today);
     return Math.abs(leg.to - leg.from) / goalLength({ start_date: leg.from_date, end_date: leg.until });
   }
-  return planTotal(goal) / goalLength(goal);
+  return planTotal(goal) / workDaysBetween(goal, goal.start_date, goal.end_date);
 }
 
 /** The target that the original pace would reach by the goal's end from here, rounded; null when none makes sense. */

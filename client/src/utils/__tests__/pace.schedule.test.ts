@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { COLORS } from '../../theme/tokens';
 import { makeGoal } from '../../test/makeGoal';
 import {
-  currentPart, isResting, nextDayText, paceColor, paceDeltaText, paceStatus, paceTickPct, partPct, quickAmounts,
+  currentPart, isResting, nextDayText, paceColor, paceDeltaText, paceStatus, paceTickPct, partPct, projectFinish, quickAmounts,
 } from '../pace';
 
 // Mondays and Thursdays only; 2026-11-18 is a Wednesday
@@ -45,6 +45,14 @@ describe('a rest day', () => {
   it('still suggests the amount of a working day', () => {
     expect(quickAmounts(resting, '2026-11-18')).toEqual(quickAmounts(resting, '2026-11-19'));
     expect(quickAmounts(resting, '2026-11-19')).toEqual([20, 35, 70]);
+  });
+
+  it('spreads what is left over the days that are worked on', () => {
+    // Worked on: Nov 2, 5, 9, 12, 16, then 19, 23, 26, 30
+    const goal = { ...resting, current_value: 60, target_value: 90 };
+    const left = projectFinish(goal, '2026-11-18')!;
+    expect(left.workDay).toEqual({ made: 60 / 5, required: 30 / 4 });
+    expect(projectFinish({ ...goal, schedule: null }, '2026-11-18')!.workDay).toBeNull();
   });
 });
 

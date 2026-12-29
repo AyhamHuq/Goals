@@ -1,5 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
+import type { PoolClient } from 'pg';
 import { pool } from '../db/pool';
 import { validate } from '../middleware/validate';
 import { memberOf } from '../middleware/requireAuth';
@@ -18,13 +19,14 @@ import { carriedSchedule } from '../services/goalSchedule';
 import { acceptSchedule, refitSchedule, scheduleSchema } from '../services/scheduleRules';
 import { resolveGoalType } from '../services/goalTypeService';
 import { appToday } from '../services/appClock';
+import { ownsBigGoal } from '../services/bigGoalService';
 import { getRecentPace } from '../services/recentPaceService';
 import { inTransaction } from '../db/transaction';
 
 const router = Router();
 
 const periodKey = z.string().regex(PERIOD_KEY, 'Must be a month written YYYY-MM');
-const goalDay = z
+export const goalDay = z
   .string()
   .refine(isIsoDay, 'Must be a date written YYYY-MM-DD')
   .refine((d) => d >= '2000-01-01' && d <= '2100-12-31', 'Must be between 2000 and 2100');
@@ -41,7 +43,7 @@ function datesError(start: string, end: string): string | null {
 // the signed-in member. goal_type is accepted too and ignored: the goal type decides it.
 // The goal's dates come from exactly one of: period_key (that month), start_date and end_date, or
 // season_id (the season's dates).
-const createGoalSchema = z
+export const createGoalSchema = z
   .object({
     user_id: z.string().optional(),
     category_id: z.guid(),
@@ -55,6 +57,7 @@ const createGoalSchema = z
     frequency_type: z.enum(['total', 'daily', 'weekly']),
     start_value: z.number().positive().optional(),
     schedule: scheduleSchema.optional(),
+    big_goal_id: z.guid().optional(),
   })
   .superRefine((goal, ctx) => {
     const fail = (message: string) => ctx.addIssue({ code: 'custom', message });
@@ -80,6 +83,8 @@ const updateGoalSchema = z.object({
   season_id: z.guid().nullable().optional(),
   /** How the work is spread over the dates; null = steady */
   schedule: scheduleSchema.optional(),
+  /** null takes the goal off its big goal */
+  big_goal_id: z.guid().nullable().optional(),
 });
 
 const copyGoalsSchema = z.object({
@@ -108,6 +113,11 @@ interface CurrentGoal extends PlanRow {
 const PLAN_FIELDS = ['start_date', 'end_date', 'target_value', 'frequency_type', 'goal_type', 'start_value'] as const;
 
 const START_VALUE_REQUIRED = 'start_value is required for measurement goals';
+const UNKNOWN_BIG_GOAL = 'Unknown big goal';
+
+/** SQL: the goal's big goal when that is not achieved, which a copy into a new month keeps. */
+const OPEN_BIG_GOAL =
+  '(SELECT b.id FROM big_goals b WHERE b.id = g.big_goal_id AND b.achieved_on IS NULL) AS open_big_goal_id';
 
 /** The 400 for a type or unit the caller may not use. */
 function unknownTypeError(status: 'unknown_category' | 'unknown_unit'): string {
@@ -175,7 +185,7 @@ router.post(
       // Only active goals whose type and unit are still approved carry over: a waiting or refused
       // goal has nothing to continue, and a type or unit that was rejected since cannot be used
       const source = await pool.query(
-        `SELECT g.* FROM goals g
+        `SELECT g.*, ${OPEN_BIG_GOAL} FROM goals g
          JOIN categories c ON c.id = g.category_id AND c.status = 'approved'
          WHERE g.user_id = $1 AND ${oneMonthGoalSql('$2')} AND g.is_archived = FALSE AND g.status = 'active'
            AND EXISTS (SELECT 1 FROM category_units cu
@@ -190,8 +200,8 @@ router.post(
 
       for (const goal of goals) {
         await pool.query(
-          `INSERT INTO goals (user_id, category_id, period_key, title, target_value, unit, frequency_type, goal_type, start_value, schedule)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          `INSERT INTO goals (user_id, category_id, period_key, title, target_value, unit, frequency_type, goal_type, start_value, schedule, big_goal_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
           [
             me.id,
             goal.category_id,
@@ -203,6 +213,7 @@ router.post(
             goal.goal_type,
             goal.start_value,
             carriedSchedule(goal.schedule),
+            goal.open_big_goal_id ?? null,
           ],
         );
         copied++;
@@ -257,7 +268,8 @@ router.post(
           `SELECT g.id, g.category_id, g.title, g.unit, g.frequency_type, g.start_value, g.target_value,
                   g.schedule, c.name AS category_name, c.goal_type AS type_goal_type, cu.name AS unit_name,
                   (g.status = 'active' AND g.is_archived = FALSE
-                   AND c.status = 'approved' AND cu.id IS NOT NULL) AS carryable
+                   AND c.status = 'approved' AND cu.id IS NOT NULL) AS carryable,
+                  ${OPEN_BIG_GOAL}
            FROM goals g
            LEFT JOIN categories c ON c.id = g.category_id AND c.group_id = $3
            LEFT JOIN category_units cu ON cu.category_id = c.id AND lower(cu.name) = lower(g.unit)
@@ -300,8 +312,8 @@ router.post(
             startValue = parseFloat(from);
           }
           const { rows } = await client.query(
-            `INSERT INTO goals AS g (user_id, category_id, period_key, title, target_value, unit, frequency_type, goal_type, start_value, schedule)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            `INSERT INTO goals AS g (user_id, category_id, period_key, title, target_value, unit, frequency_type, goal_type, start_value, schedule, big_goal_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
              RETURNING *, ${GOAL_DATE_COLUMNS}`,
             [
               me.id,
@@ -314,6 +326,7 @@ router.post(
               src.type_goal_type,
               startValue,
               carriedSchedule(src.schedule),
+              src.open_big_goal_id ?? null,
             ],
           );
           goals.push(rows[0]);
@@ -348,6 +361,63 @@ async function newGoalDates(
   return { start: goal.start_date!, end: goal.end_date!, seasonId: null };
 }
 
+/**
+ * Creates one goal for `me` from an already validated body, for POST /api/goals and for the
+ * smaller goals made with a big goal. `db` is that request's transaction, when there is one.
+ */
+export async function createGoal(
+  db: Pick<PoolClient, 'query'>,
+  me: ReturnType<typeof memberOf>,
+  body: z.infer<typeof createGoalSchema>,
+): Promise<{ goal: Record<string, unknown> } | { error: string }> {
+  const { category_id, title, target_value, unit, frequency_type, start_value, big_goal_id } = body;
+
+  const resolved = await resolveGoalType(me, category_id, unit, { allowOwnPending: true });
+  if (resolved.status !== 'ok') return { error: unknownTypeError(resolved.status) };
+  if (resolved.category.goal_type === 'measurement' && start_value === undefined) {
+    return { error: START_VALUE_REQUIRED };
+  }
+
+  const dates = await newGoalDates(me, body);
+  if (!dates) return { error: 'Unknown season' };
+  if (big_goal_id && !(await ownsBigGoal(db, me.id, big_goal_id))) return { error: UNKNOWN_BIG_GOAL };
+
+  const accepted = acceptSchedule({
+    start_date: dates.start,
+    end_date: dates.end,
+    frequency_type,
+    goal_type: resolved.category.goal_type,
+    target_value,
+    start_value: start_value ?? null,
+    schedule: body.schedule ?? null,
+  });
+  if ('error' in accepted) return { error: accepted.error };
+
+  const result = await db.query(
+    `INSERT INTO goals AS g (user_id, category_id, period_key, title, target_value, unit, frequency_type, goal_type, start_value, status, start_date, end_date, season_id, schedule, big_goal_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+     RETURNING *, ${GOAL_DATE_COLUMNS}`,
+    [
+      me.id,
+      resolved.category.id,
+      dates.start.slice(0, 7),
+      title,
+      target_value,
+      resolved.unit,
+      frequency_type,
+      resolved.category.goal_type,
+      start_value ?? null,
+      resolved.goalStatus,
+      dates.start,
+      dates.end,
+      dates.seasonId,
+      accepted.schedule,
+      big_goal_id ?? null,
+    ],
+  );
+  return { goal: result.rows[0] };
+}
+
 // POST /api/goals — the unit must belong to the goal type, which also decides goal_type. A goal on
 // my own pending type or unit is created 'pending': it shows for me, but cannot be logged yet.
 router.post(
@@ -355,62 +425,12 @@ router.post(
   validate(createGoalSchema),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const body = req.body as z.infer<typeof createGoalSchema>;
-      const { category_id, title, target_value, unit, frequency_type, start_value } = body;
-      const me = memberOf(req);
-
-      const resolved = await resolveGoalType(me, category_id, unit, { allowOwnPending: true });
-      if (resolved.status !== 'ok') {
-        res.status(400).json({ error: unknownTypeError(resolved.status) });
+      const created = await createGoal(pool, memberOf(req), req.body as z.infer<typeof createGoalSchema>);
+      if ('error' in created) {
+        res.status(400).json({ error: created.error });
         return;
       }
-      if (resolved.category.goal_type === 'measurement' && start_value === undefined) {
-        res.status(400).json({ error: START_VALUE_REQUIRED });
-        return;
-      }
-
-      const dates = await newGoalDates(me, body);
-      if (!dates) {
-        res.status(400).json({ error: 'Unknown season' });
-        return;
-      }
-
-      const accepted = acceptSchedule({
-        start_date: dates.start,
-        end_date: dates.end,
-        frequency_type,
-        goal_type: resolved.category.goal_type,
-        target_value,
-        start_value: start_value ?? null,
-        schedule: body.schedule ?? null,
-      });
-      if ('error' in accepted) {
-        res.status(400).json({ error: accepted.error });
-        return;
-      }
-
-      const result = await pool.query(
-        `INSERT INTO goals AS g (user_id, category_id, period_key, title, target_value, unit, frequency_type, goal_type, start_value, status, start_date, end_date, season_id, schedule)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-         RETURNING *, ${GOAL_DATE_COLUMNS}`,
-        [
-          me.id,
-          resolved.category.id,
-          dates.start.slice(0, 7),
-          title,
-          target_value,
-          resolved.unit,
-          frequency_type,
-          resolved.category.goal_type,
-          start_value ?? null,
-          resolved.goalStatus,
-          dates.start,
-          dates.end,
-          dates.seasonId,
-          accepted.schedule,
-        ],
-      );
-      res.status(201).json(result.rows[0]);
+      res.status(201).json(created.goal);
     } catch (err) {
       next(err);
     }
@@ -529,6 +549,14 @@ router.put(
           }
         }
         if (detach) set('season_id', null);
+      }
+
+      if (fields.big_goal_id !== undefined) {
+        if (fields.big_goal_id && !(await ownsBigGoal(pool, me.id, fields.big_goal_id))) {
+          res.status(400).json({ error: UNKNOWN_BIG_GOAL });
+          return;
+        }
+        set('big_goal_id', fields.big_goal_id);
       }
 
       if (fields.title !== undefined) set('title', fields.title);

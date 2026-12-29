@@ -117,8 +117,8 @@ describe('POST /api/goals', () => {
     expect(res.body.status).toBe('active');
     expect(mockQuery).toHaveBeenCalledTimes(3);
     expect(mockQuery.mock.calls[0][1]).toEqual([CATEGORY_ID, MY_GROUP_ID]);
-    // [user, category, period, title, target, unit, frequency, goal_type, start_value, status, dates, season, schedule]
-    expect(mockQuery.mock.calls[2][1]).toEqual([ME_ID, CATEGORY_ID, '2026-04', 'Read books', 4, 'books', 'total', 'accumulation', null, 'active', '2026-04-01', '2026-04-30', null, null]);
+    // [user, category, period, title, target, unit, frequency, goal_type, start_value, status, dates, season, schedule, big goal]
+    expect(mockQuery.mock.calls[2][1]).toEqual([ME_ID, CATEGORY_ID, '2026-04', 'Read books', 4, 'books', 'total', 'accumulation', null, 'active', '2026-04-01', '2026-04-30', null, null, null]);
   });
 
   it("stores the unit's canonical spelling, whatever the client typed", async () => {

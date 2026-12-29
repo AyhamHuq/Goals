@@ -79,6 +79,8 @@ export interface Goal {
   /** null = steady */
   schedule: GoalSchedule | null;
   season_id: string | null;
+  /** The big goal this is a smaller goal of; always the same owner's */
+  big_goal_id: string | null;
   title: string;
   target_value: number;
   unit: string;
@@ -87,6 +89,22 @@ export interface Goal {
   start_value: number | null;
   status: GoalStatus;
   is_archived: boolean;
+  created_at: Date;
+  updated_at: Date;
+}
+
+/** Something a member works toward that is not logged itself; its smaller goals are ordinary goals. */
+export interface BigGoal {
+  id: string;
+  user_id: string;
+  title: string;
+  note: string | null;
+  /** "By when", YYYY-MM-DD */
+  target_date: string | null;
+  /** YYYY-MM-DD; null while it is not achieved */
+  achieved_on: string | null;
+  /** How many smaller goals it has (for someone else's: the active ones) */
+  goal_count: number;
   created_at: Date;
   updated_at: Date;
 }

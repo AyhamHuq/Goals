@@ -89,6 +89,8 @@ interface GoalWithProgress {
   end_date: string;
   schedule: GoalSchedule | null;
   season: { id: string; name: string } | null;
+  /** The big goal this is a smaller goal of */
+  big_goal: { id: string; title: string } | null;
   /** The goal's share of the month asked for; null for a goal that is exactly one calendar month */
   month: MonthProgress | null;
   title: string;
@@ -208,8 +210,11 @@ interface GoalRow extends PlanRow, ApprovalRow {
   cat_id: string | null;
   cat_name: string | null;
   cat_units?: unknown;
+  big_id: string | null;
+  big_title: string | null;
 }
 
+const BIG_GOAL_COLUMNS = 'bg.id AS big_id, bg.title AS big_title';
 const SEASON_COLUMNS = 's.id AS season_id, s.name AS season_name';
 
 /** A goal row as the dashboards send it, before entries and likes are filled in. */
@@ -225,6 +230,7 @@ function toGoal(row: GoalRow, values: GoalValues, periodKey: string, day: string
     end_date: plan.end_date,
     schedule: plan.schedule,
     season: row.season_id ? { id: row.season_id, name: row.season_name! } : null,
+    big_goal: row.big_id ? { id: row.big_id, title: row.big_title! } : null,
     month: monthOf(plan, periodKey, values, day),
     title: row.title,
     category: categoryOf(row),
@@ -304,6 +310,43 @@ async function addEntries(goals: GoalWithProgress[], day: string): Promise<void>
   for (const goal of goals) goal.day_entry_count = goal.day_entries.length;
 }
 
+/** A goal as its owner reads it: season, type, big goal, and the admin's decision if not active. */
+const OWNER_GOALS_SQL = `SELECT g.*, ${GOAL_DATE_COLUMNS}, ${SEASON_COLUMNS}, ${BIG_GOAL_COLUMNS},
+            c.id AS cat_id, c.name AS cat_name, c.status AS cat_status,
+            c.decision_note AS cat_note, c.decided_at AS cat_decided_at,
+            (SELECT display_name FROM users WHERE id = c.decided_by) AS cat_decided_by,
+            cu.decision_note AS unit_note, cu.decided_at AS unit_decided_at,
+            (SELECT display_name FROM users WHERE id = cu.decided_by) AS unit_decided_by,
+            ${categoryUnitsJson('c.id', 'display')} AS cat_units
+     FROM goals g
+     LEFT JOIN seasons s ON s.id = g.season_id
+     LEFT JOIN big_goals bg ON bg.id = g.big_goal_id
+     LEFT JOIN categories c ON g.category_id = c.id
+     LEFT JOIN LATERAL (
+       SELECT cu2.decision_note, cu2.decided_at, cu2.decided_by
+       FROM category_units cu2
+       WHERE cu2.category_id = g.category_id AND lower(cu2.name) = lower(g.unit)
+       ORDER BY (cu2.status = 'rejected') = (g.status = 'rejected') DESC, cu2.created_at DESC
+       LIMIT 1
+     ) cu ON TRUE`;
+
+/**
+ * Every smaller goal of a big goal as it stands on `day`, whenever it runs, oldest first. The
+ * caller has checked that the big goal may be read.
+ */
+export async function getBigGoalGoals(bigGoalId: string, day: string, activeOnly: boolean): Promise<GoalWithProgress[]> {
+  const { rows } = await pool.query(
+    `${OWNER_GOALS_SQL}
+     WHERE g.big_goal_id = $1${activeOnly ? " AND g.status = 'active'" : ''}
+     ORDER BY g.created_at ASC`,
+    [bigGoalId],
+  );
+  const goals = await withProgress(rows, day.slice(0, 7), day);
+  await addEntries(goals, day);
+  await addLikes(goals, day);
+  return goals;
+}
+
 /**
  * One member's dashboard for a month. `goals` are those running on the viewed day, clamped into
  * the month (so a one-month goal shows whenever its month is on screen). With `history` it is the
@@ -328,23 +371,7 @@ export async function getPersonalDashboard(
   // owner also sees goals waiting for (or refused) approval, with the decision that applies to
   // them; `activeOnly` leaves those out (what others see).
   const goalsResult = await pool.query(
-    `SELECT g.*, ${GOAL_DATE_COLUMNS}, ${SEASON_COLUMNS},
-            c.id AS cat_id, c.name AS cat_name, c.status AS cat_status,
-            c.decision_note AS cat_note, c.decided_at AS cat_decided_at,
-            (SELECT display_name FROM users WHERE id = c.decided_by) AS cat_decided_by,
-            cu.decision_note AS unit_note, cu.decided_at AS unit_decided_at,
-            (SELECT display_name FROM users WHERE id = cu.decided_by) AS unit_decided_by,
-            ${categoryUnitsJson('c.id', 'display')} AS cat_units
-     FROM goals g
-     LEFT JOIN seasons s ON s.id = g.season_id
-     LEFT JOIN categories c ON g.category_id = c.id
-     LEFT JOIN LATERAL (
-       SELECT cu2.decision_note, cu2.decided_at, cu2.decided_by
-       FROM category_units cu2
-       WHERE cu2.category_id = g.category_id AND lower(cu2.name) = lower(g.unit)
-       ORDER BY (cu2.status = 'rejected') = (g.status = 'rejected') DESC, cu2.created_at DESC
-       LIMIT 1
-     ) cu ON TRUE
+    `${OWNER_GOALS_SQL}
      WHERE g.user_id = $1 AND g.end_date >= $2::date${options.history ? ' AND g.start_date <= $3::date' : ''}${
        options.activeOnly ? " AND g.status = 'active'" : ''
      }
@@ -444,11 +471,12 @@ export async function getGroupDashboard(
   // Everyone's active goals that run on the viewed day, clamped into the month, or ended before it
   const inMonth = clampDay(selectedDay, first, last);
   const goalsResult = await pool.query(
-    `SELECT g.*, ${GOAL_DATE_COLUMNS}, ${SEASON_COLUMNS},
+    `SELECT g.*, ${GOAL_DATE_COLUMNS}, ${SEASON_COLUMNS}, ${BIG_GOAL_COLUMNS},
             c.id AS cat_id, c.name AS cat_name, ${categoryUnitsJson('c.id')} AS cat_units
      FROM goals g
      JOIN users u ON u.id = g.user_id
      LEFT JOIN seasons s ON s.id = g.season_id
+     LEFT JOIN big_goals bg ON bg.id = g.big_goal_id
      LEFT JOIN categories c ON g.category_id = c.id
      WHERE u.group_id = $1 AND ${overlapsSql('$2', '$3')} AND g.status = 'active'
      ORDER BY g.created_at ASC`,

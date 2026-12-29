@@ -71,5 +71,8 @@ export const manageLimiter = createRateLimiter({ windowMs: ONE_MINUTE, max: 60 }
 /** PUT /api/progress/:id: editing a logged entry. Far above how fast anyone edits by hand. */
 export const progressEditLimiter = createRateLimiter({ windowMs: ONE_MINUTE, max: 60 });
 
+/** Creating, changing and deleting big goals (/api/big-goals). */
+export const bigGoalLimiter = createRateLimiter({ windowMs: ONE_MINUTE, max: 60 });
+
 /** My notification settings, and the service worker's opened/snooze calls (/api/notifications/*). */
 export const notificationsLimiter = createRateLimiter({ windowMs: ONE_MINUTE, max: 60 });

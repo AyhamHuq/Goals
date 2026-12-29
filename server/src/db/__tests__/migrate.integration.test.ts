@@ -1015,6 +1015,65 @@ describe('runMigrations (integration)', () => {
     });
   });
 
+  describe('migration 020 (big goals)', () => {
+    async function inScratch(fn: (client: PoolClient, userId: string) => Promise<void>) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const { rows: g } = await client.query("INSERT INTO groups (name) VALUES ('Migration 020') RETURNING id");
+        const { rows: u } = await client.query(
+          "INSERT INTO users (group_id, display_name) VALUES ($1, 'Maryam') RETURNING id",
+          [g[0].id],
+        );
+        await fn(client, u[0].id);
+      } finally {
+        await client.query('ROLLBACK');
+        client.release();
+      }
+    }
+
+    const addBig = (client: PoolClient, userId: string, title = 'Run a sub-20 5K', note: string | null = null) =>
+      client.query('INSERT INTO big_goals (user_id, title, note) VALUES ($1, $2, $3) RETURNING id', [userId, title, note]);
+
+    const addGoal = async (client: PoolClient, userId: string, bigId: string) =>
+      (
+        await client.query(
+          `INSERT INTO goals (user_id, period_key, title, target_value, unit, frequency_type, big_goal_id)
+           VALUES ($1, '2027-02', 'T', 1, 'pages', 'total', $2) RETURNING id`,
+          [userId, bigId],
+        )
+      ).rows[0].id;
+
+    it.each([
+      ['a blank title', ['   ', null], /big_goals_title/],
+      ['a title over 120', ['x'.repeat(121), null], /too long/],
+      ['a note over 300', ['T', 'x'.repeat(301)], /too long/],
+    ] as const)('refuses %s', async (_name, [title, note], error) => {
+      await inScratch(async (client, userId) => {
+        await expect(addBig(client, userId, title, note)).rejects.toThrow(error);
+      });
+    });
+
+    it('takes a goal off a deleted big goal and keeps the goal', async () => {
+      await inScratch(async (client, userId) => {
+        const bigId = (await addBig(client, userId)).rows[0].id;
+        const goalId = await addGoal(client, userId, bigId);
+        await client.query('DELETE FROM big_goals WHERE id = $1', [bigId]);
+        const { rows } = await client.query('SELECT big_goal_id FROM goals WHERE id = $1', [goalId]);
+        expect(rows).toEqual([{ big_goal_id: null }]);
+      });
+    });
+
+    it('goes with its owner', async () => {
+      await inScratch(async (client, userId) => {
+        await addBig(client, userId);
+        await client.query('DELETE FROM users WHERE id = $1', [userId]);
+        const { rows } = await client.query('SELECT 1 FROM big_goals WHERE user_id = $1', [userId]);
+        expect(rows).toEqual([]);
+      });
+    });
+  });
+
   it('goals table has goal_type column from migration 002', async () => {
     const { rows } = await pool.query<{ column_name: string }>(
       `SELECT column_name FROM information_schema.columns

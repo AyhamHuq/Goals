@@ -6,6 +6,7 @@ import { parsePositive } from '../../../utils/unitRates';
 import { unitFor } from '../../../utils/units';
 import { DetailsState, SelectedType, emptyDetails } from '../goalFormState';
 import { TypeDraft, emptyDraft } from '../typeDraft';
+import { BareGoal, ScheduleDraft, newScheduleDraft, savedSchedule } from './schedule/scheduleDraft';
 
 /* Everything the goal workshop holds, and what it sends. */
 
@@ -38,6 +39,7 @@ export interface GoalDraft {
   proposal: TypeDraft;
   when: WhenState;
   details: DetailsState;
+  schedule: ScheduleDraft;
 }
 
 const iso = (date: Date) => format(date, 'yyyy-MM-dd');
@@ -77,6 +79,7 @@ export function newDraft(today: string, goal?: Goal): GoalDraft {
           unit: goal.unit,
         }
       : emptyDetails,
+    schedule: newScheduleDraft(goal?.schedule),
   };
 }
 
@@ -149,6 +152,23 @@ export function datesLabel(start: string, end: string): string {
   return `${dayLabel(start, years)} to ${to}`;
 }
 
+/** The goal the draft describes, without its schedule; null until the amounts are filled in. */
+export function draftGoal(draft: GoalDraft, goalType: GoalType, periodKey: string): BareGoal | null {
+  const measurement = goalType === 'measurement';
+  const target = parsePositive(draft.details.target);
+  const start = parsePositive(draft.details.start);
+  const range = draftRange(draft, periodKey);
+  if (target === null || (measurement && start === null) || datesProblem(range.start, range.end)) return null;
+  return {
+    start_date: range.start,
+    end_date: range.end,
+    frequency_type: measurement ? 'total' : draft.details.frequency,
+    goal_type: goalType,
+    target_value: target,
+    start_value: measurement ? start : null,
+  };
+}
+
 const PER: Record<FrequencyType, string> = { total: '', daily: ' a day', weekly: ' a week' };
 
 /** "600 pages", "20 pages a day", "158 to 150 lbs"; null while it is not filled in. */
@@ -195,6 +215,8 @@ export function draftToPayload(draft: GoalDraft, context: PayloadContext): Creat
   } else if (draft.when.kind === 'month') {
     dates = { period_key: periodKey };
   }
+  const plan = draftGoal(draft, goalType, periodKey);
+  const schedule = plan ? savedSchedule(draft.schedule, plan) : null;
   return {
     user_id: userId,
     category_id: categoryId,
@@ -205,5 +227,7 @@ export function draftToPayload(draft: GoalDraft, context: PayloadContext): Creat
     frequency_type: measurement ? 'total' : draft.details.frequency,
     goal_type: goalType,
     ...(measurement && { start_value: Number(draft.details.start) }),
+    // An edit sends it whenever there is or was one, so what is on screen is what is kept
+    ...((schedule || editing?.schedule) && { schedule }),
   };
 }

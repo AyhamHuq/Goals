@@ -13,7 +13,8 @@ import { useToast } from '../../Toast';
 import { DetailsErrors, DetailsState, SelectedType, effectiveUnit, referenceUnit } from '../goalFormState';
 import { TypeDraft, proposalPayload, unitToBase, validateDraft } from '../typeDraft';
 import { overlapNote, paceCheck, readingRate } from './checks';
-import { GoalDraft, WhenState, datesProblem, draftRange, draftToPayload, monthsIn, newDraft } from './draft';
+import { GoalDraft, WhenState, datesProblem, draftGoal, draftRange, draftToPayload, monthsIn, newDraft } from './draft';
+import { ScheduleDraft, draftProblem, plannedGoal } from './schedule/scheduleDraft';
 
 export interface WorkshopProps {
   open: boolean;
@@ -27,10 +28,12 @@ export interface WorkshopProps {
   moveTo?: { category_id: string; unit?: string };
   /** Edit mode: open on the list of types */
   startAtPick?: boolean;
+  /** Edit mode: open on the schedule */
+  startAtSchedule?: boolean;
 }
 
 /** The steps in order. Proposing a type happens inside "what". */
-export const STEPS = ['what', 'amount', 'review'] as const;
+export const STEPS = ['what', 'amount', 'schedule', 'review'] as const;
 export type Step = (typeof STEPS)[number];
 export type View = Step | 'propose';
 
@@ -54,8 +57,11 @@ const toSelected = (c: Category): SelectedType => ({
 
 const todayKey = () => format(new Date(), 'yyyy-MM-dd');
 
-const entryView = (goal: Goal | undefined, moveTo: unknown, startAtPick: boolean): View =>
-  !goal || startAtPick ? 'what' : moveTo ? 'amount' : 'review';
+const entryView = (props: Pick<WorkshopProps, 'goal' | 'moveTo' | 'startAtPick' | 'startAtSchedule'>): View => {
+  if (!props.goal || props.startAtPick) return 'what';
+  if (props.moveTo) return 'amount';
+  return props.startAtSchedule ? 'schedule' : 'review';
+};
 
 /** The goal workshop's state: what is chosen so far, where the person is, and saving it. */
 export function useWorkshop({
@@ -66,6 +72,7 @@ export function useWorkshop({
   periodKey,
   moveTo,
   startAtPick = false,
+  startAtSchedule = false,
 }: WorkshopProps) {
   const { selectedUser } = useUserContext();
   const { showToast } = useToast();
@@ -81,11 +88,12 @@ export function useWorkshop({
 
   const [today, setToday] = useState(todayKey);
   const [draft, setDraft] = useState<GoalDraft>(() => newDraft(today, goal));
-  const [view, setView] = useState<View>(() => entryView(goal, moveTo, startAtPick));
+  const [view, setView] = useState<View>(() => entryView({ goal, moveTo, startAtPick, startAtSchedule }));
   /** The furthest step reached, so the desktop rail can offer the way back to it */
   const [reached, setReached] = useState(0);
   const [errors, setErrors] = useState<DetailsErrors>({});
   const [proposeError, setProposeError] = useState<string | null>(null);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   // What the server already accepted during this submit, so a retry after a failed goal save does
@@ -104,7 +112,7 @@ export function useWorkshop({
       next.selection = { kind: 'existing', id: moveTo.category_id };
       next.details = { ...next.details, target: '', unit: moveTo.unit ?? '' };
     }
-    const entry = entryView(goal, moveTo, startAtPick);
+    const entry = entryView({ goal, moveTo, startAtPick, startAtSchedule });
     created.current = {};
     shownView.current = entry;
     setToday(now);
@@ -113,10 +121,11 @@ export function useWorkshop({
     setReached(goal ? STEPS.length - 1 : 0);
     setErrors({});
     setProposeError(null);
+    setScheduleError(null);
     setSubmitError(null);
     // Reset only when the dialog opens or is pointed at another goal; the goal object itself changes identity on every render of its parent
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, goal?.id, moveTo?.category_id, moveTo?.unit, startAtPick]);
+  }, [open, goal?.id, moveTo?.category_id, moveTo?.unit, startAtPick, startAtSchedule]);
 
   const { selection, proposal, details } = draft;
 
@@ -163,6 +172,10 @@ export function useWorkshop({
   const patchWhen = (patch: Partial<WhenState>) => {
     setDraft((d) => ({ ...d, when: { ...d.when, ...patch } }));
     setErrors((e) => ({ ...e, dates: undefined }));
+  };
+  const patchSchedule = (patch: Partial<ScheduleDraft>) => {
+    setDraft((d) => ({ ...d, schedule: { ...d.schedule, ...patch } }));
+    setScheduleError(null);
   };
   const setProposal = (next: TypeDraft) => setDraft((d) => ({ ...d, proposal: next }));
 
@@ -220,8 +233,13 @@ export function useWorkshop({
         : "New units need an admin's approval.";
   }
 
+  const bare = type ? draftGoal(draft, type.goal_type, periodKey) : null;
+  /** The goal with the schedule as it stands, for the curve and the review */
+  const plan = bare ? plannedGoal(draft.schedule, bare) : null;
+
   const onAmount = open && shown === 'amount';
-  const { data: average } = useRecentPace(onAmount && type?.id && !measurement ? type.id : undefined);
+  const onSchedule = open && shown === 'schedule';
+  const { data: average } = useRecentPace((onAmount || onSchedule) && type?.id && !measurement ? type.id : undefined);
   const goals = useGoalsInMonths(
     userId,
     onAmount && type?.id && !rangeProblem ? monthsIn(range.start, range.end) : [],
@@ -276,10 +294,20 @@ export function useWorkshop({
     return Object.keys(next).length === 0;
   };
 
+  const validateSchedule = (): boolean => {
+    const problem = bare ? draftProblem(draft.schedule, bare) : null;
+    setScheduleError(problem);
+    return !problem;
+  };
+
   const submit = async () => {
     if (!type) return;
     if (!validate()) {
       goTo('amount');
+      return;
+    }
+    if (!validateSchedule()) {
+      goTo('schedule');
       return;
     }
     setSubmitError(null);
@@ -330,13 +358,14 @@ export function useWorkshop({
   };
 
   // ── Moving between steps ──────────────────────────────────────────────────
-  const entry = entryView(goal, moveTo, startAtPick);
+  const entry = entryView({ goal, moveTo, startAtPick, startAtSchedule });
   // Back closes the workshop on the step it opened on, and when there is no type to go on with
   const backCloses = shown !== 'propose' && (shown === entry || (shown === 'what' && !type));
   const back = () => {
     if (backCloses) onClose();
     else if (shown === 'propose') goTo('what');
-    else if (shown === 'review') goTo('amount');
+    else if (shown === 'review') goTo('schedule');
+    else if (shown === 'schedule') goTo(entry === 'review' ? 'review' : 'amount');
     else if (shown === 'amount') goTo(entry === 'review' ? 'review' : 'what');
     else goTo(entry);
   };
@@ -346,21 +375,30 @@ export function useWorkshop({
     : needsApproval
       ? 'Create and send for approval'
       : 'Create goal';
-  /** A plain month goal is saved from the amount step; anything longer is reviewed first */
-  const toReview = shown === 'amount' && draft.when.kind !== 'month';
+  /** A plain month goal is saved from the amount step; anything longer is scheduled and reviewed */
+  const toSchedule = shown === 'amount' && draft.when.kind !== 'month';
+  const openSchedule = () => {
+    if (validate()) goTo('schedule');
+  };
   const primary =
     shown === 'propose'
       ? { label: 'Continue to goal details', onClick: continueFromPropose }
       : shown === 'what'
         ? null
-        : toReview
-          ? {
-              label: 'Next: check your plan',
-              onClick: () => {
-                if (validate()) goTo('review');
-              },
-            }
-          : { label: saveLabel, onClick: () => void submit() };
+        : toSchedule
+          ? { label: 'Next: your schedule', onClick: openSchedule }
+          : shown === 'schedule'
+            ? {
+                label: 'Next: check your plan',
+                onClick: () => {
+                  if (!validate()) goTo('amount');
+                  else if (validateSchedule()) goTo('review');
+                },
+              }
+            : { label: saveLabel, onClick: () => void submit() };
+  /** Under "Create goal" on a month goal, for those who want more than a steady month */
+  const secondary =
+    shown === 'amount' && !toSchedule ? { label: 'Set a schedule first', onClick: openSchedule } : null;
 
   return {
     isEdit,
@@ -381,6 +419,10 @@ export function useWorkshop({
     submitting,
     approvalText,
     range,
+    plan,
+    average,
+    toBase,
+    scheduleError,
     unit,
     check,
     rate,
@@ -388,6 +430,7 @@ export function useWorkshop({
     outsideNote,
     headingRef,
     primary,
+    secondary,
     backCloses,
     back,
     goTo,
@@ -395,6 +438,7 @@ export function useWorkshop({
     pickProposed,
     patchDetails,
     patchWhen,
+    patchSchedule,
     setProposal,
   };
 }

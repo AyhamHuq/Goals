@@ -6,6 +6,7 @@ import { STEPS, Step } from './useWorkshop';
 const LABELS: Record<Step, string> = {
   what: 'What',
   amount: 'How much, by when',
+  schedule: 'Schedule',
   review: 'Check your plan',
 };
 

@@ -1,5 +1,6 @@
 import apiClient from './client';
 import { Goal, FrequencyType, GoalType } from '../types';
+import type { GoalSchedule } from '../utils/goalPlan';
 
 export interface CreateGoalInput {
   user_id: string;
@@ -18,6 +19,8 @@ export interface CreateGoalInput {
   goal_type?: GoalType;
   /** Measurement goals: where the reading starts */
   start_value?: number | null;
+  /** How the work is spread over the dates; null = steady */
+  schedule?: GoalSchedule | null;
 }
 
 export async function getGoals(userId: string, periodKey: string): Promise<Goal[]> {

@@ -674,6 +674,7 @@ describe('A goal longer than a month', () => {
     await userEvent.click(screen.getByRole('radio', { name: 'Mar 31' }));
     await userEvent.type(screen.getByLabelText('Target by Mar 31'), '600');
     expect(screen.queryByLabelText('Name your goal (optional)')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Next: your schedule' }));
     await userEvent.click(screen.getByRole('button', { name: 'Next: check your plan' }));
 
     expect(screen.getByRole('button', { name: /^When\s*Jan 1 to Mar 31\s*90 days/ })).toBeInTheDocument();
@@ -703,10 +704,11 @@ describe('A goal longer than a month', () => {
     fireEvent.change(screen.getByLabelText('Starts'), { target: { value: '2027-02-10' } });
     fireEvent.change(screen.getByLabelText('Ends'), { target: { value: '2027-02-01' } });
     await userEvent.type(screen.getByLabelText('Target by Feb 1'), '50');
-    await userEvent.click(screen.getByRole('button', { name: 'Next: check your plan' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Next: your schedule' }));
     expect(screen.getByRole('alert')).toHaveTextContent('The end date is before the start date.');
 
     fireEvent.change(screen.getByLabelText('Ends'), { target: { value: '2027-02-20' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Next: your schedule' }));
     await userEvent.click(screen.getByRole('button', { name: 'Next: check your plan' }));
     await userEvent.click(screen.getByRole('button', { name: 'Create goal' }));
     await waitFor(() => expect(createGoal).toHaveBeenCalled());
@@ -797,6 +799,7 @@ describe('A goal longer than a month', () => {
     expect(
       await screen.findByText('1 entry falls outside these dates. It still counts toward this goal.'),
     ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Next: your schedule' }));
     await userEvent.click(screen.getByRole('button', { name: 'Next: check your plan' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(updateGoal).toHaveBeenCalled());
@@ -882,6 +885,7 @@ describe('A goal on a season', () => {
       screen.getByText('Your admin set these dates. If Ramadan moves by a day, this goal moves with it.'),
     ).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText('Target for Ramadan'), '600');
+    await userEvent.click(screen.getByRole('button', { name: 'Next: your schedule' }));
     await userEvent.click(screen.getByRole('button', { name: 'Next: check your plan' }));
     expect(screen.getByRole('button', { name: /^When\s*Feb 8 to Mar 8\s*Ramadan · 29 days/ })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Create goal' }));
@@ -924,6 +928,7 @@ describe('A goal on a season', () => {
     renderForm({ ...january, goal: onSeason });
     await userEvent.click(await screen.findByRole('button', { name: /^How much/ }));
     expect(await tile()).toHaveAttribute('aria-checked', 'true');
+    await userEvent.click(screen.getByRole('button', { name: 'Next: your schedule' }));
     await userEvent.click(screen.getByRole('button', { name: 'Next: check your plan' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
@@ -938,6 +943,7 @@ describe('A goal on a season', () => {
     await userEvent.click(await screen.findByRole('button', { name: /^How much/ }));
     await userEvent.click(screen.getByRole('radio', { name: /^My own dates/ }));
     fireEvent.change(screen.getByLabelText('Ends'), { target: { value: '2027-03-09' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Next: your schedule' }));
     await userEvent.click(screen.getByRole('button', { name: 'Next: check your plan' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
@@ -945,5 +951,169 @@ describe('A goal on a season', () => {
     const data = updateGoal.mock.calls[0][1];
     expect(data).toMatchObject({ start_date: '2027-02-08', end_date: '2027-03-09' });
     expect(data).toMatchObject({ season_id: null });
+  });
+});
+
+describe('The schedule step', () => {
+  const january = { periodKey: '2027-01' };
+  const button = (name: string | RegExp) => userEvent.click(screen.getByRole('button', { name }));
+  const slide = (value: number) =>
+    fireEvent.change(screen.getByRole('slider', { name: 'How early to do the work, from steady to aggressive' }), {
+      target: { value: String(value) },
+    });
+
+  async function quranToMarch() {
+    renderForm(january);
+    await pickType('Quran');
+    await userEvent.click(screen.getByRole('radio', { name: /^Several months/ }));
+    await userEvent.click(screen.getByRole('radio', { name: 'Mar 31' }));
+    await userEvent.type(screen.getByLabelText('Target by Mar 31'), '600');
+    await button('Next: your schedule');
+  }
+
+  it('sits between the amount and the review, and sends what the slider says', async () => {
+    getRecentPace.mockResolvedValue({ days: 28, per_day: 9, unit: 'pages' });
+    await quranToMarch();
+    expect(screen.getByRole('heading', { name: 'How do you want to get there?' })).toBeInTheDocument();
+    expect(screen.getByText('600 pages, January 1 to March 31')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Step 3 of 4' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Steady' })).toBeInTheDocument();
+
+    slide(0.5);
+    expect(screen.getByRole('heading', { name: 'Front-loaded' })).toBeInTheDocument();
+    expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', 'Front-loaded');
+    const months = screen.getByRole('list', { name: 'Planned for each month' });
+    expect(months).toHaveTextContent('January274February187March139');
+    expect(await screen.findByText("The first weeks ask for 10 pages a day. You've averaged 9.")).toBeInTheDocument();
+
+    await button('Next: check your plan');
+    expect(screen.getByRole('button', { name: /^Schedule\s*Front-loaded\s*10 pages a day at first/ })).toBeInTheDocument();
+    await button('Create goal');
+    await waitFor(() => expect(createGoal).toHaveBeenCalled());
+    expect(createGoal.mock.calls[0][0].schedule).toEqual({
+      front_load: 0.5,
+      weekdays: null,
+      month_amounts: null,
+      days_off: [],
+      phases: [],
+    });
+  });
+
+  it('takes rest days, dates off and amounts per month, which must add up', async () => {
+    await quranToMarch();
+    await button(/^Advanced/);
+    await button('Friday');
+    expect(screen.getByRole('button', { name: 'Friday' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByText("1 rest day a week. You won't be marked behind or reminded then.")).toBeInTheDocument();
+
+    await button('+ Add dates off');
+    fireEvent.change(screen.getByLabelText('First day off'), { target: { value: '2027-02-14' } });
+    fireEvent.change(screen.getByLabelText('Last day off'), { target: { value: '2027-02-20' } });
+    await button('Add');
+    expect(screen.getByRole('button', { name: 'Remove Feb 14 to 20' })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('switch', { name: 'Set each month myself' }));
+    expect(screen.getByRole('heading', { name: 'Month by month' })).toBeInTheDocument();
+    for (const [month, value] of [['January', '100'], ['February', '200'], ['March', '260']]) {
+      await userEvent.clear(screen.getByLabelText(month));
+      await userEvent.type(screen.getByLabelText(month), value);
+    }
+    expect(screen.getByText('40 pages left to place')).toBeInTheDocument();
+    await button('Next: check your plan');
+    expect(screen.getByRole('alert')).toHaveTextContent('The months add up to 560, not 600');
+
+    await userEvent.clear(screen.getByLabelText('March'));
+    await userEvent.type(screen.getByLabelText('March'), '300');
+    expect(screen.getByText('Adds up to 600 of 600 pages')).toBeInTheDocument();
+    await button('Next: check your plan');
+    await button('Create goal');
+    await waitFor(() => expect(createGoal).toHaveBeenCalled());
+    expect(createGoal.mock.calls[0][0].schedule).toEqual({
+      front_load: 0,
+      weekdays: [0, 1, 2, 3, 4, 6],
+      month_amounts: { '2027-01': 100, '2027-02': 200, '2027-03': 300 },
+      days_off: [{ from: '2027-02-14', to: '2027-02-20' }],
+      phases: [],
+    });
+  });
+
+  it('offers a month goal a schedule first, and leaves it out otherwise', async () => {
+    renderForm(january);
+    await pickType('Quran');
+    await userEvent.type(screen.getByLabelText('Target for January'), '200');
+    expect(screen.getByRole('button', { name: 'Create goal' })).toBeInTheDocument();
+    await button('Set a schedule first');
+    expect(screen.getByRole('heading', { name: 'How do you want to get there?' })).toBeInTheDocument();
+    await button(/^Advanced/);
+    expect(screen.queryByRole('switch', { name: 'Set each month myself' })).not.toBeInTheDocument();
+    await button('Back');
+    await button('Create goal');
+    await waitFor(() => expect(createGoal).toHaveBeenCalled());
+    expect(createGoal.mock.calls[0][0]).not.toHaveProperty('schedule');
+  });
+
+  it('gives a daily goal only days and dates off', async () => {
+    renderForm(january);
+    await pickType('Quran');
+    await userEvent.click(screen.getByRole('tab', { name: 'Daily' }));
+    await userEvent.type(screen.getByLabelText('Target per day'), '5');
+    await button('Set a schedule first');
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Which days' })).toBeInTheDocument();
+  });
+
+  it('lets a reading goal change direction on the way', async () => {
+    renderForm(january);
+    await pickType('Weight');
+    await userEvent.click(screen.getByRole('radio', { name: /^My own dates/ }));
+    fireEvent.change(screen.getByLabelText('Ends'), { target: { value: '2027-07-31' } });
+    await userEvent.type(screen.getByLabelText('Starting at'), '158');
+    await userEvent.type(screen.getByLabelText('Target by Jul 31'), '160');
+    await button('Next: your schedule');
+    await button(/^Advanced/);
+    expect(screen.queryByRole('group', { name: 'Which days' })).not.toBeInTheDocument();
+    await button('+ Add a turning point');
+    await button('Next: check your plan');
+    expect(screen.getByRole('alert')).toHaveTextContent('Give each turning point a reading and a date');
+
+    await userEvent.type(screen.getByLabelText('Turning point 1 in lbs'), '150');
+    fireEvent.change(screen.getByLabelText('Turning point 1 date'), { target: { value: '2027-03-31' } });
+    expect(screen.getByRole('heading', { name: 'Down to 150, then up to 160' })).toBeInTheDocument();
+    expect(screen.getByText('Down 0.6 lbs a week')).toBeInTheDocument();
+    await button('Next: check your plan');
+    expect(screen.getByRole('button', { name: /^Schedule\s*Down to 150, then up to 160\s*Steady, turning on Mar 31/ })).toBeInTheDocument();
+    await button('Create goal');
+    await waitFor(() => expect(createGoal).toHaveBeenCalled());
+    expect(createGoal.mock.calls[0][0].schedule.phases).toEqual([{ until: '2027-03-31', reading: 150 }]);
+  });
+
+  const stored = {
+    id: 'g1',
+    user_id: 'u1',
+    category_id: 'c-quran',
+    period_key: '2027-01',
+    start_date: '2027-01-01',
+    end_date: '2027-03-31',
+    schedule: { front_load: 0.5, weekdays: [1, 2], month_amounts: null, days_off: [], phases: [] },
+    title: 'Khatm',
+    target_value: 600,
+    unit: 'pages',
+    frequency_type: 'total',
+    goal_type: 'accumulation',
+    start_value: null,
+    status: 'active',
+  } as unknown as Goal;
+
+  it('opens on the stored schedule, and can clear it', async () => {
+    renderForm({ goal: stored, startAtSchedule: true });
+    expect(await screen.findByRole('heading', { name: 'How do you want to get there?' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Monday' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Friday' })).toHaveAttribute('aria-pressed', 'false');
+    slide(0);
+    for (const day of ['Sunday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']) await button(day);
+    await button('Next: check your plan');
+    await button('Save changes');
+    await waitFor(() => expect(updateGoal).toHaveBeenCalled());
+    expect(updateGoal.mock.calls[0][1].schedule).toBeNull();
   });
 });

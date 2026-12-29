@@ -157,6 +157,21 @@ describe('a goal that straddles months', () => {
     expect(res.body.users[1].goals[0]).toMatchObject({ day_entry_count: 1, month: { done: 90, percentage: 32.14 } });
   });
 
+  it('lists a member\'s goals that ended this month apart on the family view', async () => {
+    const done = await goal({ title: 'Done', start: '2027-02-01', end: '2027-02-08', target: 40, user: laylaId });
+    await log(done, '2027-02-05', 40);
+    await goal({ title: 'Last month', start: '2027-01-01', end: '2027-01-31', user: laylaId });
+    await goal({ title: 'Waiting', start: '2027-02-01', end: '2027-02-05', user: laylaId, status: 'pending' });
+    await goal({ title: 'Later', start: '2027-02-20', end: '2027-03-05', user: laylaId });
+    const res = await request(app).get(`/api/dashboard/group?period_key=2027-02&reference_date=${TODAY}`);
+    const [me, layla] = res.body.users;
+    expect(titles(me.goals)).toEqual(['Long']);
+    expect(me.ended).toEqual([]);
+    expect(layla.goals).toEqual([]);
+    expect(titles(layla.ended)).toEqual(['Done']);
+    expect(layla.ended[0]).toMatchObject({ month: { percentage: 100 }, day_entry_count: 0 });
+  });
+
   it('is in History for each month up to the current one, paced on the month\'s last day', async () => {
     expect((await request(app).get('/api/history')).body).toEqual(['2027-02', '2027-01']);
 

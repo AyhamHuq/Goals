@@ -557,6 +557,7 @@ GET /api/dashboard/group/compare?category_id=<uuid>&period_key=<YYYY-MM>&referen
 | Personal dashboard `goals`, group dashboard, `goalFacts`, `familyFinishes`, the progress hook | running on the viewed day (dashboards: clamped into the requested month) |
 | Personal dashboard `upcoming` | starting after that day, soonest first |
 | Personal dashboard `ended` | ending in the requested month before that day, latest first (rejected ones left out) |
+| Group dashboard `ended`, per member | the same, active ones only |
 | History, `GET /api/goals`, `groupGoalProgress` (Insights, challenge standings), compare, `goals_this_month`, `countGoalsInPeriod`, goals.csv | overlapping the month (or the export range's months) |
 | Carry-over, copy-from-previous, month-end notice, "last month's goals" | one-month goals only |
 
@@ -796,13 +797,14 @@ Approval fields of a goal (see [Goal types & approval](#goal-types--approval)):
 - A measurement goal with `start_value: null` (its type was switched to a measurement type during review) reports `percentage: 0`, `expected_value: null` and `on_track: null` until the owner sets a start value.
 
 ### GroupDashboardResponse
-Every member of my group with their goals for the period, each active goal running on the viewed day in the same shape as `PersonalDashboardResponse.goals` (pending and rejected goals are left out; including `expected_value`, `on_track`, `day_entry_count` for the reference day). The Family screen's "People" view computes averages, "logged today" and pace colours from these. Its "By goal type" view is a race and reads `GET /api/dashboard/group/compare` instead (next section): the member picks a goal type (only types with at least two people this month) and a display unit (rated units only), and sees each person's progress from day 1 to the viewed day in that unit, a headline rank ("You are 2nd, 36 pages behind Layla") and a per-day pace over the last 7 days. It compares amounts, never each person's percentage of their own target. Members whose goal unit has no rate to the main unit are listed as not ranked.
+Every member of my group with their goals for the period, each active goal running on the viewed day in the same shape as `PersonalDashboardResponse.goals` (pending and rejected goals are left out; including `expected_value`, `on_track`, `day_entry_count` for the reference day). `ended` holds the ones that ended earlier in the month: they are not listed, but still count in the member's average, so it matches Today and Insights. The Family screen's "People" view computes averages, "logged today" and pace colours from these. Its "By goal type" view is a race and reads `GET /api/dashboard/group/compare` instead (next section): the member picks a goal type (only types with at least two people this month) and a display unit (rated units only), and sees each person's progress from day 1 to the viewed day in that unit, a headline rank ("You are 2nd, 36 pages behind Layla") and a per-day pace over the last 7 days. It compares amounts, never each person's percentage of their own target. Members whose goal unit has no rate to the main unit are listed as not ranked.
 ```json
 {
   "users": [
     {
       "user": { "id": "uuid", "display_name": "Alice", "avatar_color": "#5C6BC0" },
-      "goals": [ { "id": "uuid", "title": "Read 300 pages", "percentage": 61, "expected_value": 170, "on_track": true, "day_entry_count": 1 } ]
+      "goals": [ { "id": "uuid", "title": "Read 300 pages", "percentage": 61, "expected_value": 170, "on_track": true, "day_entry_count": 1 } ],
+      "ended": []
     }
   ]
 }

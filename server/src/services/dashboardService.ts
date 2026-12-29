@@ -1,7 +1,7 @@
 import { pool } from '../db/pool';
 import { paceOf } from './goalPlan';
 import type { GoalSchedule, MonthProgress } from './goalPlan';
-import { GOAL_DATE_COLUMNS, goalValues, monthBounds, monthOf, planGoalOf, runsOnSql } from './goalDates';
+import { GOAL_DATE_COLUMNS, goalValues, monthBounds, monthOf, overlapsSql, planGoalOf } from './goalDates';
 import type { GoalValues, PlanRow } from './goalDates';
 import { getUserStreak } from './streakService';
 import { getActiveChallenge } from './challengeService';
@@ -158,6 +158,8 @@ export interface GroupDashboardUserEntry {
     avatar_color: string;
   };
   goals: GoalWithProgress[];
+  /** Goals that ended earlier in the viewed month: they still count in its average */
+  ended: GoalWithProgress[];
 }
 
 export interface GroupDashboardResponse {
@@ -437,7 +439,8 @@ export async function getGroupDashboard(
     [groupId],
   );
 
-  // Everyone's active goals that run on the viewed day, clamped into the month
+  // Everyone's active goals that run on the viewed day, clamped into the month, or ended before it
+  const inMonth = clampDay(selectedDay, first, last);
   const goalsResult = await pool.query(
     `SELECT g.*, ${GOAL_DATE_COLUMNS}, ${SEASON_COLUMNS},
             c.id AS cat_id, c.name AS cat_name, ${categoryUnitsJson('c.id')} AS cat_units
@@ -445,9 +448,9 @@ export async function getGroupDashboard(
      JOIN users u ON u.id = g.user_id
      LEFT JOIN seasons s ON s.id = g.season_id
      LEFT JOIN categories c ON g.category_id = c.id
-     WHERE u.group_id = $1 AND ${runsOnSql('$2')} AND g.status = 'active'
+     WHERE u.group_id = $1 AND ${overlapsSql('$2', '$3')} AND g.status = 'active'
      ORDER BY g.created_at ASC`,
-    [groupId, clampDay(selectedDay, first, last)],
+    [groupId, first, inMonth],
   );
   const allGoals = await withProgress(goalsResult.rows, periodKey, selectedDay);
 
@@ -468,7 +471,8 @@ export async function getGroupDashboard(
   return {
     users: usersResult.rows.map((u) => ({
       user: { id: u.id, display_name: u.display_name, avatar_color: u.avatar_color },
-      goals: allGoals.filter((g) => g.user_id === u.id),
+      goals: allGoals.filter((g) => g.user_id === u.id && g.end_date >= inMonth),
+      ended: allGoals.filter((g) => g.user_id === u.id && g.end_date < inMonth),
     })),
   };
 }

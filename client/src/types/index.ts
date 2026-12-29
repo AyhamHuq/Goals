@@ -216,6 +216,8 @@ export interface PersonalDashboardResponse {
 export interface UserGoalSummary {
   user: Pick<User, 'id' | 'display_name' | 'avatar_color'>;
   goals: GoalWithProgress[];
+  /** Goals that ended earlier in the viewed month: they still count in its average */
+  ended: GoalWithProgress[];
 }
 
 export interface GroupDashboardResponse {

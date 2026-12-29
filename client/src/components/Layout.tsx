@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { Outlet, useLocation, useSearchParams } from 'react-router-dom';
+import { Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Box } from '@mui/material';
 import GoalFormDialog from './goals/GoalFormDialog';
+import BigGoalDialog from './bigGoals/BigGoalDialog';
 import NotificationSettings from './NotificationSettings';
 import NotificationOptIn from './notifications/NotificationOptIn';
 import SideNav from './shell/SideNav';
@@ -22,6 +23,8 @@ export default function Layout() {
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const [newGoalOpen, setNewGoalOpen] = useState(false);
+  const [bigGoalOpen, setBigGoalOpen] = useState(false);
+  const navigate = useNavigate();
   const [profileOpen, setProfileOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
 
@@ -34,8 +37,8 @@ export default function Layout() {
     [],
   );
 
-  // Full-screen goal detail, the members page and the goal type review have their own back button instead of tabs
-  const goalDetailOpen = location.pathname === '/dashboard' && searchParams.has('goal');
+  // Full-screen goal detail, a big goal's page, the members page and the goal type review have their own back button instead of tabs
+  const goalDetailOpen = location.pathname === '/dashboard' && (searchParams.has('goal') || searchParams.has('big'));
   const showTabs = !isDesktop && !goalDetailOpen && !location.pathname.startsWith('/members');
 
   return (
@@ -73,7 +76,22 @@ export default function Layout() {
             onClose={() => setNewGoalOpen(false)}
             userId={selectedUser.id}
             periodKey={periodKey}
+            onBigGoal={() => {
+              setNewGoalOpen(false);
+              setBigGoalOpen(true);
+            }}
           />
+          {bigGoalOpen && (
+            <BigGoalDialog
+              userId={selectedUser.id}
+              onClose={() => setBigGoalOpen(false)}
+              onSaved={(id, split) => {
+                setBigGoalOpen(false);
+                // A split one opens on its smaller goals; one kept in sight just joins Today
+                navigate(split ? `/dashboard?big=${id}` : '/dashboard');
+              }}
+            />
+          )}
           <NotificationSettings open={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
           <NotificationOptIn />
           {!isDesktop && (

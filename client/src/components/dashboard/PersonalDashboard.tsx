@@ -17,6 +17,7 @@ import WeekStrip from './WeekStrip';
 import { MonthSummaryCard, MonthSummaryTiles } from './MonthSummary';
 import GoalDetail from '../progress/GoalDetail';
 import DeepLinkLog from './DeepLinkLog';
+import BigGoalsStrip from '../bigGoals/BigGoalsStrip';
 import { ComingUp, EndedThisMonth } from './GoalLists';
 import DeleteGoalDialog from '../goals/DeleteGoalDialog';
 import { MoveGoalPanel, MoveSuggestionCard } from '../goals/MoveGoal';
@@ -313,15 +314,16 @@ export default function PersonalDashboard() {
             {goalList}
             {otherGoals}
           </Box>
-          {detailGoal && data && (
-            <Box sx={{ flex: '2 1 360px', minWidth: 0 }}>
-              {detailGoal.status === 'rejected' ? (
+          <Box sx={{ flex: '2 1 360px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3, '&:empty': { display: 'none' } }}>
+            <BigGoalsStrip userId={selectedUser?.id} />
+            {detailGoal &&
+              data &&
+              (detailGoal.status === 'rejected' ? (
                 <MoveGoalPanel key={detailGoal.id} goal={detailGoal} />
               ) : (
                 <GoalDetail goal={detailGoal} variant="panel" selectedDay={selectedDay} />
-              )}
-            </Box>
-          )}
+              ))}
+          </Box>
         </Box>
       </Box>
     );
@@ -365,6 +367,7 @@ export default function PersonalDashboard() {
 
       {weekStrip}
       {data && hasActiveGoals && <MonthSummaryCard data={data} season={season} />}
+      <BigGoalsStrip userId={selectedUser?.id} />
       {goalList}
       {otherGoals}
 

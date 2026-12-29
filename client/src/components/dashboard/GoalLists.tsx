@@ -107,12 +107,12 @@ export function ComingUp({ day, ...props }: GoalListProps) {
 }
 
 /** Goals that ended earlier in the month on screen. */
-export function EndedThisMonth(props: Omit<GoalListProps, 'day'>) {
+export function EndedThisMonth({ title = 'Ended this month', ...props }: Omit<GoalListProps, 'day'> & { title?: string }) {
   if (props.goals.length === 0) return null;
   return (
     <GoalList
       {...props}
-      title="Ended this month"
+      title={title}
       when={(g) => `ended ${formatLongDate(g.end_date)}`}
       side={(g) => <Outcome goal={g} />}
     />

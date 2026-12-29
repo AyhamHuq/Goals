@@ -12,6 +12,7 @@ export function toEditableGoal(goal: GoalWithProgress): Goal {
     end_date: goal.end_date,
     schedule: goal.schedule,
     season_id: goal.season?.id ?? null,
+    big_goal_id: goal.big_goal?.id ?? null,
     title: goal.title,
     target_value: goal.target_value,
     unit: goal.unit,

@@ -14,6 +14,7 @@ import StepHeading from './workshop/StepHeading';
 import { ProgressBar, StepRail } from './workshop/StepProgress';
 import TypeGrid from './workshop/TypeGrid';
 import WhenFields from './workshop/WhenFields';
+import BigGoalEntry from '../bigGoals/BigGoalEntry';
 import { Workshop, WorkshopProps, useWorkshop } from './workshop/useWorkshop';
 
 /** The pace line under the target (green or amber), and what else to know about it. */
@@ -62,10 +63,12 @@ function StepBody({
   workshop,
   periodKey,
   desktop,
+  onBigGoal,
 }: {
   workshop: Workshop;
   periodKey: string;
   desktop: boolean;
+  onBigGoal: WorkshopProps['onBigGoal'];
 }) {
   const { view, type, draft, range, isEdit, headingRef, seasonName } = workshop;
 
@@ -96,9 +99,10 @@ function StepBody({
         <StepHeading
           ref={headingRef}
           title="What are you working toward?"
-          subtitle="Pick something to log."
+          subtitle={onBigGoal ? 'Pick something to log, or start from a bigger goal.' : 'Pick something to log.'}
           desktop={desktop}
         />
+        {onBigGoal && <BigGoalEntry onClick={onBigGoal} />}
         <TypeGrid
           desktop={desktop}
           types={workshop.categories}
@@ -203,7 +207,7 @@ function StepBody({
 
 /** New goal, and editing one: what, how much and by when, then a review for anything but a month. */
 export default function GoalFormDialog(props: WorkshopProps) {
-  const { open, onClose, goal, periodKey } = props;
+  const { open, onClose, goal, periodKey, onBigGoal } = props;
   const isDesktop = useIsDesktop();
   const workshop = useWorkshop(props);
   const { view, type, draft, range, plan, submitting, primary, secondary, backCloses, back } = workshop;
@@ -236,7 +240,7 @@ export default function GoalFormDialog(props: WorkshopProps) {
       {secondary.label}
     </ButtonBase>
   );
-  const body = <StepBody workshop={workshop} periodKey={periodKey} desktop={isDesktop} />;
+  const body = <StepBody workshop={workshop} periodKey={periodKey} desktop={isDesktop} onBigGoal={onBigGoal} />;
 
   // ── Phone: a full-screen flow ──────────────────────────────────────────────
   if (!isDesktop) {

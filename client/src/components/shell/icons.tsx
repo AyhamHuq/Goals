@@ -101,6 +101,25 @@ export const ChevronRightIcon = (p: IconProps) => (
   </Svg>
 );
 
+export const FlagIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M6 21V4h12l-2.5 4.5L18 13H6" />
+  </Svg>
+);
+
+export const EyeIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
+    <circle cx="12" cy="12" r="2.8" />
+  </Svg>
+);
+
+export const SplitIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M12 4v7l-5 7M12 11l5 7M5 20h4M15 20h4" />
+  </Svg>
+);
+
 export const EditIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="M4 20h4L19 9l-4-4L4 16v4z" />

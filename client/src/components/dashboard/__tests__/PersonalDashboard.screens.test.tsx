@@ -44,6 +44,7 @@ vi.mock('../../shell/shell', () => ({
 // Not what is under test
 vi.mock('../GoalCard', () => ({ default: ({ goal }: { goal: { title: string } }) => <div>{`card:${goal.title}`}</div> }));
 vi.mock('../WeekStrip', () => ({ default: () => null }));
+vi.mock('../../bigGoals/BigGoalsStrip', () => ({ default: () => null }));
 vi.mock('../MonthSummary', () => ({ MonthSummaryCard: () => null, MonthSummaryTiles: () => null }));
 vi.mock('../../progress/GoalDetail', () => ({ default: () => null }));
 vi.mock('../../progress/ProgressLogDialog', () => ({ default: () => null }));

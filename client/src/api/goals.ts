@@ -21,6 +21,8 @@ export interface CreateGoalInput {
   start_value?: number | null;
   /** How the work is spread over the dates; null = steady */
   schedule?: GoalSchedule | null;
+  /** The big goal it is a smaller goal of; only my own */
+  big_goal_id?: string | null;
 }
 
 export async function getGoals(userId: string, periodKey: string): Promise<Goal[]> {

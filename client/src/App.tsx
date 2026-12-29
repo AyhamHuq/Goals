@@ -4,7 +4,7 @@ import AuthScreen from './components/auth/AuthScreen';
 import OnboardingScreen from './components/groups/OnboardingScreen';
 import PendingApprovalScreen from './components/groups/PendingApprovalScreen';
 import Layout from './components/Layout';
-import PersonalDashboard from './components/dashboard/PersonalDashboard';
+import TodayRoute from './components/bigGoals/TodayRoute';
 import GroupDashboard from './components/dashboard/GroupDashboard';
 import HistoryView from './components/history/HistoryView';
 import ManagePage from './components/manage/ManagePage';
@@ -82,7 +82,7 @@ function App() {
           </RequireUser>
         }
       >
-        <Route path="/dashboard" element={<PersonalDashboard />} />
+        <Route path="/dashboard" element={<TodayRoute />} />
         <Route path="/group" element={<GroupDashboard />} />
         <Route path="/history" element={<HistoryView />} />
         <Route path="/members" element={<ManagePage />} />

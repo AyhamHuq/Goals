@@ -1117,3 +1117,42 @@ describe('The schedule step', () => {
     expect(updateGoal.mock.calls[0][1].schedule).toBeNull();
   });
 });
+
+describe('Big goals in the workshop', () => {
+  it('offers "A big goal" above the types only when it can open one', async () => {
+    const onBigGoal = vi.fn();
+    renderForm({ onBigGoal });
+    await userEvent.click(await screen.findByRole('button', { name: /^A big goal/ }));
+    expect(onBigGoal).toHaveBeenCalled();
+    expect(screen.getByText('Pick something to log, or start from a bigger goal.')).toBeInTheDocument();
+  });
+
+  it('has no big goal entry otherwise', async () => {
+    renderForm();
+    await screen.findByRole('button', { name: /^Quran/ });
+    expect(screen.queryByRole('button', { name: /^A big goal/ })).not.toBeInTheDocument();
+  });
+
+  it("runs a smaller goal to the big goal's date and sends which big goal it is", async () => {
+    renderForm({ prefill: { bigGoalId: 'b1', end: '2099-05-31' } });
+    await pickType('Quran');
+    expect(screen.getByRole('radio', { name: /^My own dates/ })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByLabelText('Ends')).toHaveValue('2099-05-31');
+    await userEvent.click(screen.getByRole('radio', { name: /^November/ }));
+    await userEvent.type(screen.getByLabelText('Target for November'), '30');
+    await userEvent.click(screen.getByRole('button', { name: 'Create goal' }));
+    await waitFor(() => expect(createGoal).toHaveBeenCalled());
+    expect(createGoal.mock.calls[0][0]).toMatchObject({ big_goal_id: 'b1', period_key: '2026-11' });
+  });
+
+  it('hands the goal back instead of saving it when collecting', async () => {
+    const collect = vi.fn();
+    const { onClose } = renderForm({ collect });
+    await pickType('Quran');
+    await userEvent.type(screen.getByLabelText('Target for November'), '30');
+    await userEvent.click(screen.getByRole('button', { name: 'Add goal' }));
+    expect(collect).toHaveBeenCalledWith(expect.objectContaining({ category_id: 'c-quran', target_value: 30 }), 'Quran', 'book', false);
+    expect(createGoal).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalled();
+  });
+});

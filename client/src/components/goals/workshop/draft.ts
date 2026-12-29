@@ -44,10 +44,9 @@ export function startChoices(today: string): string[] {
 }
 
 export function newDraft(today: string, goal?: Goal): GoalDraft {
-  const monthStart = `${today.slice(0, 7)}-01`;
-  const start = goal?.start_date ?? monthStart;
   const end = goal?.end_date ?? monthEndOf(today);
   const [now, next] = startChoices(today);
+  const start = goal?.start_date ?? now;
   return {
     selection: goal?.category_id ? { kind: 'existing', id: goal.category_id } : { kind: 'none' },
     proposal: emptyDraft(),
@@ -76,6 +75,16 @@ export function draftRange(draft: GoalDraft, periodKey: string): { start: string
   const { kind, start, end, monthsStart } = draft.when;
   if (kind === 'month') return { start: `${periodKey}-01`, end: monthEndOf(`${periodKey}-01`) };
   return { start: kind === 'months' ? monthsStart : start, end };
+}
+
+/**
+ * What "My own dates" opens with: the dates already chosen, except that a new goal does not start on
+ * a 1st that is weeks behind.
+ */
+export function ownDates(draft: GoalDraft, periodKey: string, today: string): { start: string; end: string } {
+  const range = draftRange(draft, periodKey);
+  const thisMonth = draft.when.kind === 'month' && periodKey === today.slice(0, 7);
+  return thisMonth && draft.when.start.slice(0, 7) === periodKey ? { ...range, start: draft.when.start } : range;
 }
 
 /** The end dates "Several months" offers from its start: the next two month ends, the half year and the year. */

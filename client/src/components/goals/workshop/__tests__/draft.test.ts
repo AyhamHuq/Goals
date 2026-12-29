@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Goal } from '../../../../types';
-import { datesLabel, draftRange, draftToPayload, endChoices, monthsIn, newDraft, startChoices } from '../draft';
+import { datesLabel, draftRange, draftToPayload, endChoices, monthsIn, newDraft, ownDates, startChoices } from '../draft';
 
 const context = {
   userId: 'u1',
@@ -87,6 +87,19 @@ describe('draftRange', () => {
     const edited = newDraft('2027-02-10', goal());
     const months = { ...edited, when: { ...edited.when, kind: 'months' as const, end: '2027-06-30' } };
     expect(draftRange(months, '2027-01')).toEqual({ start: '2027-01-01', end: '2027-06-30' });
+  });
+});
+
+describe('ownDates', () => {
+  it('starts a new goal today, or on the 1st in its first week', () => {
+    expect(ownDates(newDraft('2026-12-29'), '2026-12', '2026-12-29')).toEqual({ start: '2026-12-29', end: '2026-12-31' });
+    expect(ownDates(newDraft('2027-01-04'), '2027-01', '2027-01-04')).toEqual({ start: '2027-01-01', end: '2027-01-31' });
+  });
+
+  it('keeps the dates of an edited goal and of another month being viewed', () => {
+    const month = newDraft('2027-01-20', goal({ end_date: '2027-01-31' }));
+    expect(ownDates(month, '2027-01', '2027-01-20')).toEqual({ start: '2027-01-01', end: '2027-01-31' });
+    expect(ownDates(newDraft('2026-12-29'), '2027-01', '2026-12-29')).toEqual({ start: '2027-01-01', end: '2027-01-31' });
   });
 });
 

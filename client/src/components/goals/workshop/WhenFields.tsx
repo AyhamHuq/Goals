@@ -4,7 +4,7 @@ import { format, parseISO } from 'date-fns';
 import { COLORS, FONTS } from '../../../theme/tokens';
 import { Field, FieldError, TextInput } from '../fields';
 import { formatShortDate } from '../../../utils/dates';
-import { WhenState, datesLabel, draftRange, endChoices, GoalDraft } from './draft';
+import { WhenState, datesLabel, draftRange, endChoices, ownDates, GoalDraft } from './draft';
 
 const FOCUS = { '&.Mui-focusVisible': { outline: `2px solid ${COLORS.ink}`, outlineOffset: 2 } };
 
@@ -94,7 +94,7 @@ export default function WhenFields({
       name: 'My own dates',
       sub: 'Any start and end',
       // Starts from the dates already chosen
-      pick: () => onChange({ kind: 'own', ...draftRange(draft, periodKey) }),
+      pick: () => onChange({ kind: 'own', ...ownDates(draft, periodKey, today) }),
     },
   ];
 

@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { pool } from '../db/pool';
+import { goalReadLimiter, goalWriteLimiter } from '../middleware/rateLimit';
 import { validate } from '../middleware/validate';
 import { memberOf } from '../middleware/requireAuth';
 import { isUuid, resolveReadableUserId, seasonInMyGroup } from '../services/accessService';
@@ -144,7 +145,7 @@ router.get('/', async (req: Request, res: Response, next: NextFunction): Promise
 });
 
 // GET /api/goals/recent-pace?category_id= : my daily average in a goal type, for the goal workshop
-router.get('/recent-pace', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/recent-pace', goalReadLimiter, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { category_id } = req.query;
     if (!isUuid(category_id)) {
@@ -165,6 +166,7 @@ router.get('/recent-pace', async (req: Request, res: Response, next: NextFunctio
 // POST /api/goals/copy-from-previous — must come BEFORE /:id routes
 router.post(
   '/copy-from-previous',
+  goalWriteLimiter,
   validate(copyGoalsSchema),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
@@ -240,6 +242,7 @@ function previousPeriodKey(today: string): string {
 // over nor in the way.
 router.post(
   '/carry-over',
+  goalWriteLimiter,
   validate(carryOverSchema),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
@@ -352,6 +355,7 @@ async function newGoalDates(
 // my own pending type or unit is created 'pending': it shows for me, but cannot be logged yet.
 router.post(
   '/',
+  goalWriteLimiter,
   validate(createGoalSchema),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
@@ -422,6 +426,7 @@ router.post(
 // refused goal is "moved to a type").
 router.put(
   '/:id',
+  goalWriteLimiter,
   validate(updateGoalSchema),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
@@ -607,7 +612,7 @@ router.put(
 );
 
 // DELETE /api/goals/:id — only my own goals
-router.delete('/:id', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.delete('/:id', goalWriteLimiter, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { id } = req.params;
     const result = await pool.query(

@@ -3,7 +3,8 @@ import { GoalWithProgress } from '../types';
 import { COLORS } from '../theme/tokens';
 import { convertibleUnits, convertUnit } from '../constants/unitConversions';
 import { fmtValue, getMonthlyDisplay, MonthlyDisplay } from './frequency';
-import { dayOfGoal, goalLength, phaseOn, planTotal, progressOf } from './goalPlan';
+import { dayOfGoal, goalLength, isRestDay, nextWorkDay, phaseOn, plannedOn, planTotal, progressOf } from './goalPlan';
+import type { PhaseInfo } from './goalPlan';
 
 // Pace helpers for the redesign: where a goal should be by the selected day and how it compares.
 // The server supplies expected_value (from the goal's plan); these turn it into the tick, colour
@@ -50,8 +51,34 @@ export function shownAmount(goal: GoalWithProgress, amount: number): number {
   return goalFigures({ ...goal, current_value: amount }).current;
 }
 
-/** Colour for a goal's bar and delta text; ink when the goal has no pace. */
+/** Whether `day` is one the schedule leaves free, for a goal that is not done yet. Nothing is behind then. */
+export function isResting(goal: GoalWithProgress, day: string): boolean {
+  return goal.percentage < 100 && isRestDay(goal, day);
+}
+
+/** "Next: Thursday" (a date from a week out), or null when no working day is left. */
+export function nextDayText(goal: GoalWithProgress, day: string): string | null {
+  const next = nextWorkDay(goal, day);
+  if (!next) return null;
+  const soon = parseISO(next).getTime() < addDays(parseISO(day), 7).getTime();
+  return `Next: ${format(parseISO(next), soon ? 'EEEE' : 'MMM d')}`;
+}
+
+/** The part of a reading goal with turning points that `day` falls in; null for any other goal. */
+export function currentPart(goal: GoalWithProgress, day: string): PhaseInfo | null {
+  const phase = phaseOn(goal, day);
+  return phase && phase.count > 1 ? phase : null;
+}
+
+/** How far reading `value` is through a part, 0–100. */
+export function partPct(part: PhaseInfo, value: number): number {
+  const length = Math.abs(part.to - part.from);
+  return length === 0 ? 0 : clampPct((((value - part.from) * part.direction) / length) * 100);
+}
+
+/** Colour for a goal's bar and delta text; ink when the goal has no pace, grey on a rest day. */
 export function paceColor(goal: GoalWithProgress, day: string): string {
+  if (isResting(goal, day)) return COLORS.faint;
   const status = paceStatus(goal, day);
   return status ? PACE_COLOR[status] : COLORS.ink;
 }
@@ -70,7 +97,7 @@ export function legOn(goal: GoalWithProgress, day: string) {
 }
 
 export function paceStatus(goal: GoalWithProgress, day: string): PaceStatus | null {
-  if (goal.on_track === null || goal.expected_value === null) return null;
+  if (goal.on_track === null || goal.expected_value === null || isResting(goal, day)) return null;
   if (goal.on_track) return 'on';
   if (goal.goal_type === 'measurement') {
     const { from, direction } = legOn(goal, day);
@@ -87,6 +114,8 @@ const clampPct = (n: number) => Math.max(0, Math.min(100, n));
 /** Where the "you should be here today" tick sits on the bar, 0–100, or null without a pace. */
 export function paceTickPct(goal: GoalWithProgress, day: string): number | null {
   if (goal.expected_value === null) return null;
+  const part = currentPart(goal, day);
+  if (part) return partPct(part, goal.expected_value);
   if (goal.goal_type === 'measurement') {
     // The distance along the plan's path, as the server's percentage measures it
     if (goal.start_value === null || goal.start_value === goal.target_value && !goal.schedule?.phases.length) return null;
@@ -101,7 +130,7 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
 
 /** "12 pages ahead of pace" / "0.4 lbs behind pace" ("12 pages ahead" with short), or null. */
 export function paceDeltaText(goal: GoalWithProgress, day: string, opts: { short?: boolean } = {}): string | null {
-  if (goal.expected_value === null || goal.on_track === null) return null;
+  if (goal.expected_value === null || goal.on_track === null || isResting(goal, day)) return null;
 
   let delta: number;
   let unit: string;
@@ -195,12 +224,15 @@ export function quickAmounts(goal: GoalWithProgress, day: string = goal.start_da
     return [-step, step];
   }
 
-  const perDay =
+  const steady =
     goal.frequency_type === 'daily'
       ? goal.target_value
       : goal.frequency_type === 'weekly'
         ? goal.target_value / 7
         : goal.target_value / days;
+  // A schedule says what the day asks for; on a rest day, what the next working one will
+  const next = () => nextWorkDay(goal, day);
+  const perDay = goal.schedule ? plannedOn(goal, day) || (next() ? plannedOn(goal, next()!) : 0) : steady;
   if (perDay <= 0) return [];
   if (perDay < 1 && Number.isInteger(goal.target_value)) return [1, 2, 3];
 

@@ -1,11 +1,12 @@
 import React from 'react';
-import { Box, Typography } from '@mui/material';
+import { Box, Button, Typography } from '@mui/material';
 import { format, parseISO } from 'date-fns';
 import { GoalWithProgress } from '../../types';
 import { COLORS } from '../../theme/tokens';
 import { monthProgress, monthShare } from '../../utils/goalPlan';
 import { goalMonths } from '../../utils/goalMonth';
 import { paceColor } from '../../utils/pace';
+import { EditIcon } from '../shell/icons';
 
 interface MonthByMonthProps {
   goal: GoalWithProgress;
@@ -17,10 +18,12 @@ interface MonthByMonthProps {
   /** As `show`, for a planned amount (rounded) */
   showPlanned: (value: number) => string;
   unit: string;
+  /** Opens the schedule, for the goal's owner */
+  onSchedule?: () => void;
 }
 
 /** For a goal over several months: what was done of what was planned in each. */
-export default function MonthByMonth({ goal, entries, day, show, showPlanned, unit }: MonthByMonthProps) {
+export default function MonthByMonth({ goal, entries, day, show, showPlanned, unit, onSchedule }: MonthByMonthProps) {
   const isMeasurement = goal.goal_type === 'measurement';
   const months = goalMonths(goal);
   const sorted = [...entries]
@@ -45,9 +48,16 @@ export default function MonthByMonth({ goal, entries, day, show, showPlanned, un
 
   return (
     <Box component="section" aria-label="Month by month" sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
-      <Typography component="h3" sx={{ fontSize: 14, fontWeight: 600 }}>
-        Month by month
-      </Typography>
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+        <Typography component="h3" sx={{ fontSize: 14, fontWeight: 600 }}>
+          Month by month
+        </Typography>
+        {onSchedule && (
+          <Button variant="text" onClick={onSchedule} startIcon={<EditIcon size={16} />} sx={{ minHeight: 44, my: -1, mr: -1 }}>
+            Schedule
+          </Button>
+        )}
+      </Box>
       {/* A goal can run five years: scroll rather than push the entries off the screen */}
       <Box component="ul" tabIndex={months.length > 8 ? 0 : undefined} sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 1.25, maxHeight: 248, overflowY: 'auto' }}>
         {rows.map(({ month, coming, planned, progress }) => {

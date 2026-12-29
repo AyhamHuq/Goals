@@ -5,7 +5,7 @@ import { PersonalDashboardResponse, Season } from '../../types';
 import { followsTheMoon, seasonBaseName, seasonDay } from '../../utils/seasons';
 import { CARD_SX, COLORS } from '../../theme/tokens';
 import { isActive } from '../../utils/goalStatus';
-import { paceStatus } from '../../utils/pace';
+import { isResting, paceStatus } from '../../utils/pace';
 import { monthStats as monthAverage } from '../../utils/goalMonth';
 import { Figure, Pill } from '../shared/ui';
 import { CalendarIcon, FlameIcon, GiftIcon, MoonIcon } from '../shell/icons';
@@ -20,7 +20,8 @@ function challengeText(challenge: NonNullable<PersonalDashboardResponse['active_
 /** On pace counts the running goals; the month's average also takes those that ended in it. */
 function monthStats(data: PersonalDashboardResponse) {
   const goals = data.goals.filter(isActive);
-  const onCount = goals.filter((g) => paceStatus(g, data.selected_day) === 'on').length;
+  // A goal resting today is not behind, so it counts with those on pace
+  const onCount = goals.filter((g) => isResting(g, data.selected_day) || paceStatus(g, data.selected_day) === 'on').length;
   const { avg } = monthAverage([...goals, ...data.ended.filter(isActive)]);
   return { onCount, total: goals.length, avg, monthPct: (data.days_elapsed / data.days_in_month) * 100 };
 }

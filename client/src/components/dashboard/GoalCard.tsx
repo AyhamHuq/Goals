@@ -1,10 +1,13 @@
 import React from 'react';
 import { Box, ButtonBase, Card, Typography } from '@mui/material';
+import { format, parseISO } from 'date-fns';
 import { GoalWithProgress } from '../../types';
 import { COLORS, EYEBROW_SX, FONTS, REJECTED, WAITING } from '../../theme/tokens';
 import { fmtValue, getMonthlyLabel } from '../../utils/frequency';
 import { decisionAttribution, reviewSubject, statusEyebrow } from '../../utils/goalStatus';
-import { goalFigures, paceColor, paceDeltaText, paceTickPct, todayLoggedText } from '../../utils/pace';
+import {
+  currentPart, goalFigures, isResting, nextDayText, paceColor, paceDeltaText, paceTickPct, partPct, todayLoggedText,
+} from '../../utils/pace';
 import { monthShareText } from '../../utils/goalMonth';
 import { dayOfGoal, goalLength, isMonthGoal } from '../../utils/goalPlan';
 import { seasonBaseName } from '../../utils/seasons';
@@ -68,10 +71,11 @@ function StripedTrack() {
   );
 }
 
-/** "182" and "/ 300 pages" (or "/ ~900 min" for daily and weekly goals). */
-function valueParts(goal: GoalWithProgress): { value: string; target: string } {
+/** "182" and "/ 300 pages" (or "/ ~900 min" for daily and weekly goals). A reading heads for its part's end. */
+function valueParts(goal: GoalWithProgress, day: string): { value: string; target: string } {
   if (goal.goal_type === 'measurement') {
-    return { value: fmtValue(goal.current_value), target: `/ ${fmtValue(goal.target_value)} ${goal.unit}` };
+    const target = currentPart(goal, day)?.to ?? goal.target_value;
+    return { value: fmtValue(goal.current_value), target: `/ ${fmtValue(target)} ${goal.unit}` };
   }
   const m = goalFigures(goal);
   return {
@@ -80,12 +84,29 @@ function valueParts(goal: GoalWithProgress): { value: string; target: string } {
   };
 }
 
-/** "Quran", plus the season, or for a longer goal where in it the day is: "Quran · day 41 of 90". */
+const PARTS = ['First', 'Second', 'Third', 'Last'];
+
+/** "First part, day 41 of 90", for a goal that changes direction. */
+function partText(goal: GoalWithProgress, day: string): string | null {
+  const part = currentPart(goal, day);
+  if (!part) return null;
+  const span = { start_date: part.from_date, end_date: part.until };
+  const name = part.index === part.count - 1 ? 'Last' : PARTS[part.index];
+  return `${name} part, day ${dayOfGoal(span, day)} of ${goalLength(span)}`;
+}
+
+/**
+ * "Quran", plus until when the part a goal is in runs ("Weight · until Mar 31"), the season, or for a
+ * longer goal where in it the day is: "Quran · day 41 of 90".
+ */
 function eyebrow(goal: GoalWithProgress, day: string): string {
-  if (!goal.season && isMonthGoal(goal)) return goal.category?.name ?? '';
-  const where = goal.season
-    ? seasonBaseName(goal.season.name)
-    : `day ${dayOfGoal(goal, day)} of ${goalLength(goal)}`;
+  const part = currentPart(goal, day);
+  if (isMonthGoal(goal) && !part && !goal.season) return goal.category?.name ?? '';
+  const where = part
+    ? `until ${format(parseISO(part.until), 'MMM d')}`
+    : goal.season
+      ? seasonBaseName(goal.season.name)
+      : `day ${dayOfGoal(goal, day)} of ${goalLength(goal)}`;
   return goal.category ? `${goal.category.name} · ${where}` : where[0].toUpperCase() + where.slice(1);
 }
 
@@ -102,11 +123,20 @@ function ActiveGoalCard({
   const color = paceColor(goal, day);
   const tick = paceTickPct(goal, day);
   const delta = paceDeltaText(goal, day, { short: desktop });
+  const resting = isResting(goal, day);
+  const part = currentPart(goal, day);
+  const pct = part ? partPct(part, goal.current_value) : goal.percentage;
   // A season goal says where in the season the day is
-  const share = goal.season ? `Day ${dayOfGoal(goal, day)} of ${goalLength(goal)}` : monthShareText(goal, day);
+  const where = goal.season ? `Day ${dayOfGoal(goal, day)} of ${goalLength(goal)}` : monthShareText(goal, day);
+  const share = resting ? nextDayText(goal, day) : (partText(goal, day) ?? where);
+  const restPill = (
+    <Pill bg={COLORS.track} fg={COLORS.muted} sx={{ height: 28, alignSelf: 'flex-start' }}>
+      Rest day
+    </Pill>
+  );
   const above = eyebrow(goal, day);
   const title = goal.title || getMonthlyLabel(goal);
-  const { value, target } = valueParts(goal);
+  const { value, target } = valueParts(goal, day);
 
   const heading = (
     <ButtonBase
@@ -171,8 +201,9 @@ function ActiveGoalCard({
           </Box>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.75 }}>
             <Box sx={{ flex: 1 }}>
-              <PaceBar pct={goal.percentage} color={color} tickPct={tick} />
+              <PaceBar pct={pct} color={color} tickPct={tick} />
             </Box>
+            {resting && restPill}
             {delta && (
               <Typography component="span" sx={{ fontSize: 13, fontWeight: 600, color, minWidth: 128, textAlign: 'right', whiteSpace: 'nowrap' }}>
                 {delta}
@@ -191,9 +222,10 @@ function ActiveGoalCard({
             {heading}
             {figure}
           </Box>
-          <PaceBar pct={goal.percentage} color={color} tickPct={tick} />
+          <PaceBar pct={pct} color={color} tickPct={tick} />
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+              {resting && restPill}
               {delta && (
                 <Typography component="span" sx={{ fontSize: 13, fontWeight: 600, color }}>
                   {delta}

@@ -328,3 +328,36 @@ describe('GoalCard on a season', () => {
     expect(screen.getByText('Day 3 of 29')).toBeInTheDocument();
   });
 });
+
+describe('GoalCard with a schedule', () => {
+  const schedule = { front_load: 0, weekdays: [1, 4], month_amounts: null, days_off: [], phases: [] };
+
+  it('says it is a rest day, when the next one is, and still logs', () => {
+    // Mondays and Thursdays; 2026-11-18 is a Wednesday
+    renderCard(makeGoal({ schedule, expected_value: 3, on_track: false }), { day: '2026-11-18' });
+    expect(screen.getByText('Rest day')).toBeInTheDocument();
+    expect(screen.getByText('Next: Thursday')).toBeInTheDocument();
+    expect(screen.queryByText(/behind/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /log/i })).toBeEnabled();
+  });
+
+  it('heads for the end of the part a goal that changes direction is in', () => {
+    const goal = makeGoal({
+      start_date: '2027-01-01',
+      end_date: '2027-07-31',
+      category: { id: 'c1', name: 'Weight', units: [] },
+      goal_type: 'measurement',
+      unit: 'lbs',
+      start_value: 158,
+      target_value: 160,
+      current_value: 154.1,
+      expected_value: 154.4,
+      on_track: true,
+      schedule: { ...schedule, weekdays: null, phases: [{ until: '2027-03-31', reading: 150 }] },
+    });
+    renderCard(goal, { day: '2027-02-10' });
+    expect(screen.getByText('Weight · until Mar 31')).toBeInTheDocument();
+    expect(screen.getByText('/ 150 lbs')).toBeInTheDocument();
+    expect(screen.getByText('First part, day 41 of 90')).toBeInTheDocument();
+  });
+});

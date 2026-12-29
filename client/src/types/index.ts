@@ -98,6 +98,13 @@ export interface Season {
   end_date: string;
 }
 
+/** A season as the API lists it, with who uses it (active goals only). */
+export interface SeasonSummary extends Season {
+  goal_count: number;
+  /** The first five people with a goal on it */
+  people: { id: string; display_name: string; avatar_color: string }[];
+}
+
 export interface Goal {
   id: string;
   user_id: string;
@@ -238,10 +245,12 @@ export interface GroupCompareMember {
 export interface GroupCompareResponse {
   /** Approved units, main first; to_base null = no rate yet */
   category: { id: string; name: string; units: CategoryUnit[] };
-  period_key: string;
-  /** YYYY-MM-01 */
+  /** The month compared; null over a season */
+  period_key: string | null;
+  season: Pick<Season, 'id' | 'name'> | null;
+  /** The first day of the month or season */
   start_date: string;
-  /** Inclusive: the viewed day clamped to the month */
+  /** Inclusive: the viewed day clamped to the month or season */
   end_date: string;
   days: number;
   /** People with at least one convertible goal; total desc, then sort_order */

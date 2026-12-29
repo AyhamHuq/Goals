@@ -23,12 +23,18 @@ export async function getGroupDashboard(
   return res.data;
 }
 
+/** What the race is over: a YYYY-MM month, or a season. */
+export type CompareOver = string | { seasonId: string };
+
 export async function getGroupCompare(
   categoryId: string,
-  periodKey: string,
+  over: CompareOver,
   selectedDay?: string,
 ): Promise<GroupCompareResponse> {
-  const params: Record<string, string> = { category_id: categoryId, period_key: periodKey };
+  const params: Record<string, string> = {
+    category_id: categoryId,
+    ...(typeof over === 'string' ? { period_key: over } : { season_id: over.seasonId }),
+  };
   if (selectedDay) params.reference_date = selectedDay;
   const res = await apiClient.get<GroupCompareResponse>('/dashboard/group/compare', { params });
   return res.data;

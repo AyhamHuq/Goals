@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { getPersonalDashboard, getGroupDashboard, getGroupCompare } from '../api/dashboard';
+import { getPersonalDashboard, getGroupDashboard, getGroupCompare, type CompareOver } from '../api/dashboard';
 
 /**
  * How often a dashboard with a goal waiting for an admin looks again. The decision is made on
@@ -17,8 +17,11 @@ export function usePersonalDashboard(
     queryKey: ['dashboard', 'personal', userId, periodKey, selectedDay],
     queryFn: () => getPersonalDashboard(userId!, periodKey, selectedDay),
     enabled: !!userId,
+    // A goal that starts later can be the one waiting
     refetchInterval: (query) =>
-      query.state.data?.goals.some((g) => g.status === 'pending') ? PENDING_POLL_MS : false,
+      [...(query.state.data?.goals ?? []), ...(query.state.data?.upcoming ?? [])].some((g) => g.status === 'pending')
+        ? PENDING_POLL_MS
+        : false,
   });
 }
 
@@ -38,12 +41,12 @@ export function useGroupDashboard(
 export function useGroupCompare(
   groupId: string | undefined,
   categoryId: string | undefined,
-  periodKey: string,
+  over: CompareOver | undefined,
   selectedDay?: string,
 ) {
   return useQuery({
-    queryKey: ['dashboard', 'compare', groupId, categoryId, periodKey, selectedDay],
-    queryFn: () => getGroupCompare(categoryId!, periodKey, selectedDay),
-    enabled: !!groupId && !!categoryId,
+    queryKey: ['dashboard', 'compare', groupId, categoryId, over, selectedDay],
+    queryFn: () => getGroupCompare(categoryId!, over!, selectedDay),
+    enabled: !!groupId && !!categoryId && !!over,
   });
 }

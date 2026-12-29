@@ -15,6 +15,7 @@ import ManageTabs from './ManageTabs';
 import MembersReadOnly from './MembersReadOnly';
 import PeopleSection from './people/PeopleSection';
 import RemindersSection from './reminders/RemindersSection';
+import SeasonsSection from './seasons/SeasonsSection';
 import { isSectionKey, sectionDef, sectionPath, type SectionKey } from './sections';
 import TypesSection from './types/TypesSection';
 
@@ -22,6 +23,7 @@ const SECTION_COMPONENTS: Record<SectionKey, React.ComponentType> = {
   insights: InsightsSection,
   people: PeopleSection,
   types: TypesSection,
+  seasons: SeasonsSection,
   challenges: ChallengesSection,
   reminders: RemindersSection,
   export: ExportSection,

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { Box, ButtonBase, Typography } from '@mui/material';
 import type { FrequencyType } from '../../types';
 import { COLORS, FONTS, WAITING } from '../../theme/tokens';
@@ -73,11 +73,17 @@ interface GoalDetailsFieldsProps {
   type: SelectedType;
   form: DetailsState;
   onChange: (patch: Partial<DetailsState>) => void;
-  /** Phones show a Change button on the type row; the desktop dialog has the type list beside it */
-  onChangeType?: () => void;
-  monthName: string;
-  /** "Nov 30": the last day of the goal's month */
+  onChangeType: () => void;
+  /** The "When" choices */
+  when: React.ReactNode;
+  /** The label of a total target: "Target for November", "Target by Mar 31" */
+  totalLabel: string;
+  /** "Nov 30": the goal's last day */
   endLabel: string;
+  /** What to know about this target: pace, another goal of the type, entries left outside */
+  notes: React.ReactNode;
+  /** The name is asked here for a plain month goal, and on the review step otherwise */
+  showName: boolean;
   /** Whether "+ New unit" is offered (not for proposed types, nor when editing) */
   canAddUnit: boolean;
   errors: DetailsErrors;
@@ -85,19 +91,23 @@ interface GoalDetailsFieldsProps {
   approvalText: string | null;
 }
 
-/** The "Goal details" fields: name, how often, target, unit (or a new unit) and the approval notice. */
+/** "How much, and by when": the type, when, how often, target, unit (or a new unit) and name. */
 export default function GoalDetailsFields({
   desktop,
   type,
   form,
   onChange,
   onChangeType,
-  monthName,
+  when,
+  totalLabel,
   endLabel,
+  notes,
+  showName,
   canAddUnit,
   errors,
   approvalText,
 }: GoalDetailsFieldsProps) {
+  const targetId = useId();
   const isMeasurement = type.goal_type === 'measurement';
   const chosen = form.unit || mainUnitOf(type.units)?.name || '';
   const reference = referenceUnit(type, form);
@@ -110,11 +120,11 @@ export default function GoalDetailsFields({
       ? 'Target per day'
       : form.frequency === 'weekly'
         ? 'Target per week'
-        : `Target for ${monthName}`;
+        : totalLabel;
   const figureHeight = desktop ? 46 : 56;
   const figureSx = desktop ? { fontSize: 20 } : undefined;
 
-  const typeRow = !desktop && (
+  const typeRow = (
     <Box
       sx={{
         display: 'flex',
@@ -141,22 +151,20 @@ export default function GoalDetailsFields({
           </Typography>
         )}
       </Box>
-      {onChangeType && (
-        <ButtonBase
-          onClick={onChangeType}
-          sx={{
-            height: 40,
-            px: 1.5,
-            borderRadius: '20px',
-            fontSize: 14,
-            fontWeight: 600,
-            fontFamily: FONTS.body,
-            '&.Mui-focusVisible': { outline: `2px solid ${COLORS.ink}` },
-          }}
-        >
-          Change
-        </ButtonBase>
-      )}
+      <ButtonBase
+        onClick={onChangeType}
+        sx={{
+          height: 44,
+          px: 1.5,
+          borderRadius: '22px',
+          fontSize: 14,
+          fontWeight: 600,
+          fontFamily: FONTS.body,
+          '&.Mui-focusVisible': { outline: `2px solid ${COLORS.ink}` },
+        }}
+      >
+        Change
+      </ButtonBase>
     </Box>
   );
 
@@ -241,20 +249,41 @@ export default function GoalDetailsFields({
   );
 
   const targetField = (
-    <Field
-      label={targetLabel}
-      error={errors.target}
-      sx={desktop ? { flex: '1 1 160px' } : undefined}
-    >
-      <TextInput
-        figure
-        height={figureHeight}
-        inputMode="decimal"
-        value={form.target}
-        onChange={(e) => onChange({ target: e.target.value })}
-        sx={figureSx}
-      />
-    </Field>
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: '6px', minWidth: 0 }}>
+      <Box component="label" htmlFor={targetId} sx={{ fontSize: 13, fontWeight: 600 }}>
+        {targetLabel}
+      </Box>
+      <Box sx={{ position: 'relative', display: 'flex' }}>
+        <TextInput
+          id={targetId}
+          figure
+          height={figureHeight}
+          inputMode="decimal"
+          value={form.target}
+          onChange={(e) => onChange({ target: e.target.value })}
+          sx={[{ flex: 1, pr: '96px' }, ...(figureSx ? [figureSx] : [])]}
+        />
+        <Box
+          component="span"
+          aria-hidden="true"
+          sx={{
+            position: 'absolute',
+            right: 16,
+            top: 0,
+            bottom: 0,
+            display: 'flex',
+            alignItems: 'center',
+            fontSize: 15,
+            fontWeight: 500,
+            color: COLORS.muted,
+            pointerEvents: 'none',
+          }}
+        >
+          {form.addingUnit ? newName : chosen}
+        </Box>
+      </Box>
+      <FieldError>{errors.target}</FieldError>
+    </Box>
   );
 
   return (
@@ -265,14 +294,7 @@ export default function GoalDetailsFields({
       sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}
     >
       {typeRow}
-
-      <Field label="Name your goal (optional)">
-        <TextInput
-          value={form.title}
-          onChange={(e) => onChange({ title: e.target.value })}
-          placeholder="e.g. Finish the book by month end"
-        />
-      </Field>
+      {when}
 
       {isMeasurement ? (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
@@ -305,30 +327,9 @@ export default function GoalDetailsFields({
             start toward the target.
             {directionHint(form.start, form.target)}
           </Hint>
+          {notes}
           {unitChips}
         </Box>
-      ) : desktop ? (
-        <>
-          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2, alignItems: 'flex-start' }}>
-            <Box
-              component="fieldset"
-              sx={{ flex: '1 1 220px', border: 'none', m: 0, p: 0, minWidth: 0 }}
-            >
-              <Box component="legend" sx={{ fontSize: 13, fontWeight: 600, p: 0, mb: 1 }}>
-                How often
-              </Box>
-              <SegmentedControl
-                ariaLabel="How often"
-                fullWidth
-                value={form.frequency}
-                onChange={(frequency) => onChange({ frequency })}
-                options={FREQUENCY_OPTIONS}
-              />
-            </Box>
-            {targetField}
-          </Box>
-          {unitChips}
-        </>
       ) : (
         <>
           <Box component="fieldset" sx={{ border: 'none', m: 0, p: 0, minWidth: 0 }}>
@@ -345,12 +346,23 @@ export default function GoalDetailsFields({
           </Box>
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
             {targetField}
+            {notes}
             {unitChips}
           </Box>
         </>
       )}
 
       {newUnit}
+
+      {showName && (
+        <Field label="Name your goal (optional)">
+          <TextInput
+            value={form.title}
+            onChange={(e) => onChange({ title: e.target.value })}
+            placeholder="e.g. Finish the book by month end"
+          />
+        </Field>
+      )}
 
       {approvalText && (
         <ApprovalNotice>

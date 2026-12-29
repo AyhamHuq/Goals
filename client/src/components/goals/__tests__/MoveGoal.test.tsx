@@ -21,6 +21,8 @@ vi.mock('../../../api/goals', () => ({
   updateGoal: (...a: unknown[]) => updateGoal(...a),
   deleteGoal: (...a: unknown[]) => deleteGoal(...a),
   createGoal: vi.fn(),
+  getGoals: () => Promise.resolve([]),
+  getRecentPace: () => Promise.resolve({ days: 28, per_day: null, unit: 'pages' }),
 }));
 
 import { MoveGoalPanel, MoveSuggestionCard } from '../MoveGoal';
@@ -43,6 +45,11 @@ function rejectedGoal(
     user_id: 'u1',
     category_id: 'c-read',
     period_key: '2026-11',
+    start_date: '2026-11-01',
+    end_date: '2026-11-30',
+    schedule: null,
+    season: null,
+    month: null,
     title: 'Read 4 books',
     category: { id: 'c-read', name: 'Reading', units: reading.units },
     target_value: 4,
@@ -109,7 +116,7 @@ describe('MoveSuggestionCard (phone)', () => {
     renderWith(<MoveSuggestionCard goal={rejectedGoal()} />);
     await screen.findByText('Reading · pages');
     await userEvent.click(await screen.findByRole('button', { name: 'Another type…' }));
-    expect(await screen.findByRole('heading', { name: 'What kind of goal?' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'What are you working toward?' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Propose a type/ })).not.toBeInTheDocument();
   });
 
@@ -162,7 +169,7 @@ describe('MoveGoalPanel (desktop)', () => {
     renderWith(<MoveGoalPanel goal={rejectedGoal()} />);
     await userEvent.click(await screen.findByRole('radio', { name: 'Another type…' }));
     await userEvent.click(screen.getByRole('button', { name: 'Move and keep goal' }));
-    expect(await screen.findByRole('heading', { name: 'What kind of goal?' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'What are you working toward?' })).toBeInTheDocument();
   });
 
   it('deletes the goal after confirming', async () => {

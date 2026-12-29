@@ -41,6 +41,7 @@ export interface DetailsErrors {
   target?: string;
   start?: string;
   unit?: string;
+  dates?: string;
 }
 
 export const mainUnitOf = (units: readonly CategoryUnit[]): CategoryUnit | undefined =>

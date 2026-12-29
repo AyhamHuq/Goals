@@ -1,0 +1,396 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import axios from 'axios';
+import { format } from 'date-fns';
+import type { Category, Goal } from '../../../types';
+import { useCategories, useProposeGoalType, useProposeUnit } from '../../../hooks/useCategories';
+import { useCreateGoal, useGoalsInMonths, useRecentPace, useUpdateGoal } from '../../../hooks/useGoals';
+import { useProgress } from '../../../hooks/useProgress';
+import { useUserContext } from '../../../context/UserContext';
+import { parsePositive, toBaseFromReference } from '../../../utils/unitRates';
+import { useToast } from '../../Toast';
+import { DetailsErrors, DetailsState, SelectedType, effectiveUnit, referenceUnit } from '../goalFormState';
+import { TypeDraft, proposalPayload, unitToBase, validateDraft } from '../typeDraft';
+import { overlapNote, paceCheck, readingRate } from './checks';
+import { GoalDraft, WhenState, datesProblem, draftRange, draftToPayload, monthsIn, newDraft } from './draft';
+
+export interface WorkshopProps {
+  open: boolean;
+  onClose: () => void;
+  /** Editing this goal: approved types and units only, no proposals */
+  goal?: Goal;
+  userId: string;
+  /** The month being viewed: what "This month" means */
+  periodKey: string;
+  /** Moving a not-approved goal to this approved type (and unit): the target is asked for again */
+  moveTo?: { category_id: string; unit?: string };
+  /** Edit mode: open on the list of types */
+  startAtPick?: boolean;
+}
+
+/** The steps in order. Proposing a type happens inside "what". */
+export const STEPS = ['what', 'amount', 'review'] as const;
+export type Step = (typeof STEPS)[number];
+export type View = Step | 'propose';
+
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** The server's own message for a failed call (409 "name taken", 400 "unknown unit"), or a fallback. */
+function errorMessage(err: unknown, fallback: string): string {
+  if (axios.isAxiosError(err) && typeof err.response?.data?.error === 'string')
+    return err.response.data.error;
+  return fallback;
+}
+
+const toSelected = (c: Category): SelectedType => ({
+  id: c.id,
+  name: c.name,
+  icon: c.icon,
+  goal_type: c.goal_type,
+  units: c.units,
+  isNew: false,
+});
+
+const todayKey = () => format(new Date(), 'yyyy-MM-dd');
+
+const entryView = (goal: Goal | undefined, moveTo: unknown, startAtPick: boolean): View =>
+  !goal || startAtPick ? 'what' : moveTo ? 'amount' : 'review';
+
+/** The goal workshop's state: what is chosen so far, where the person is, and saving it. */
+export function useWorkshop({
+  open,
+  onClose,
+  goal,
+  userId,
+  periodKey,
+  moveTo,
+  startAtPick = false,
+}: WorkshopProps) {
+  const { selectedUser } = useUserContext();
+  const { showToast } = useToast();
+  const isAdmin = selectedUser?.role === 'admin';
+  const isEdit = !!goal;
+
+  const { data: categories = [], isLoading: categoriesLoading } = useCategories(selectedUser?.group_id);
+  const createGoal = useCreateGoal();
+  const updateGoal = useUpdateGoal();
+  const proposeType = useProposeGoalType();
+  const proposeUnit = useProposeUnit();
+
+  const [today, setToday] = useState(todayKey);
+  const [draft, setDraft] = useState<GoalDraft>(() => newDraft(today, goal));
+  const [view, setView] = useState<View>(() => entryView(goal, moveTo, startAtPick));
+  /** The furthest step reached, so the desktop rail can offer the way back to it */
+  const [reached, setReached] = useState(0);
+  const [errors, setErrors] = useState<DetailsErrors>({});
+  const [proposeError, setProposeError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  // What the server already accepted during this submit, so a retry after a failed goal save does
+  // not propose the same type or unit twice (that would answer 409)
+  const created = useRef<{ typeId?: string; unit?: string }>({});
+
+  // The heading of each new step takes focus, so keyboard and screen reader users follow along
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const shownView = useRef<View>(view);
+
+  useEffect(() => {
+    if (!open) return;
+    const now = todayKey();
+    const next = newDraft(now, goal);
+    if (goal && moveTo) {
+      next.selection = { kind: 'existing', id: moveTo.category_id };
+      next.details = { ...next.details, target: '', unit: moveTo.unit ?? '' };
+    }
+    const entry = entryView(goal, moveTo, startAtPick);
+    created.current = {};
+    shownView.current = entry;
+    setToday(now);
+    setDraft(next);
+    setView(entry);
+    setReached(goal ? STEPS.length - 1 : 0);
+    setErrors({});
+    setProposeError(null);
+    setSubmitError(null);
+    // Reset only when the dialog opens or is pointed at another goal; the goal object itself changes identity on every render of its parent
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, goal?.id, moveTo?.category_id, moveTo?.unit, startAtPick]);
+
+  const { selection, proposal, details } = draft;
+
+  const proposedType = useMemo<SelectedType | null>(() => {
+    if (!proposal.name.trim()) return null;
+    return {
+      id: null,
+      name: proposal.name.trim(),
+      icon: proposal.icon,
+      goal_type: proposal.goal_type,
+      units: proposal.units
+        .filter((u) => u.name.trim())
+        .map((u, i) => ({
+          id: u.key,
+          name: u.name.trim(),
+          to_base: unitToBase(u),
+          is_main: u.isMain,
+          sort_order: i,
+        })),
+      isNew: true,
+    };
+  }, [proposal]);
+
+  const approved =
+    selection.kind === 'existing' ? categories.find((c) => c.id === selection.id) : undefined;
+  const type: SelectedType | null =
+    selection.kind === 'proposed' ? proposedType : approved ? toSelected(approved) : null;
+  // Without a type (none picked, or the goal's was refused) there is only the list to choose from
+  const shown: View = view !== 'propose' && !type && !categoriesLoading ? 'what' : view;
+
+  useEffect(() => {
+    if (shownView.current === shown) return;
+    shownView.current = shown;
+    headingRef.current?.focus();
+  }, [shown]);
+
+  const goTo = (next: View) => {
+    setView(next);
+    if (next !== 'propose') setReached((r) => Math.max(r, STEPS.indexOf(next)));
+  };
+
+  const patchDetails = (patch: Partial<DetailsState>) =>
+    setDraft((d) => ({ ...d, details: { ...d.details, ...patch } }));
+  const patchWhen = (patch: Partial<WhenState>) => {
+    setDraft((d) => ({ ...d, when: { ...d.when, ...patch } }));
+    setErrors((e) => ({ ...e, dates: undefined }));
+  };
+  const setProposal = (next: TypeDraft) => setDraft((d) => ({ ...d, proposal: next }));
+
+  const pickType = (id: string) => {
+    setDraft((d) => ({
+      ...d,
+      selection: { kind: 'existing', id },
+      details: {
+        ...d.details,
+        unit: '',
+        addingUnit: false,
+        newUnitName: '',
+        newUnitRate: '',
+        newUnitRef: '',
+        start: '',
+      },
+    }));
+    setErrors({});
+    goTo('amount');
+  };
+
+  const pickProposed = () => {
+    setDraft((d) => ({ ...d, selection: { kind: 'proposed' }, details: { ...d.details, unit: '', addingUnit: false } }));
+    goTo('amount');
+  };
+
+  const continueFromPropose = () => {
+    const problem = validateDraft(proposal);
+    setProposeError(problem);
+    if (!problem) pickProposed();
+  };
+
+  // ── What the draft says ───────────────────────────────────────────────────
+  const range = draftRange(draft, periodKey);
+  const rangeProblem = draft.when.kind === 'month' ? undefined : datesProblem(range.start, range.end);
+  const measurement = type?.goal_type === 'measurement';
+  const unit = type ? effectiveUnit(type, details) : '';
+  const newUnitName = details.newUnitName.trim();
+  const newRate = parsePositive(details.newUnitRate);
+  const reference = type ? referenceUnit(type, details) : undefined;
+  const toBase = details.addingUnit
+    ? newRate !== null && reference?.to_base != null
+      ? toBaseFromReference(newRate, reference.to_base)
+      : null
+    : (type?.units.find((u) => sameName(u.name, unit))?.to_base ?? null);
+
+  const needsApproval = !isEdit && !isAdmin && !!type && (type.isNew || details.addingUnit);
+  let approvalText: string | null = null;
+  if (needsApproval && type) {
+    approvalText = type.isNew
+      ? `${type.name} is a new type, so an admin needs to approve it.`
+      : newUnitName
+        ? `The unit ${newUnitName} is new, so an admin needs to approve it.`
+        : "New units need an admin's approval.";
+  }
+
+  const onAmount = open && shown === 'amount';
+  const { data: average } = useRecentPace(onAmount && type?.id && !measurement ? type.id : undefined);
+  const goals = useGoalsInMonths(
+    userId,
+    onAmount && type?.id && !rangeProblem ? monthsIn(range.start, range.end) : [],
+  );
+  const target = parsePositive(details.target);
+  const check =
+    type && !measurement && !rangeProblem
+      ? paceCheck({ average, frequency: details.frequency, target, unit, toBase, ...range })
+      : null;
+  const rate =
+    measurement && !rangeProblem
+      ? readingRate({ from: parsePositive(details.start), to: target, unit, ...range })
+      : null;
+  const overlap =
+    type?.id && !rangeProblem
+      ? overlapNote({ goals, categoryId: type.id, typeName: type.name, today, excludeId: goal?.id, ...range })
+      : null;
+
+  // Entries stay with a goal whose dates move away from them
+  const datesChanged = !!goal && !rangeProblem && (range.start > goal.start_date || range.end < goal.end_date);
+  const { data: entries = [] } = useProgress(open && datesChanged ? goal.id : undefined);
+  const outside = datesChanged
+    ? entries.filter((e) => {
+        const day = e.logged_for.slice(0, 10);
+        return day < range.start || day > range.end;
+      }).length
+    : 0;
+  const outsideNote =
+    outside === 0
+      ? null
+      : outside === 1
+        ? '1 entry falls outside these dates. It still counts toward this goal.'
+        : `${outside} entries fall outside these dates. They still count toward this goal.`;
+
+  // ── Saving ────────────────────────────────────────────────────────────────
+  const validate = (): boolean => {
+    if (!type) return false;
+    const next: DetailsErrors = {};
+    if (target === null) next.target = 'Enter a number above zero.';
+    if (measurement && parsePositive(details.start) === null) next.start = 'Enter your current reading.';
+    if (rangeProblem) next.dates = rangeProblem;
+    if (details.addingUnit) {
+      if (!newUnitName) next.unit = 'Name the new unit.';
+      else if (type.units.some((u) => sameName(u.name, newUnitName)))
+        next.unit = `${newUnitName} is already a unit of ${type.name}.`;
+      else if (newRate === null || reference?.to_base == null)
+        next.unit = 'Say how the new unit compares to an existing one.';
+    } else if (!unit) {
+      next.unit = 'Choose a unit.';
+    }
+    setErrors(next);
+    return Object.keys(next).length === 0;
+  };
+
+  const submit = async () => {
+    if (!type) return;
+    if (!validate()) {
+      goTo('amount');
+      return;
+    }
+    setSubmitError(null);
+    setSubmitting(true);
+    try {
+      let categoryId = type.id;
+      if (type.isNew) {
+        if (!created.current.typeId) {
+          const res = await proposeType.mutateAsync(proposalPayload(proposal));
+          created.current.typeId = res.category.id;
+        }
+        categoryId = created.current.typeId;
+      } else if (details.addingUnit && created.current.unit !== unit) {
+        await proposeUnit.mutateAsync({
+          categoryId: type.id as string,
+          name: unit,
+          to_base: toBaseFromReference(newRate as number, reference?.to_base as number),
+        });
+        created.current.unit = unit;
+      }
+
+      const payload = draftToPayload(draft, {
+        userId,
+        categoryId: categoryId as string,
+        unit,
+        goalType: type.goal_type,
+        periodKey,
+        editing: goal,
+      });
+      if (goal) {
+        await updateGoal.mutateAsync({ id: goal.id, data: payload });
+        showToast({ message: 'Goal updated!', severity: 'success' });
+      } else {
+        await createGoal.mutateAsync(payload);
+        showToast({
+          message: needsApproval
+            ? 'Goal created. It will wait for an admin to approve it.'
+            : 'Goal created!',
+          severity: 'success',
+        });
+      }
+      onClose();
+    } catch (err) {
+      setSubmitError(errorMessage(err, 'Failed to save goal. Please try again.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // ── Moving between steps ──────────────────────────────────────────────────
+  const entry = entryView(goal, moveTo, startAtPick);
+  // Back closes the workshop on the step it opened on, and when there is no type to go on with
+  const backCloses = shown !== 'propose' && (shown === entry || (shown === 'what' && !type));
+  const back = () => {
+    if (backCloses) onClose();
+    else if (shown === 'propose') goTo('what');
+    else if (shown === 'review') goTo('amount');
+    else if (shown === 'amount') goTo(entry === 'review' ? 'review' : 'what');
+    else goTo(entry);
+  };
+
+  const saveLabel = isEdit
+    ? 'Save changes'
+    : needsApproval
+      ? 'Create and send for approval'
+      : 'Create goal';
+  /** A plain month goal is saved from the amount step; anything longer is reviewed first */
+  const toReview = shown === 'amount' && draft.when.kind !== 'month';
+  const primary =
+    shown === 'propose'
+      ? { label: 'Continue to goal details', onClick: continueFromPropose }
+      : shown === 'what'
+        ? null
+        : toReview
+          ? {
+              label: 'Next: check your plan',
+              onClick: () => {
+                if (validate()) goTo('review');
+              },
+            }
+          : { label: saveLabel, onClick: () => void submit() };
+
+  return {
+    isEdit,
+    isAdmin,
+    today,
+    draft,
+    view: shown,
+    reached,
+    categories,
+    categoriesLoading,
+    type,
+    proposedType,
+    errors,
+    proposeError,
+    submitError,
+    submitting,
+    approvalText,
+    range,
+    unit,
+    check,
+    rate,
+    overlap,
+    outsideNote,
+    headingRef,
+    primary,
+    backCloses,
+    back,
+    goTo,
+    pickType,
+    pickProposed,
+    patchDetails,
+    patchWhen,
+    setProposal,
+  };
+}
+
+export type Workshop = ReturnType<typeof useWorkshop>;

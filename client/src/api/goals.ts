@@ -4,7 +4,11 @@ import { Goal, FrequencyType, GoalType } from '../types';
 export interface CreateGoalInput {
   user_id: string;
   category_id?: string | null;
-  period_key: string;
+  /** The goal's month; leave out when sending dates */
+  period_key?: string;
+  /** YYYY-MM-DD, both inclusive */
+  start_date?: string;
+  end_date?: string;
   title: string;
   target_value: number;
   unit: string;
@@ -16,6 +20,18 @@ export interface CreateGoalInput {
 
 export async function getGoals(userId: string, periodKey: string): Promise<Goal[]> {
   const res = await apiClient.get<Goal[]>('/goals', { params: { user_id: userId, period_key: periodKey } });
+  return res.data;
+}
+
+/** My daily average in a goal type over the last `days` days, in the type's main unit. */
+export interface RecentPace {
+  days: number;
+  per_day: number | null;
+  unit: string;
+}
+
+export async function getRecentPace(categoryId: string): Promise<RecentPace> {
+  const res = await apiClient.get<RecentPace>('/goals/recent-pace', { params: { category_id: categoryId } });
   return res.data;
 }
 

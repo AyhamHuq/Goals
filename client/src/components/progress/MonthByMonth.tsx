@@ -5,6 +5,7 @@ import { GoalWithProgress } from '../../types';
 import { COLORS } from '../../theme/tokens';
 import { monthProgress, monthShare } from '../../utils/goalPlan';
 import { goalMonths } from '../../utils/goalMonth';
+import { paceColor } from '../../utils/pace';
 
 interface MonthByMonthProps {
   goal: GoalWithProgress;
@@ -22,7 +23,6 @@ interface MonthByMonthProps {
 export default function MonthByMonth({ goal, entries, day, show, showPlanned, unit }: MonthByMonthProps) {
   const isMeasurement = goal.goal_type === 'measurement';
   const months = goalMonths(goal);
-  const thisYear = String(new Date().getFullYear());
   const sorted = [...entries]
     .filter((e) => e.logged_for.slice(0, 10) <= day)
     .sort((a, b) => a.logged_for.localeCompare(b.logged_for) || (a.created_at ?? '').localeCompare(b.created_at ?? ''));
@@ -53,7 +53,8 @@ export default function MonthByMonth({ goal, entries, day, show, showPlanned, un
         {rows.map(({ month, coming, planned, progress }) => {
           const pct = progress?.percentage ?? 0;
           const past = month < day.slice(0, 7);
-          const color = !past || pct >= 100 ? COLORS.pace.on : pct >= 50 ? COLORS.pace.close : COLORS.pace.behind;
+          // A month still running is judged by the goal's pace, not by how much of the month is left
+          const color = !past ? paceColor(goal, day) : pct >= 100 ? COLORS.pace.on : pct >= 50 ? COLORS.pace.close : COLORS.pace.behind;
           const date = parseISO(`${month}-01`);
           let text = planned === null ? '' : planText(planned);
           if (!coming && progress && planned !== null) {
@@ -62,7 +63,7 @@ export default function MonthByMonth({ goal, entries, day, show, showPlanned, un
           return (
             <Box component="li" key={month} sx={{ display: 'flex', alignItems: 'center', gap: 1.5, fontSize: 14 }}>
               <Box component="span" sx={{ width: 76, flexShrink: 0, fontWeight: 600 }}>
-                {format(date, month.startsWith(thisYear) ? 'MMMM' : 'MMM yyyy')}
+                {format(date, months.length <= 12 ? 'MMMM' : 'MMM yyyy')}
               </Box>
               <Box component="span" aria-hidden="true" sx={{ flex: 1, height: 6, borderRadius: 3, bgcolor: COLORS.track, overflow: 'hidden' }}>
                 <Box component="span" sx={{ display: 'block', width: `${Math.min(100, pct)}%`, height: '100%', bgcolor: color }} />

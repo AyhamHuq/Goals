@@ -58,9 +58,10 @@ export function useWelcomeBack(c: TodayContext) {
 
 /**
  * New month: day 1 to 7, the month has no one-month goals for the member yet, last month had
- * some, and it was not dismissed for this month. Longer and season goals play no part. Once it has shown it stays until it is dismissed or done, so
- * adding a first goal from the screen does not make the rest of the carry-over disappear (goals
- * of a type that already has one this month are left out of the list).
+ * some, and it was not dismissed for this month. Longer and season goals play no part. Once it
+ * has shown it stays until it is dismissed or done, so adding a first goal from the screen does
+ * not make the rest of the carry-over disappear (goals of a type that already has one this month
+ * are left out of the list).
  */
 export function useNewMonth(c: TodayContext) {
   const periodKey = c.day.slice(0, 7);

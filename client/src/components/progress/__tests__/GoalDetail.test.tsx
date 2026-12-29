@@ -283,7 +283,7 @@ describe('GoalDetail for a longer goal', () => {
 
   it('shows the dates and plan, and no log button, before it starts', () => {
     renderDetail({ goal: long({ start_date: '2026-12-01', end_date: '2027-01-31', current_value: 0, expected_value: 14 }) });
-    expect(screen.getByText('Quran · December 1 to January 31, 2027')).toBeInTheDocument();
+    expect(screen.getByText('Quran · December 1 to January 31')).toBeInTheDocument();
     expect(screen.getByText('Starts in 14 days')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Log / })).not.toBeInTheDocument();
     expect(screen.queryByText(/ahead|behind/)).not.toBeInTheDocument();

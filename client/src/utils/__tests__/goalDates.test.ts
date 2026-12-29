@@ -19,11 +19,13 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('goal date wording', () => {
-  it('adds the year only when it is not the current one', () => {
+  it('adds the year only when it would not be clear', () => {
     expect(formatShortDate('2027-03-31')).toBe('Mar 31');
     expect(formatShortDate('2028-03-31')).toBe('Mar 31, 2028');
     expect(formatLongDate('2027-01-31')).toBe('January 31');
-    expect(formatLongDate('2026-12-31')).toBe('December 31, 2026');
+    expect(formatLongDate('2026-12-31')).toBe('December 31');
+    expect(formatLongDate('2028-02-09')).toBe('February 9');
+    expect(formatLongDate('2026-07-31')).toBe('July 31, 2026');
   });
 });
 

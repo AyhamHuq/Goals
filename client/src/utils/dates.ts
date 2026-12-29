@@ -1,4 +1,4 @@
-import { format, parse, isToday, isYesterday, getDaysInMonth, parseISO, differenceInDays, isSameDay } from 'date-fns';
+import { format, parse, isToday, isYesterday, getDaysInMonth, parseISO, differenceInCalendarDays, differenceInDays, isSameDay } from 'date-fns';
 
 export function periodKeyToLabel(periodKey: string): string {
   const date = parse(periodKey, 'yyyy-MM', new Date());
@@ -49,13 +49,17 @@ export function formatLoggedFor(date: string): string {
   return format(d, 'MMM d');
 }
 
+/** Leaves the year out while it is clear: any day this year, the last half year, the next year. */
 const withYear = (dayKey: string, pattern: string) => {
   const d = parseDayKey(dayKey);
-  return format(d, d.getFullYear() === new Date().getFullYear() ? pattern : `${pattern}, yyyy`);
+  const today = new Date();
+  const away = differenceInCalendarDays(d, today);
+  const clear = d.getFullYear() === today.getFullYear() || (away > -183 && away < 365);
+  return format(d, clear ? pattern : `${pattern}, yyyy`);
 };
 
-/** 'Mar 31', with the year when it is not this one. */
+/** 'Mar 31', with the year when it would not be clear. */
 export const formatShortDate = (dayKey: string) => withYear(dayKey, 'MMM d');
 
-/** 'March 31', with the year when it is not this one. */
+/** 'March 31', with the year when it would not be clear. */
 export const formatLongDate = (dayKey: string) => withYear(dayKey, 'MMMM d');

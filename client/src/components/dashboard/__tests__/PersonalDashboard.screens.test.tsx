@@ -207,7 +207,7 @@ describe('Today with goals that are not running', () => {
     renderToday();
     const coming = screen.getByRole('region', { name: 'Coming up' });
     expect(within(coming).getByText('Cycle 200 miles')).toBeInTheDocument();
-    expect(within(coming).getByText('January 5, 2027 to February 28, 2027')).toBeInTheDocument();
+    expect(within(coming).getByText('January 5 to February 28')).toBeInTheDocument();
     expect(within(coming).getByText('In 19 days')).toBeInTheDocument();
 
     const ended = screen.getByRole('region', { name: 'Ended this month' });

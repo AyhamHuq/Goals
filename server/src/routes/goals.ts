@@ -11,7 +11,11 @@ import {
   monthBounds,
   oneMonthGoalSql,
   overlapsSql,
+  planGoalOf,
 } from '../services/goalDates';
+import type { PlanRow } from '../services/goalDates';
+import { carriedSchedule } from '../services/goalSchedule';
+import { acceptSchedule, refitSchedule, scheduleSchema } from '../services/scheduleRules';
 import { resolveGoalType } from '../services/goalTypeService';
 import { appToday } from '../services/appClock';
 import { getRecentPace } from '../services/recentPaceService';
@@ -50,6 +54,7 @@ const createGoalSchema = z
     unit: z.string().min(1).max(50),
     frequency_type: z.enum(['total', 'daily', 'weekly']),
     start_value: z.number().positive().optional(),
+    schedule: scheduleSchema.optional(),
   })
   .superRefine((goal, ctx) => {
     const fail = (message: string) => ctx.addIssue({ code: 'custom', message });
@@ -73,6 +78,8 @@ const updateGoalSchema = z.object({
   end_date: goalDay.optional(),
   /** A season sets the dates; null takes the goal off its season and keeps them */
   season_id: z.guid().nullable().optional(),
+  /** How the work is spread over the dates; null = steady */
+  schedule: scheduleSchema.optional(),
 });
 
 const copyGoalsSchema = z.object({
@@ -90,6 +97,15 @@ const carryOverSchema = z.object({
       message: 'A goal can only be carried over once',
     }),
 });
+
+/** A stored goal as PUT reads it. */
+interface CurrentGoal extends PlanRow {
+  category_id: string | null;
+  unit: string;
+}
+
+/** The columns a schedule has to fit. */
+const PLAN_FIELDS = ['start_date', 'end_date', 'target_value', 'frequency_type', 'goal_type', 'start_value'] as const;
 
 const START_VALUE_REQUIRED = 'start_value is required for measurement goals';
 
@@ -174,8 +190,8 @@ router.post(
 
       for (const goal of goals) {
         await pool.query(
-          `INSERT INTO goals (user_id, category_id, period_key, title, target_value, unit, frequency_type, goal_type, start_value)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          `INSERT INTO goals (user_id, category_id, period_key, title, target_value, unit, frequency_type, goal_type, start_value, schedule)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
           [
             me.id,
             goal.category_id,
@@ -186,6 +202,7 @@ router.post(
             goal.frequency_type,
             goal.goal_type,
             goal.start_value,
+            carriedSchedule(goal.schedule),
           ],
         );
         copied++;
@@ -238,7 +255,7 @@ router.post(
 
         const { rows: sources } = await client.query(
           `SELECT g.id, g.category_id, g.title, g.unit, g.frequency_type, g.start_value, g.target_value,
-                  c.name AS category_name, c.goal_type AS type_goal_type, cu.name AS unit_name,
+                  g.schedule, c.name AS category_name, c.goal_type AS type_goal_type, cu.name AS unit_name,
                   (g.status = 'active' AND g.is_archived = FALSE
                    AND c.status = 'approved' AND cu.id IS NOT NULL) AS carryable
            FROM goals g
@@ -283,8 +300,8 @@ router.post(
             startValue = parseFloat(from);
           }
           const { rows } = await client.query(
-            `INSERT INTO goals AS g (user_id, category_id, period_key, title, target_value, unit, frequency_type, goal_type, start_value)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            `INSERT INTO goals AS g (user_id, category_id, period_key, title, target_value, unit, frequency_type, goal_type, start_value, schedule)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
              RETURNING *, ${GOAL_DATE_COLUMNS}`,
             [
               me.id,
@@ -296,6 +313,7 @@ router.post(
               src.frequency_type,
               src.type_goal_type,
               startValue,
+              carriedSchedule(src.schedule),
             ],
           );
           goals.push(rows[0]);
@@ -357,9 +375,23 @@ router.post(
         return;
       }
 
+      const accepted = acceptSchedule({
+        start_date: dates.start,
+        end_date: dates.end,
+        frequency_type,
+        goal_type: resolved.category.goal_type,
+        target_value,
+        start_value: start_value ?? null,
+        schedule: body.schedule ?? null,
+      });
+      if ('error' in accepted) {
+        res.status(400).json({ error: accepted.error });
+        return;
+      }
+
       const result = await pool.query(
-        `INSERT INTO goals AS g (user_id, category_id, period_key, title, target_value, unit, frequency_type, goal_type, start_value, status, start_date, end_date, season_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+        `INSERT INTO goals AS g (user_id, category_id, period_key, title, target_value, unit, frequency_type, goal_type, start_value, status, start_date, end_date, season_id, schedule)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
          RETURNING *, ${GOAL_DATE_COLUMNS}`,
         [
           me.id,
@@ -375,6 +407,7 @@ router.post(
           dates.start,
           dates.end,
           dates.seasonId,
+          accepted.schedule,
         ],
       );
       res.status(201).json(result.rows[0]);
@@ -404,25 +437,36 @@ router.put(
       const setClauses: string[] = [];
       const values: unknown[] = [];
       let paramIdx = 1;
+      // What the update changes, by column
+      const changed: Record<string, unknown> = {};
       const set = (column: string, value: unknown) => {
+        changed[column] = value;
         setClauses.push(`${column} = $${paramIdx++}`);
         values.push(value);
       };
+
+      // The goal as it is now, read once and only when a check needs it
+      let loaded: Promise<CurrentGoal | undefined> | undefined;
+      const currentGoal = () =>
+        (loaded ??= pool
+          .query<CurrentGoal>(
+            `SELECT g.category_id, g.unit, g.start_value, g.schedule, g.frequency_type, g.goal_type, g.target_value,
+                    ${GOAL_DATE_COLUMNS}
+             FROM goals g WHERE g.id = $1 AND g.user_id = $2`,
+            [id, me.id],
+          )
+          .then(({ rows }) => rows[0]));
 
       // Does this update move the goal to another type or unit?
       let move: { categoryId: string; unit: string; goalType: string } | null = null;
       let plainUnit = fields.unit; // the unit to store when there is no type to check it against
       let startValue = fields.start_value;
       if (fields.category_id !== undefined || fields.unit !== undefined) {
-        const { rows } = await pool.query(
-          'SELECT category_id, unit, start_value FROM goals WHERE id = $1 AND user_id = $2',
-          [id, me.id],
-        );
-        if (rows.length === 0) {
+        const current = await currentGoal();
+        if (!current) {
           res.status(404).json({ error: 'Goal not found' });
           return;
         }
-        const current = rows[0];
         const categoryId = fields.category_id !== undefined ? fields.category_id : current.category_id;
         const unit: string = fields.unit ?? current.unit;
 
@@ -441,7 +485,7 @@ router.put(
             res.status(400).json({ error: unknownTypeError(resolved.status) });
             return;
           }
-          startValue = startValue !== undefined ? startValue : (current.start_value ?? null);
+          startValue = startValue !== undefined ? startValue : (current.start_value != null ? Number(current.start_value) : null);
           if (resolved.category.goal_type === 'measurement' && startValue === null) {
             res.status(400).json({ error: START_VALUE_REQUIRED });
             return;
@@ -465,18 +509,15 @@ router.put(
       } else {
         let detach = fields.season_id === null;
         if (newDates) {
-          const { rows } = await pool.query(
-            `SELECT ${GOAL_DATE_COLUMNS} FROM goals g WHERE g.id = $1 AND g.user_id = $2`,
-            [id, me.id],
-          );
-          if (rows.length === 0) {
+          const current = await currentGoal();
+          if (!current) {
             res.status(404).json({ error: 'Goal not found' });
             return;
           }
-          const start = fields.start_date ?? rows[0].start_date;
-          const end = fields.end_date ?? rows[0].end_date;
+          const start = fields.start_date ?? current.start_date;
+          const end = fields.end_date ?? current.end_date;
           // Sending the dates a goal already has changes nothing, its season included
-          if (start !== rows[0].start_date || end !== rows[0].end_date) {
+          if (start !== current.start_date || end !== current.end_date) {
             const error = datesError(start, end);
             if (error) {
               res.status(400).json({ error });
@@ -501,6 +542,31 @@ router.put(
         setClauses.push(`status = 'active'`);
       } else if (plainUnit !== undefined) {
         set('unit', plainUnit);
+      }
+
+      // The schedule is checked against, or trimmed to, the goal as it will be
+      const reshapes = PLAN_FIELDS.some((column) => column in changed);
+      if (fields.schedule !== undefined || reshapes) {
+        const current = await currentGoal();
+        if (!current) {
+          res.status(404).json({ error: 'Goal not found' });
+          return;
+        }
+        const before = planGoalOf(current);
+        const after = planGoalOf({
+          ...current,
+          ...Object.fromEntries(PLAN_FIELDS.filter((c) => c in changed).map((c) => [c, changed[c]])),
+        });
+        if (fields.schedule !== undefined) {
+          const accepted = acceptSchedule({ ...after, schedule: fields.schedule });
+          if ('error' in accepted) {
+            res.status(400).json({ error: accepted.error });
+            return;
+          }
+          set('schedule', accepted.schedule);
+        } else if (before.schedule) {
+          set('schedule', refitSchedule(before, after));
+        }
       }
 
       if (setClauses.length === 0) {

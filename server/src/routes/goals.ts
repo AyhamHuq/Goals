@@ -1,7 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { pool } from '../db/pool';
-import { goalWriteLimiter } from '../middleware/rateLimit';
+import { goalReadLimiter, goalWriteLimiter } from '../middleware/rateLimit';
 import { validate } from '../middleware/validate';
 import { memberOf } from '../middleware/requireAuth';
 import { isUuid, resolveReadableUserId, seasonInMyGroup } from '../services/accessService';
@@ -129,7 +129,7 @@ router.get('/', async (req: Request, res: Response, next: NextFunction): Promise
 });
 
 // GET /api/goals/recent-pace?category_id= : my daily average in a goal type, for the goal workshop
-router.get('/recent-pace', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/recent-pace', goalReadLimiter, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { category_id } = req.query;
     if (!isUuid(category_id)) {

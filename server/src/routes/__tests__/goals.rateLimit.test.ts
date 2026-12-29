@@ -7,6 +7,7 @@ jest.mock('../../middleware/rateLimit', () => {
   const actual = jest.requireActual('../../middleware/rateLimit');
   return {
     ...actual,
+    goalReadLimiter: actual.createRateLimiter({ windowMs: 60_000, max: 1, enabledInTest: true }),
     goalWriteLimiter: actual.createRateLimiter({ windowMs: 60_000, max: 1, enabledInTest: true }),
   };
 });
@@ -35,5 +36,12 @@ describe('rate limiting on writing goals', () => {
 
     mockMember({ id: 'member-b' });
     expect((await request(app).post('/api/goals').send({})).status).not.toBe(429);
+  });
+
+  it('limits the reads behind setting a goal on their own', async () => {
+    mockMember({ id: 'member-c' });
+    const read = () => request(app).get(`/api/goals/recent-pace?category_id=${GOAL}`);
+    expect((await read()).status).not.toBe(429);
+    expect((await read()).status).toBe(429);
   });
 });

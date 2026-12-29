@@ -32,6 +32,8 @@ const entry = (who: Who, goalId: string, unit: string, day: string | null, amoun
   unit,
   day,
   amount: String(amount),
+  start_date: '2026-12-01',
+  end_date: '2026-12-31',
 });
 
 /** The category query, then the goals query. */
@@ -91,7 +93,7 @@ describe('getGroupCompare', () => {
     const [sql, params] = mockQuery.mock.calls[1];
     expect(sql).toMatch(/is_archived/);
     expect(sql).toMatch(/status = 'active'/);
-    expect(params).toEqual([GROUP, CATEGORY, '2026-12', '2026-12-01', '2026-12-10']);
+    expect(params).toEqual([GROUP, CATEGORY, '2026-12-01', '2026-12-31', '2026-12-10']);
   });
 
   it('sums several goals of the same person in the type and counts them', async () => {
@@ -182,7 +184,7 @@ describe('getGroupCompare', () => {
 
     expect(res.end_date).toBe('2026-12-05');
     expect(res.days).toBe(5);
-    expect(mockQuery.mock.calls[1][1].slice(3)).toEqual(['2026-12-01', '2026-12-05']);
+    expect(mockQuery.mock.calls[1][1].slice(2)).toEqual(['2026-12-01', '2026-12-31', '2026-12-05']);
   });
 
   it('covers the whole month for a past month, whatever today is', async () => {

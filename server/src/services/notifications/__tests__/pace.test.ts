@@ -6,11 +6,8 @@
 import type { CategoryUnit } from '../../../types';
 import {
   buildPaceGoal,
-  daysElapsedIn,
-  daysInPeriod,
   fmtValue,
   goalFigures,
-  monthlyTarget,
   neededToday,
   paceDelta,
   paceDeltaText,
@@ -20,15 +17,19 @@ import {
   requiredPerDay,
   toMainUnit,
   type PaceGoal,
+  type PaceGoalInput,
 } from '../pace';
 
 function makeGoal(overrides: Partial<PaceGoal> = {}): PaceGoal {
   return {
-    periodKey: '2026-11',
-    frequencyType: 'total',
-    goalType: 'accumulation',
-    target: 300,
-    startValue: null,
+    start_date: '2026-11-01',
+    end_date: '2026-11-30',
+    day: '2026-11-17',
+    schedule: null,
+    frequency_type: 'total',
+    goal_type: 'accumulation',
+    target_value: 300,
+    start_value: null,
     current: 182,
     expected: 170,
     onTrack: true,
@@ -39,10 +40,10 @@ function makeGoal(overrides: Partial<PaceGoal> = {}): PaceGoal {
 
 const weight = (overrides: Partial<PaceGoal> = {}) =>
   makeGoal({
-    goalType: 'measurement',
+    goal_type: 'measurement',
     unit: 'lbs',
-    startValue: 192,
-    target: 185,
+    start_value: 192,
+    target_value: 185,
     current: 188.4,
     expected: 188,
     onTrack: false,
@@ -75,15 +76,6 @@ describe('paceStatus', () => {
   });
 });
 
-describe('monthlyTarget', () => {
-  it('uses the exact month length for daily goals and whole weeks for weekly ones', () => {
-    expect(monthlyTarget(makeGoal({ frequencyType: 'total', target: 300 }))).toBe(300);
-    expect(monthlyTarget(makeGoal({ frequencyType: 'daily', target: 30 }))).toBe(900); // November: 30 days
-    expect(monthlyTarget(makeGoal({ frequencyType: 'weekly', target: 3 }))).toBe(15); // ceil(30/7) = 5 weeks
-    expect(monthlyTarget(makeGoal({ periodKey: '2026-10', frequencyType: 'daily', target: 10 }))).toBe(310);
-  });
-});
-
 describe('paceDeltaText', () => {
   it('says how far ahead an accumulation goal is', () => {
     expect(paceDeltaText(makeGoal())).toBe('12 pages ahead of pace');
@@ -111,7 +103,7 @@ describe('paceDeltaText', () => {
   });
 
   it('uses the scaled display unit (minutes shown as hours)', () => {
-    const g = makeGoal({ frequencyType: 'daily', target: 30, unit: 'minutes', current: 600, expected: 510 });
+    const g = makeGoal({ frequency_type: 'daily', target_value: 30, unit: 'minutes', current: 600, expected: 510 });
     expect(paceDeltaText(g)).toBe('1.5 hours ahead of pace');
   });
 });
@@ -119,7 +111,7 @@ describe('paceDeltaText', () => {
 describe('projectFinish', () => {
   it('projects the finish date at the current daily rate', () => {
     // 182 pages in 17 days = 10.7/day; 118 left -> 12 more days -> Nov 29
-    const p = projectFinish(makeGoal(), 17, '2026-11-17');
+    const p = projectFinish(makeGoal());
     expect(p).not.toBeNull();
     expect(p!.perDay).toBeCloseTo(10.71, 1);
     expect(p!.finishDate).toBe('2026-11-29');
@@ -128,22 +120,22 @@ describe('projectFinish', () => {
   });
 
   it('reports a late finish and the daily amount still needed', () => {
-    const p = projectFinish(makeGoal({ current: 60 }), 17, '2026-11-17');
+    const p = projectFinish(makeGoal({ current: 60 }));
     expect(p!.onTime).toBe(false);
     expect(p!.requiredPerDay).toBeCloseTo(240 / 13, 1);
   });
 
   it('is done once the target is reached', () => {
-    expect(projectFinish(makeGoal({ current: 300 }), 17, '2026-11-17')!.done).toBe(true);
+    expect(projectFinish(makeGoal({ current: 300 }))!.done).toBe(true);
   });
 
   it('is null with nothing logged yet', () => {
-    expect(projectFinish(makeGoal({ current: 0 }), 5, '2026-11-05')).toBeNull();
+    expect(projectFinish(makeGoal({ current: 0, day: '2026-11-05' }))).toBeNull();
   });
 
   it('projects measurement goals toward the target', () => {
     // moved 3.6 lbs in 17 days; 3.4 left at ~0.21/day -> 17 more days -> Dec 4, too late
-    const p = projectFinish(weight(), 17, '2026-11-17');
+    const p = projectFinish(weight());
     expect(p!.onTime).toBe(false);
   });
 });
@@ -154,11 +146,11 @@ describe('quickAmounts', () => {
   });
 
   it('uses the daily target for daily goals', () => {
-    expect(quickAmounts(makeGoal({ frequencyType: 'daily', target: 30, unit: 'minutes' }))).toEqual([15, 30, 60]);
+    expect(quickAmounts(makeGoal({ frequency_type: 'daily', target_value: 30, unit: 'minutes' }))).toEqual([15, 30, 60]);
   });
 
   it('falls back to 1, 2, 3 for small whole-number targets', () => {
-    expect(quickAmounts(makeGoal({ frequencyType: 'weekly', target: 3, unit: 'lectures' }))).toEqual([1, 2, 3]);
+    expect(quickAmounts(makeGoal({ frequency_type: 'weekly', target_value: 3, unit: 'lectures' }))).toEqual([1, 2, 3]);
   });
 
   it('offers a small step down and up for measurement goals', () => {
@@ -185,13 +177,13 @@ describe('goalFigures', () => {
   });
 
   it('keeps a convertible goal in its own unit when it is not the main unit', () => {
-    const f = goalFigures(makeGoal({ units: QURAN, unit: 'juz', target: 15, current: 9, expected: 8 }));
+    const f = goalFigures(makeGoal({ units: QURAN, unit: 'juz', target_value: 15, current: 9, expected: 8 }));
     expect(f).toMatchObject({ unit: 'juz', monthlyTarget: 15 });
     expect(f.current).toBeCloseTo(9);
   });
 
   it('keeps the readable scaling when the category has no conversion', () => {
-    const goal = { frequencyType: 'daily' as const, target: 30, unit: 'minutes', current: 600 };
+    const goal = { frequency_type: 'daily' as const, target_value: 30, unit: 'minutes', current: 600 };
     const expected = { unit: 'hours', monthlyTarget: 15, isApprox: true };
     expect(goalFigures(makeGoal({ ...goal }))).toMatchObject(expected);
     const noRates = [unit('minutes', 1, true), unit('steps', null)];
@@ -210,17 +202,6 @@ describe('fmtValue', () => {
     expect(fmtValue(12)).toBe('12');
     expect(fmtValue(2.25)).toBe('2.3');
     expect(fmtValue(0.4)).toBe('0.4');
-  });
-});
-
-describe('daysInPeriod / daysElapsedIn', () => {
-  it('counts the month and the days elapsed including today, clamped to the month', () => {
-    expect(daysInPeriod('2026-11')).toBe(30);
-    expect(daysInPeriod('2028-02')).toBe(29);
-    expect(daysElapsedIn('2026-11', '2026-11-17')).toBe(17);
-    expect(daysElapsedIn('2026-11', '2026-11-01')).toBe(1);
-    expect(daysElapsedIn('2026-11', '2026-12-05')).toBe(30);
-    expect(daysElapsedIn('2026-11', '2026-10-30')).toBe(1);
   });
 });
 
@@ -261,47 +242,118 @@ describe('neededToday', () => {
 describe('requiredPerDay', () => {
   it('spreads what is left over the days left, today included', () => {
     // 118 left, Nov 17 to Nov 30 is 14 days
-    expect(requiredPerDay(makeGoal(), '2026-11-17')).toBeCloseTo(118 / 14);
+    expect(requiredPerDay(makeGoal())).toBeCloseTo(118 / 14);
   });
 
   it('is the whole target over the whole month on day 1', () => {
-    expect(requiredPerDay(makeGoal({ current: 0 }), '2026-11-01')).toBe(10);
+    expect(requiredPerDay(makeGoal({ current: 0, day: '2026-11-01' }))).toBe(10);
   });
 
   it('is 0 once done, and works for measurement goals', () => {
-    expect(requiredPerDay(makeGoal({ current: 300 }), '2026-11-17')).toBe(0);
-    expect(requiredPerDay(weight(), '2026-11-17')).toBeCloseTo(3.4 / 14);
+    expect(requiredPerDay(makeGoal({ current: 300 }))).toBe(0);
+    expect(requiredPerDay(weight())).toBeCloseTo(3.4 / 14);
   });
 });
 
 describe('buildPaceGoal', () => {
-  it('uses calcProgress so the numbers match the dashboard', () => {
+  const input = (over: Partial<PaceGoal> = {}) => {
+    const rest: Partial<PaceGoal> = makeGoal(over);
+    delete rest.day;
+    delete rest.expected;
+    delete rest.onTrack;
+    return rest as PaceGoalInput;
+  };
+
+  it('uses the plan so the numbers match the dashboard', () => {
     // Nov 17 is day 17 of 30: a total goal of 300 expects 170
-    const g = buildPaceGoal(
-      { periodKey: '2026-11', frequencyType: 'total', goalType: 'accumulation', target: 300, startValue: null, current: 182, unit: 'pages' },
-      '2026-11-17',
-    );
+    const g = buildPaceGoal(input(), '2026-11-17');
+    expect(g.day).toBe('2026-11-17');
     expect(g.expected).toBeCloseTo(170);
     expect(g.onTrack).toBe(true);
     expect(g.percentage).toBeCloseTo(60.67, 1);
   });
 
   it('paces daily goals by days elapsed', () => {
-    const g = buildPaceGoal(
-      { periodKey: '2026-11', frequencyType: 'daily', target: 30, goalType: 'accumulation', startValue: null, current: 480, unit: 'minutes' },
-      '2026-11-17',
-    );
+    const g = buildPaceGoal(input({ frequency_type: 'daily', target_value: 30, current: 480 }), '2026-11-17');
     expect(g.expected).toBe(510);
     expect(g.onTrack).toBe(false);
   });
 
   it('paces measurement goals from the start value', () => {
     const g = buildPaceGoal(
-      { periodKey: '2026-11', frequencyType: 'total', goalType: 'measurement', target: 185, startValue: 192, current: 188.4, unit: 'lbs' },
+      input({ goal_type: 'measurement', target_value: 185, start_value: 192, current: 188.4 }),
       '2026-11-17',
     );
     expect(g.expected).toBeCloseTo(188.03, 1);
     expect(g.onTrack).toBe(false);
+  });
+});
+
+// ── Goals with their own dates ───────────────────────────────────────────────
+
+describe('a goal that runs longer than a month', () => {
+  // 90 days, 900 pages: 10 a day. Feb 9 is day 40.
+  const long = (over: Partial<PaceGoal> = {}) =>
+    makeGoal({
+      start_date: '2027-01-01',
+      end_date: '2027-03-31',
+      day: '2027-02-09',
+      target_value: 900,
+      current: 300,
+      expected: 400,
+      onTrack: false,
+      ...over,
+    });
+
+  it('spreads what is left over the days until it ends', () => {
+    expect(requiredPerDay(long())).toBeCloseTo(600 / 51);
+    expect(projectFinish(long())!.onTime).toBe(false);
+  });
+
+  it('offers amounts for a day of the whole goal', () => {
+    expect(quickAmounts(long())).toEqual([5, 10, 20]);
+  });
+
+  it('shows the whole target of a daily goal, not a month of it', () => {
+    expect(goalFigures(long({ frequency_type: 'daily', target_value: 2 })).monthlyTarget).toBe(180);
+  });
+
+  it('leaves rest days out of the days left', () => {
+    // Only Mondays, Wednesdays and Fridays from Feb 9 to Mar 31
+    const g = long({ schedule: { front_load: 0, weekdays: [1, 3, 5], month_amounts: null, days_off: [], phases: [] } });
+    expect(requiredPerDay(g)).toBeCloseTo(600 / 22);
+  });
+});
+
+describe('a cut, then a bulk', () => {
+  // 158 down to 150 by Jan 31, then up to 160 by Mar 31
+  const phased = (day: string, current: number, expected: number) =>
+    weight({
+      start_date: '2027-01-01',
+      end_date: '2027-03-31',
+      day,
+      start_value: 158,
+      target_value: 160,
+      current,
+      expected,
+      schedule: {
+        front_load: 0,
+        weekdays: null,
+        month_amounts: null,
+        days_off: [],
+        phases: [{ until: '2027-01-31', reading: 150 }],
+      },
+    });
+
+  it('counts a lower reading as ahead while cutting and a higher one while bulking', () => {
+    expect(paceDelta(phased('2027-01-16', 153, 154))).toBeCloseTo(1);
+    expect(paceDelta(phased('2027-02-15', 153, 152))).toBeCloseTo(1);
+  });
+
+  it('asks for what is left of the current phase', () => {
+    // 3 lbs to 150 over Jan 16..31
+    expect(requiredPerDay(phased('2027-01-16', 153, 154))).toBeCloseTo(3 / 16);
+    expect(quickAmounts(phased('2027-01-16', 153, 154))).toEqual([-0.25, 0.25]);
   });
 });
 

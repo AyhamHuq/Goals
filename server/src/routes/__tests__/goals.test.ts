@@ -60,7 +60,7 @@ describe('GET /api/goals', () => {
     expect(res.body[0].title).toBe('Read books');
     expect(res.body[0].status).toBe('active');
     expect(mockQuery).toHaveBeenCalledTimes(1);
-    expect(mockQuery.mock.calls[0][1]).toEqual([ME_ID, '2026-04']);
+    expect(mockQuery.mock.calls[0][1]).toEqual([ME_ID, '2026-04-01', '2026-04-30']);
   });
 
   it('returns a teammate in my group', async () => {
@@ -71,7 +71,7 @@ describe('GET /api/goals', () => {
     expect(res.status).toBe(200);
     expect(res.body).toHaveLength(1);
     expect(mockQuery.mock.calls[0][1]).toEqual([TEAMMATE_ID, MY_GROUP_ID]);
-    expect(mockQuery.mock.calls[1][1]).toEqual([TEAMMATE_ID, '2026-04']);
+    expect(mockQuery.mock.calls[1][1]).toEqual([TEAMMATE_ID, '2026-04-01', '2026-04-30']);
   });
 
   it("shows a teammate's active goals only, but all of my own", async () => {
@@ -118,7 +118,7 @@ describe('POST /api/goals', () => {
     expect(mockQuery).toHaveBeenCalledTimes(3);
     expect(mockQuery.mock.calls[0][1]).toEqual([CATEGORY_ID, MY_GROUP_ID]);
     // [user, category, period, title, target, unit, frequency, goal_type, start_value, status]
-    expect(mockQuery.mock.calls[2][1]).toEqual([ME_ID, CATEGORY_ID, '2026-04', 'Read books', 4, 'books', 'total', 'accumulation', null, 'active']);
+    expect(mockQuery.mock.calls[2][1]).toEqual([ME_ID, CATEGORY_ID, '2026-04', 'Read books', 4, 'books', 'total', 'accumulation', null, 'active', '2026-04-01', '2026-04-30', null]);
   });
 
   it("stores the unit's canonical spelling, whatever the client typed", async () => {
@@ -439,7 +439,7 @@ describe('POST /api/goals/copy-from-previous', () => {
       .send({ from_period_key: '2026-03', to_period_key: '2026-04' });
     expect(res.status).toBe(201);
     expect(res.body.copied).toBe(1);
-    expect(mockQuery.mock.calls[0][1]).toEqual([ME_ID, '2026-03']);
+    expect(mockQuery.mock.calls[0][1]).toEqual([ME_ID, '2026-03-01']);
     expect(mockQuery.mock.calls[1][1][0]).toBe(ME_ID);
   });
 
@@ -472,7 +472,7 @@ describe('POST /api/goals/copy-from-previous', () => {
       .send({ user_id: FOREIGN_USER_ID, from_period_key: '2026-03', to_period_key: '2026-04' });
     expect(res.status).toBe(201);
     expect(res.body.copied).toBe(0);
-    expect(mockQuery.mock.calls[0][1]).toEqual([ME_ID, '2026-03']);
+    expect(mockQuery.mock.calls[0][1]).toEqual([ME_ID, '2026-03-01']);
   });
 
   it('returns 400 when required fields missing', async () => {

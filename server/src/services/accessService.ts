@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { pool } from '../db/pool';
-import type { MemberContext } from '../types';
+import type { MemberContext, Season } from '../types';
 
 /*
  * Read checks for data that belongs to someone else. Writes do not need these: they put
@@ -44,6 +44,19 @@ export async function categoryInMyGroup(member: MemberContext, categoryId: strin
     member.group_id,
   ]);
   return rows.length > 0;
+}
+
+/** The season `seasonId` with its dates when it is one of the member's own group's, else null. */
+export async function seasonInMyGroup(
+  member: MemberContext,
+  seasonId: string,
+): Promise<Pick<Season, 'id' | 'start_date' | 'end_date'> | null> {
+  if (!isUuid(seasonId)) return null;
+  const { rows } = await pool.query(
+    'SELECT id, start_date::text AS start_date, end_date::text AS end_date FROM seasons WHERE id = $1 AND group_id = $2',
+    [seasonId, member.group_id],
+  );
+  return rows[0] ?? null;
 }
 
 /**

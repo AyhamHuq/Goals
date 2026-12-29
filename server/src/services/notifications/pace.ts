@@ -1,36 +1,31 @@
 /**
  * Pace maths for notifications: where a goal should be today and how it compares. A server port
  * of client/src/utils/pace.ts (paceStatus, paceDeltaText, goalFigures, monthlyTarget,
- * projectFinish, quickAmounts), built on calcProgress so a notification never quotes a number the
- * dashboard disagrees with. __tests__/pace.test.ts carries the client's cases over, so the two
+ * projectFinish, quickAmounts), built on goalPlan.ts over the goal's own dates, so a notification
+ * never quotes a number the dashboard disagrees with. __tests__/pace.test.ts carries the client's cases over, so the two
  * cannot drift apart. The client file is the reference for the display-only helpers left out here
  * (paceTickPct, progressSeries, todayLoggedText, paceColor).
  *
  * Amounts are in the goal's own unit (progress_entries.value is stored in it; `logged_value` keeps
  * what the member typed). Everything here is pure: no database, no clock.
  */
-import { calcProgress } from '../frequencyCalc';
-import { addDays, daysBetween, monthEnd } from '../appClock';
-import type { CategoryUnit, FrequencyType, GoalType } from '../../types';
-import { parseISO } from 'date-fns';
+import { dayOfGoal, goalLength, isMonthGoal, isRestDay, paceOf, phaseOn, planTotal } from '../goalPlan';
+import type { PlanGoal } from '../goalPlan';
+import { addDays, daysBetween } from '../appClock';
+import type { CategoryUnit } from '../../types';
 
 export type PaceStatus = 'on' | 'close' | 'behind';
 
 /** Below the expected amount but at least this share of it counts as "close", not "behind". */
 const CLOSE_RATIO = 0.8;
 
-/** The goal fields the pace maths needs: what the dashboard's GoalWithProgress carries, in camelCase. */
-export interface PaceGoal {
-  /** 'YYYY-MM' */
-  periodKey: string;
-  frequencyType: FrequencyType;
-  goalType: GoalType;
-  target: number;
-  /** Measurement goals only */
-  startValue: number | null;
+/** A goal as the pace maths needs it: its plan (dates, target, schedule) and where it stands. */
+export interface PaceGoal extends PlanGoal {
+  /** YYYY-MM-DD: the day the pace is for */
+  day: string;
   /** Progress so far: the sum of entries, or the latest reading for a measurement goal */
   current: number;
-  /** Where the goal should be today (calcProgress), null when there is no pace */
+  /** Where the goal should be by the end of `day` (paceOf), null when there is no pace */
   expected: number | null;
   onTrack: boolean | null;
   unit: string;
@@ -38,48 +33,18 @@ export interface PaceGoal {
   units?: readonly CategoryUnit[] | null;
 }
 
-export interface PaceGoalInput {
-  periodKey: string;
-  frequencyType: FrequencyType;
-  goalType: GoalType;
-  target: number;
-  startValue: number | null;
-  current: number;
-  unit: string;
-  units?: readonly CategoryUnit[] | null;
-}
+export type PaceGoalInput = Omit<PaceGoal, 'day' | 'expected' | 'onTrack'>;
 
-/**
- * A goal with its pace worked out for `localDate` (YYYY-MM-DD), the same way the dashboard does:
- * calcProgress with the date at local midnight.
- */
+/** A goal with its pace worked out for `localDate` (YYYY-MM-DD), the same way the dashboard does. */
 export function buildPaceGoal(input: PaceGoalInput, localDate: string): PaceGoal & { percentage: number } {
-  const calc = calcProgress(
-    input.frequencyType,
-    input.current,
-    input.target,
-    input.periodKey,
-    parseISO(localDate),
-    input.goalType,
-    input.startValue ?? undefined,
-  );
+  const pace = paceOf(input, input.current, localDate);
   return {
     ...input,
-    expected: calc.expectedValue,
-    onTrack: calc.onTrack,
-    percentage: Math.round(calc.percentage * 100) / 100,
+    day: localDate,
+    expected: pace.expected,
+    onTrack: pace.onTrack,
+    percentage: Math.round(pace.percentage * 100) / 100,
   };
-}
-
-export function daysInPeriod(periodKey: string): number {
-  return Number(monthEnd(`${periodKey}-01`).slice(8, 10));
-}
-
-/** The day of the month `localDate` is (1-based), clamped into `periodKey`'s month. */
-export function daysElapsedIn(periodKey: string, localDate: string): number {
-  const start = `${periodKey}-01`;
-  const days = daysInPeriod(periodKey);
-  return Math.min(Math.max(daysBetween(start, localDate) + 1, 1), days);
 }
 
 /** Whole-number-when-whole, one-decimal-otherwise display number (the client's fmtValue). */
@@ -160,16 +125,27 @@ function scaleForDisplay(
 
 // ── Measurement direction ───────────────────────────────────────────────────
 
-/** +1 when a measurement goal counts up to its target, -1 when it counts down (e.g. weight loss). */
-function direction(goal: PaceGoal): number {
-  const start = goal.startValue ?? goal.current;
-  return goal.target >= start ? 1 : -1;
+/**
+ * The stretch a measurement goal is on at its day: the whole goal, or the phase the day falls in.
+ * `sign` is +1 when readings should rise and -1 when they should fall (e.g. weight loss).
+ */
+function leg(goal: PaceGoal) {
+  const phase = phaseOn(goal, goal.day);
+  const from = phase?.from ?? goal.start_value ?? goal.current;
+  const to = phase?.to ?? goal.target_value;
+  return {
+    from,
+    to,
+    sign: to >= from ? 1 : -1,
+    fromDate: phase?.from_date ?? goal.start_date,
+    until: phase?.until ?? goal.end_date,
+  };
 }
 
-/** Progress made from the start value, in the goal's direction (measurement goals). */
+/** Progress made along the current stretch, in its direction (measurement goals). */
 function movedSoFar(goal: PaceGoal, value: number): number {
-  const start = goal.startValue ?? goal.current;
-  return (value - start) * direction(goal);
+  const { from, sign } = leg(goal);
+  return (value - from) * sign;
 }
 
 // ── Status, targets, deltas ─────────────────────────────────────────────────
@@ -177,7 +153,7 @@ function movedSoFar(goal: PaceGoal, value: number): number {
 export function paceStatus(goal: PaceGoal): PaceStatus | null {
   if (goal.onTrack === null || goal.expected === null) return null;
   if (goal.onTrack) return 'on';
-  if (goal.goalType === 'measurement') {
+  if (goal.goal_type === 'measurement') {
     const expectedMove = movedSoFar(goal, goal.expected);
     if (expectedMove <= 0) return 'behind';
     return movedSoFar(goal, goal.current) / expectedMove >= CLOSE_RATIO ? 'close' : 'behind';
@@ -186,15 +162,8 @@ export function paceStatus(goal: PaceGoal): PaceStatus | null {
   return goal.current / goal.expected >= CLOSE_RATIO ? 'close' : 'behind';
 }
 
-/** The month's whole target in the goal's unit, matching calcProgress's percentage maths. */
-export function monthlyTarget(goal: PaceGoal): number {
-  const days = daysInPeriod(goal.periodKey);
-  if (goal.frequencyType === 'daily') return goal.target * days;
-  if (goal.frequencyType === 'weekly') return goal.target * Math.ceil(days / 7);
-  return goal.target;
-}
-
 export interface GoalFigures {
+  /** The whole target: of the month for a one-month goal, else of the goal's dates */
   monthlyTarget: number;
   current: number;
   expected: number | null;
@@ -226,12 +195,13 @@ export function goalFigures(goal: PaceGoal): GoalFigures {
   };
 }
 
-/** The client's getMonthlyDisplay, with its 30-day / 5-week approximation. */
+/** The client's getMonthlyDisplay, with its 30-day / 5-week approximation for a one-month goal. */
 function monthlyDisplay(goal: PaceGoal): GoalFigures {
-  if (goal.goalType === 'measurement') {
-    return { monthlyTarget: goal.target, current: goal.current, expected: goal.expected, unit: goal.unit, isApprox: false };
+  if (goal.goal_type === 'measurement') {
+    return { monthlyTarget: goal.target_value, current: goal.current, expected: goal.expected, unit: goal.unit, isApprox: false };
   }
-  const rawMonthly = goal.frequencyType === 'daily' ? goal.target * 30 : goal.frequencyType === 'weekly' ? goal.target * 5 : goal.target;
+  const perMonth = goal.frequency_type === 'daily' ? 30 : goal.frequency_type === 'weekly' ? 5 : 1;
+  const rawMonthly = isMonthGoal(goal) ? goal.target_value * perMonth : planTotal(goal);
   const { value: scaledTarget, unit } = scaleForDisplay(rawMonthly, goal.unit, goal.units);
   const scale = scaledTarget / rawMonthly;
   return {
@@ -239,7 +209,7 @@ function monthlyDisplay(goal: PaceGoal): GoalFigures {
     current: goal.current * scale,
     expected: goal.expected !== null ? goal.expected * scale : null,
     unit,
-    isApprox: goal.frequencyType !== 'total',
+    isApprox: goal.frequency_type !== 'total',
   };
 }
 
@@ -249,7 +219,7 @@ function monthlyDisplay(goal: PaceGoal): GoalFigures {
  */
 export function paceDelta(goal: PaceGoal): number | null {
   if (goal.expected === null || goal.onTrack === null) return null;
-  if (goal.goalType === 'measurement') return (goal.current - goal.expected) * direction(goal);
+  if (goal.goal_type === 'measurement') return (goal.current - goal.expected) * leg(goal).sign;
   return goal.current - goal.expected;
 }
 
@@ -277,8 +247,8 @@ export function paceDeltaText(goal: PaceGoal, opts: { short?: boolean } = {}): s
 
   let delta: number;
   let unit: string;
-  if (goal.goalType === 'measurement') {
-    delta = (goal.current - goal.expected) * direction(goal);
+  if (goal.goal_type === 'measurement') {
+    delta = (goal.current - goal.expected) * leg(goal).sign;
     unit = goal.unit;
   } else {
     const display = goalFigures(goal);
@@ -298,59 +268,58 @@ export interface FinishProjection {
   finishDate: string;
   /** Average progress per day so far, in the goal's unit */
   perDay: number;
-  /** Per-day amount still needed to finish by month end */
+  /** Per-day amount still needed to finish by the end date */
   requiredPerDay: number;
   onTime: boolean;
   done: boolean;
 }
 
-/**
- * Projects when the goal is reached if the average daily rate so far continues.
- * `daysElapsed` counts the selected day (day 1 = 1); `selectedDay` is YYYY-MM-DD.
- */
-export function projectFinish(goal: PaceGoal, daysElapsed: number, selectedDay: string): FinishProjection | null {
-  const days = daysInPeriod(goal.periodKey);
-  const daysLeft = Math.max(days - daysElapsed, 0);
-
-  let made: number;
-  let remaining: number;
-  if (goal.goalType === 'measurement') {
-    made = movedSoFar(goal, goal.current);
-    remaining = movedSoFar(goal, goal.target) - made;
-  } else {
-    made = goal.current;
-    remaining = monthlyTarget(goal) - made;
+/** What is left to do and the day it is due: the end of the goal, or of a reading goal's phase. */
+function remainingPlan(goal: PaceGoal): { made: number; remaining: number; fromDate: string; until: string } {
+  if (goal.goal_type === 'measurement') {
+    const { to, fromDate, until } = leg(goal);
+    const made = movedSoFar(goal, goal.current);
+    return { made, remaining: movedSoFar(goal, to) - made, fromDate, until };
   }
+  return { made: goal.current, remaining: planTotal(goal) - goal.current, fromDate: goal.start_date, until: goal.end_date };
+}
+
+/** Projects when the goal is reached if the average daily rate up to its day continues. */
+export function projectFinish(goal: PaceGoal): FinishProjection | null {
+  const { made, remaining, fromDate, until } = remainingPlan(goal);
+  const span = { start_date: fromDate, end_date: until };
+  const daysElapsed = dayOfGoal(span, goal.day);
+  const daysLeft = goalLength(span) - daysElapsed;
 
   if (remaining <= 0) {
-    return { finishDate: selectedDay, perDay: made / Math.max(daysElapsed, 1), requiredPerDay: 0, onTime: true, done: true };
+    return { finishDate: goal.day, perDay: made / daysElapsed, requiredPerDay: 0, onTime: true, done: true };
   }
-  if (made <= 0 || daysElapsed <= 0) return null;
+  if (made <= 0) return null;
 
   const perDay = made / daysElapsed;
-  const finishDate = addDays(selectedDay, Math.ceil(remaining / perDay));
-  const lastDay = `${goal.periodKey}-${String(days).padStart(2, '0')}`;
+  const finishDate = addDays(goal.day, Math.ceil(remaining / perDay));
   return {
     finishDate,
     perDay,
     requiredPerDay: daysLeft > 0 ? remaining / daysLeft : remaining,
-    onTime: finishDate <= lastDay,
+    onTime: finishDate <= until,
     done: false,
   };
 }
 
 /**
- * What it takes per remaining day, today included, to finish the month: a day's share when there
- * is nothing to catch up. 0 once the goal is done.
+ * What it takes per remaining working day, today included, to finish on time: a day's share when
+ * there is nothing to catch up. 0 once the goal is done.
  */
-export function requiredPerDay(goal: PaceGoal, localDate: string): number {
-  const remaining =
-    goal.goalType === 'measurement'
-      ? movedSoFar(goal, goal.target) - movedSoFar(goal, goal.current)
-      : monthlyTarget(goal) - goal.current;
+export function requiredPerDay(goal: PaceGoal): number {
+  const { remaining, until } = remainingPlan(goal);
   if (remaining <= 0) return 0;
-  const daysIncludingToday = daysInPeriod(goal.periodKey) - daysElapsedIn(goal.periodKey, localDate) + 1;
-  return remaining / Math.max(daysIncludingToday, 1);
+  const from = goal.day > goal.start_date ? goal.day : goal.start_date;
+  let days = 0;
+  for (let i = 0; i <= daysBetween(from, until); i++) {
+    if (!goal.schedule || !isRestDay(goal, addDays(from, i))) days++;
+  }
+  return remaining / Math.max(days, 1);
 }
 
 /** Rounds an amount to something people would type: steps of 5 from 10, whole numbers from 1, quarters below. */
@@ -365,19 +334,22 @@ export function niceAmount(x: number): number {
  * (amounts to log); measurement goals get a small step down and up (nudges to the value).
  */
 export function quickAmounts(goal: PaceGoal): number[] {
-  const days = daysInPeriod(goal.periodKey);
-  if (goal.goalType === 'measurement') {
-    const start = goal.startValue ?? goal.current;
-    const span = Math.abs(goal.target - start);
+  if (goal.goal_type === 'measurement') {
+    const { from, to, fromDate, until } = leg(goal);
+    const span = Math.abs(to - from);
     if (span === 0) return [];
-    const step = niceAmount(span / days);
+    const step = niceAmount(span / goalLength({ start_date: fromDate, end_date: until }));
     return [-step, step];
   }
 
   const perDay =
-    goal.frequencyType === 'daily' ? goal.target : goal.frequencyType === 'weekly' ? goal.target / 7 : goal.target / days;
+    goal.frequency_type === 'daily'
+      ? goal.target_value
+      : goal.frequency_type === 'weekly'
+        ? goal.target_value / 7
+        : goal.target_value / goalLength(goal);
   if (perDay <= 0) return [];
-  if (perDay < 1 && Number.isInteger(goal.target)) return [1, 2, 3];
+  if (perDay < 1 && Number.isInteger(goal.target_value)) return [1, 2, 3];
 
   const base = niceAmount(perDay);
   return Array.from(new Set([niceAmount(base / 2), base, niceAmount(base * 2)]));

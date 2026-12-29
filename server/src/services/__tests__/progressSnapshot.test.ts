@@ -15,29 +15,36 @@ const row = (over: Record<string, unknown> = {}) => ({
   frequency_type: 'total',
   goal_type: 'accumulation',
   start_value: null,
-  current_value: '150',
+  start_date: '2026-11-01',
+  end_date: '2026-11-30',
   ...over,
 });
 
+/** The goals query, then the values query: `logged` is the goal's sum (or latest reading). */
+function world(goal: ReturnType<typeof row>, logged: string | null = '150') {
+  mockQuery
+    .mockResolvedValueOnce({ rows: [goal] })
+    .mockResolvedValueOnce({ rows: logged === null ? [] : [{ goal_id: 'g1', total: logged, latest: logged }] });
+}
+
 describe('groupGoalProgress', () => {
   it('runs the dashboard progress math as of the given day', async () => {
-    mockQuery.mockResolvedValue({ rows: [row()] });
+    world(row());
     const goals = await groupGoalProgress('grp', '2026-11', '2026-11-30');
-    expect(mockQuery.mock.calls[0][1]).toEqual(['grp', '2026-11', '2026-11-30']);
+    expect(mockQuery.mock.calls[0][1]).toEqual(['grp', '2026-11-01', '2026-11-30']);
+    expect(mockQuery.mock.calls[1][1]).toEqual([['g1'], '2026-11-30', '2026-11-01']);
     expect(goals).toHaveLength(1);
     expect(goals[0]).toMatchObject({ goal_id: 'g1', user_id: 'u1', title: 'Read 300 pages', percentage: 50 });
   });
 
   it('caps progress at 100', async () => {
-    mockQuery.mockResolvedValue({ rows: [row({ current_value: '900' })] });
+    world(row(), '900');
     const [goal] = await groupGoalProgress('grp', '2026-11', '2026-11-30');
     expect(goal.percentage).toBe(100);
   });
 
   it('treats a measurement goal with no reading yet as sitting at its start value', async () => {
-    mockQuery.mockResolvedValue({
-      rows: [row({ goal_type: 'measurement', start_value: '192', target_value: '185', current_value: null })],
-    });
+    world(row({ goal_type: 'measurement', start_value: '192', target_value: '185' }), null);
     const [goal] = await groupGoalProgress('grp', '2026-11', '2026-11-30');
     expect(goal.percentage).toBe(0);
   });

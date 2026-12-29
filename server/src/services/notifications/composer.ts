@@ -17,7 +17,7 @@
  * else opens `/` (Today shows the New month and Welcome back screens by itself) or the Manage page.
  */
 import { addDays, daysBetween, monthEnd, monthStart } from '../appClock';
-import { daysElapsedIn, fmtValue, niceAmount, roundUpAmount } from './pace';
+import { fmtValue, niceAmount, roundUpAmount } from './pace';
 import type { GoalFacts, Message, NotificationKind, PushAction } from './types';
 
 /** What a composer returns: the content of one message. */
@@ -80,6 +80,14 @@ export function joinNames(names: readonly string[]): string {
 /** What a goal is called in a message: its category ("Reading"), else its title. */
 export function goalLabel(goal: Pick<GoalFacts, 'title' | 'categoryName'>): string {
   return goal.categoryName?.trim() || goal.title;
+}
+
+/**
+ * What a message calls the stretch of time a goal covers: its season, else its month when it is
+ * exactly one, else nothing.
+ */
+function periodOf(goal: GoalFacts, localDate: string): string | null {
+  return goal.seasonName ?? (goal.monthGoal === false ? null : monthName(localDate));
 }
 
 const logUrl = (goalId: string, amount?: number) =>
@@ -249,7 +257,8 @@ void _kinds;
 export function paceCheckin(input: PaceCheckinInput): Composed {
   const { goal, localDate, localHour } = input;
   const label = goalLabel(goal);
-  const month = monthName(localDate);
+  const period = periodOf(goal, localDate);
+  const forPeriod = period ? ` for ${period}` : '';
   const when = localHour >= 17 ? 'tonight' : 'today';
   const snoozeHour = input.snoozeHour ?? 21;
   const snooze: PushAction[] =
@@ -261,7 +270,7 @@ export function paceCheckin(input: PaceCheckinInput): Composed {
     const off = delta === null ? 0 : Math.abs(delta);
     return {
       title: off > 0 ? `${label}: ${amountText(off, goal.unit)} off pace` : `${label}: a reading keeps you on pace`,
-      body: `Log ${when === 'tonight' ? "tonight's" : "today's"} reading and you'll see where you stand for ${month}.`,
+      body: `Log ${when === 'tonight' ? "tonight's" : "today's"} reading and you'll see where you stand${forPeriod}.`,
       url: logUrl(goal.goalId),
       tag: 'pace',
       actions: [{ action: 'log', title: 'Log a reading' }, ...snooze],
@@ -277,14 +286,14 @@ export function paceCheckin(input: PaceCheckinInput): Composed {
       const behind = needed - goal.target;
       body =
         behind > 0.05
-          ? `You're ${amountText(behind, goal.unit)} behind for ${month}. ${capitalise(when)}'s ${fmt(needed)} squares it.`
-          : `${capitalise(when)}'s ${amountText(needed, goal.unit)} keeps ${month} on track.`;
+          ? `You're ${amountText(behind, goal.unit)} behind${forPeriod}. ${capitalise(when)}'s ${fmt(needed)} squares it.`
+          : `${capitalise(when)}'s ${amountText(needed, goal.unit)} keeps ${period ?? 'you'} on track.`;
     } else {
       const behind = delta === null ? needed : -delta;
       body =
         fmt(behind) === fmt(needed)
-          ? `You're ${amountText(behind, goal.unit)} behind for ${month}. Logging ${fmt(needed)} ${when} puts you back on pace.`
-          : `You're ${amountText(behind, goal.unit)} behind for ${month}, and ${when === 'tonight' ? "tonight's" : "today's"} ${fmt(needed)} squares it.`;
+          ? `You're ${amountText(behind, goal.unit)} behind${forPeriod}. Logging ${fmt(needed)} ${when} puts you back on pace.`
+          : `You're ${amountText(behind, goal.unit)} behind${forPeriod}, and ${when === 'tonight' ? "tonight's" : "today's"} ${fmt(needed)} squares it.`;
     }
     return {
       title: `${label}: ${amountText(needed, goal.unit)} keeps you on pace`,
@@ -298,12 +307,12 @@ export function paceCheckin(input: PaceCheckinInput): Composed {
   // On pace or ahead: a day's share keeps it that way
   const perDay = roundUpAmount(goal.requiredPerDay ?? 0);
   if (perDay <= 0) {
-    return { title: `${label} is done for ${month}`, body: 'Nicely done.', url: '/', tag: 'pace' };
+    return { title: `${label} is done${forPeriod}`, body: 'Nicely done.', url: '/', tag: 'pace' };
   }
   const ahead = delta !== null && delta > 0 ? delta : 0;
   return {
     title: `${label}: ${amountText(perDay, goal.unit)} keeps you on pace`,
-    body: ahead > 0 ? `You're ${amountText(ahead, goal.unit)} ahead for ${month}. Keep it going?` : `You're right on pace for ${month}.`,
+    body: ahead > 0 ? `You're ${amountText(ahead, goal.unit)} ahead${forPeriod}. Keep it going?` : `You're right on pace${forPeriod}.`,
     url: logUrl(goal.goalId, perDay),
     tag: 'pace',
     actions: [{ action: 'log', title: `Log ${amountText(perDay, goal.unit)}` }, ...snooze],
@@ -449,24 +458,25 @@ export function milestone(input: MilestoneInput): Composed {
 export function finishedEarly(input: FinishedEarlyInput): Composed {
   const { goal, localDate } = input;
   const label = goalLabel(goal);
-  const month = monthName(localDate);
+  const period = periodOf(goal, localDate);
+  const forRest = period ? ` for the rest of ${period}` : '';
   const days = goal.daysLeft;
   if (days <= 0) return { title: `${label} is done`, body: 'Nicely done.', url: '/' };
 
   const title = `${label} done with ${daysText(days)} to spare`;
   const actions: PushAction[] = [{ action: 'open', title: 'Add a stretch goal' }];
   if (goal.goalType === 'measurement') {
-    return { title, body: `Nicely done. Want a new target for the rest of ${month}?`, url: '/', actions };
+    return { title, body: `Nicely done. Want a new target${forRest}?`, url: '/', actions };
   }
-  const elapsed = daysElapsedIn(localDate.slice(0, 7), localDate);
+  const elapsed = goal.daysElapsed ?? Number(localDate.slice(8, 10));
   const stretch =
     input.stretchAmount !== undefined ? input.stretchAmount : niceAmount((goal.done / Math.max(elapsed, 1)) * days);
   if (!stretch || stretch <= 0) {
-    return { title, body: `Nicely done. Want a stretch goal for the rest of ${month}?`, url: '/', actions };
+    return { title, body: `Nicely done. Want a stretch goal${forRest}?`, url: '/', actions };
   }
   return {
     title,
-    body: `Nicely done. Want a stretch goal for the rest of ${month}? ${fmt(stretch)} more ${unitFor(stretch, goal.unit)} fits your pace.`,
+    body: `Nicely done. Want a stretch goal${forRest}? ${fmt(stretch)} more ${unitFor(stretch, goal.unit)} fits your pace.`,
     url: '/',
     actions,
   };

@@ -1,6 +1,8 @@
-import { getDaysInMonth, parseISO, differenceInDays } from 'date-fns';
 import { pool } from '../db/pool';
-import { calcProgress } from './frequencyCalc';
+import { paceOf } from './goalPlan';
+import type { GoalSchedule, MonthProgress } from './goalPlan';
+import { GOAL_DATE_COLUMNS, goalValues, monthBounds, monthOf, planGoalOf, runsOnSql } from './goalDates';
+import type { GoalValues, PlanRow } from './goalDates';
 import { getUserStreak } from './streakService';
 import { getActiveChallenge } from './challengeService';
 import { appToday } from './appClock';
@@ -8,16 +10,16 @@ import { categoryUnitsJson, parseUnits } from './categoryUnits';
 import { CategoryUnit, FrequencyType, GoalStatus, GoalType } from '../types';
 
 /**
- * The day a dashboard is for. Routes pass `reference_date` as UTC midnight; without one it is
- * today on the group's clock. `selectedDay` is that calendar date and `paceDay` the same date at
- * local midnight, which is what calcProgress counts days against (the month start is local
- * midnight too). Passing the UTC instant instead drops a day wherever the server clock is behind UTC.
+ * The calendar day a dashboard is for. Routes pass `reference_date` as UTC midnight; without one
+ * it is today on the group's clock. `ref` is the same day as a Date, for the streak.
  */
-function viewedDay(referenceDate?: Date): { ref: Date; selectedDay: string; paceDay: Date } {
+function viewedDay(referenceDate?: Date): { ref: Date; selectedDay: string } {
   const ref = referenceDate ?? new Date(`${appToday()}T00:00:00Z`);
-  const selectedDay = ref.toISOString().split('T')[0];
-  return { ref, selectedDay, paceDay: parseISO(selectedDay) };
+  return { ref, selectedDay: ref.toISOString().slice(0, 10) };
 }
+
+/** `day` moved into the month from `first` to `last`. */
+const clampDay = (day: string, first: string, last: string): string => (day < first ? first : day > last ? last : day);
 
 /** The `category` of a goal row selected with cat_id / cat_name / cat_units. */
 function categoryOf(row: {
@@ -82,6 +84,13 @@ interface GoalWithProgress {
   user_id: string;
   category_id: string | null;
   period_key: string;
+  /** YYYY-MM-DD, both inclusive */
+  start_date: string;
+  end_date: string;
+  schedule: GoalSchedule | null;
+  season: { id: string; name: string } | null;
+  /** The goal's share of the month asked for; null for a goal that is exactly one calendar month */
+  month: MonthProgress | null;
   title: string;
   category: { id: string; name: string; units: CategoryUnit[] } | null;
   target_value: number;
@@ -133,7 +142,12 @@ export interface PersonalDashboardResponse {
   selected_day: string;
   /** YYYY-MM-DD: the last day this member logged progress or closed out, in any month; null if never */
   last_logged_on: string | null;
+  /** Goals running on the viewed day (in History: every goal that ran in the month) */
   goals: GoalWithProgress[];
+  /** Goals that start after the viewed day, soonest first; empty in History */
+  upcoming: GoalWithProgress[];
+  /** Goals that ended earlier in the viewed month, latest first; empty in History */
+  ended: GoalWithProgress[];
   active_challenge: ActiveChallengeInfo | null;
 }
 
@@ -176,30 +190,149 @@ export interface GroupCompareResponse {
   unconverted: { user: GroupDashboardUserEntry['user']; unit: string }[];
 }
 
+/** A goal row joined with its category and season. */
+type ApprovalRow = Parameters<typeof approvalOf>[0];
+interface GoalRow extends PlanRow, ApprovalRow {
+  id: string;
+  user_id: string;
+  category_id: string | null;
+  period_key: string;
+  title: string;
+  unit: string;
+  season_id: string | null;
+  season_name: string | null;
+  cat_id: string | null;
+  cat_name: string | null;
+  cat_units?: unknown;
+}
+
+const SEASON_COLUMNS = 's.id AS season_id, s.name AS season_name';
+
+/** A goal row as the dashboards send it, before entries and likes are filled in. */
+function toGoal(row: GoalRow, values: GoalValues, periodKey: string, day: string): GoalWithProgress {
+  const plan = planGoalOf(row);
+  const pace = paceOf(plan, values.current, day);
+  return {
+    id: row.id,
+    user_id: row.user_id,
+    category_id: row.category_id ?? null,
+    period_key: row.period_key,
+    start_date: plan.start_date,
+    end_date: plan.end_date,
+    schedule: plan.schedule,
+    season: row.season_id ? { id: row.season_id, name: row.season_name! } : null,
+    month: monthOf(plan, periodKey, values, day),
+    title: row.title,
+    category: categoryOf(row),
+    target_value: plan.target_value,
+    unit: row.unit,
+    frequency_type: plan.frequency_type,
+    goal_type: plan.goal_type,
+    start_value: plan.start_value,
+    current_value: values.current,
+    expected_value: pace.expected,
+    percentage: Math.round(pace.percentage * 100) / 100,
+    on_track: pace.onTrack,
+    recent_entries: [],
+    day_entries: [],
+    day_entry_count: 0,
+    like_count: 0,
+    liked_by: [],
+    ...approvalOf(row),
+  };
+}
+
+/** The values of the goals in `rows` as of `day`, and as each goal built from them. */
+async function withProgress(rows: GoalRow[], periodKey: string, day: string): Promise<GoalWithProgress[]> {
+  const plans = rows.map((row) => ({ id: row.id as string, ...planGoalOf(row) }));
+  const values = await goalValues(plans, day, monthBounds(periodKey).first);
+  return rows.map((row) => toGoal(row, values.get(row.id)!, periodKey, day));
+}
+
+/** Likes on `day` for every goal in `goals`, in one query. */
+async function addLikes(goals: GoalWithProgress[], day: string): Promise<void> {
+  if (goals.length === 0) return;
+  const likesResult = await pool.query<{ goal_id: string; liker_user_id: string }>(
+    `SELECT goal_id, liker_user_id
+     FROM likes
+     WHERE goal_id = ANY($1) AND liked_for = $2`,
+    [goals.map((g) => g.id), day],
+  );
+  const likersMap = new Map<string, string[]>();
+  for (const row of likesResult.rows) {
+    const existing = likersMap.get(row.goal_id) ?? [];
+    existing.push(row.liker_user_id);
+    likersMap.set(row.goal_id, existing);
+  }
+  for (const goal of goals) {
+    const liked_by = likersMap.get(goal.id) ?? [];
+    goal.liked_by = liked_by;
+    goal.like_count = liked_by.length;
+  }
+}
+
+/** Each goal's five most recent entries up to `day`, and the entries logged on `day` itself. */
+async function addEntries(goals: GoalWithProgress[], day: string): Promise<void> {
+  if (goals.length === 0) return;
+  const ids = goals.map((g) => g.id);
+  const [recent, onDay] = await Promise.all([
+    pool.query<ProgressEntrySlim & { goal_id: string }>(
+      `SELECT goal_id, id, value, logged_for, note, logged_unit, logged_value
+       FROM (
+         SELECT pe.*, ROW_NUMBER() OVER (PARTITION BY goal_id ORDER BY logged_for DESC, created_at DESC) AS n
+         FROM progress_entries pe
+         WHERE goal_id = ANY($1) AND logged_for <= $2
+       ) ranked
+       WHERE n <= 5
+       ORDER BY goal_id, n`,
+      [ids, day],
+    ),
+    pool.query<ProgressEntrySlim & { goal_id: string }>(
+      `SELECT goal_id, id, value, logged_for, note, logged_unit, logged_value FROM progress_entries
+       WHERE goal_id = ANY($1) AND logged_for = $2
+       ORDER BY created_at DESC`,
+      [ids, day],
+    ),
+  ]);
+  const byId = new Map(goals.map((g) => [g.id, g]));
+  for (const { goal_id, ...entry } of recent.rows) byId.get(goal_id)!.recent_entries.push(entry);
+  for (const { goal_id, ...entry } of onDay.rows) byId.get(goal_id)!.day_entries.push(entry);
+  for (const goal of goals) goal.day_entry_count = goal.day_entries.length;
+}
+
+/**
+ * One member's dashboard for a month. `goals` are those running on the viewed day, clamped into
+ * the month (so a one-month goal shows whenever its month is on screen). With `history` it is the
+ * month looked back on instead: every goal that ran in it, as it stood on the month's last day (or
+ * today, for the month still running).
+ */
 export async function getPersonalDashboard(
   userId: string,
   periodKey: string,
   referenceDate?: Date,
-  options: { activeOnly?: boolean } = {},
+  options: { activeOnly?: boolean; history?: boolean } = {},
 ): Promise<PersonalDashboardResponse> {
-  const monthStart = parseISO(`${periodKey}-01`);
-  const daysInMonth = getDaysInMonth(monthStart);
-  const { ref, selectedDay, paceDay } = viewedDay(referenceDate);
-  const monthEnd = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0);
-  const clampedRef = paceDay < monthStart ? monthStart : paceDay > monthEnd ? monthEnd : paceDay;
-  const daysElapsed = differenceInDays(clampedRef, monthStart) + 1;
+  const { first, last } = monthBounds(periodKey);
+  const { ref, selectedDay: viewed } = viewedDay(referenceDate);
+  // Looking back, nothing after the month counts
+  const selectedDay = options.history && viewed > last ? last : viewed;
+  const inMonth = clampDay(selectedDay, first, last);
+  const daysElapsed = Number(inMonth.slice(8, 10));
   const weeksElapsed = Math.round((daysElapsed / 7) * 100) / 100;
 
-  // Get all goals for this user+period. The owner also sees goals waiting for (or refused)
-  // approval, with the decision that applies to them; `activeOnly` leaves those out (what others see).
+  // Every goal of this user that has not ended before the month (History: that ran in it). The
+  // owner also sees goals waiting for (or refused) approval, with the decision that applies to
+  // them; `activeOnly` leaves those out (what others see).
   const goalsResult = await pool.query(
-    `SELECT g.*, c.id AS cat_id, c.name AS cat_name, c.status AS cat_status,
+    `SELECT g.*, ${GOAL_DATE_COLUMNS}, ${SEASON_COLUMNS},
+            c.id AS cat_id, c.name AS cat_name, c.status AS cat_status,
             c.decision_note AS cat_note, c.decided_at AS cat_decided_at,
             (SELECT display_name FROM users WHERE id = c.decided_by) AS cat_decided_by,
             cu.decision_note AS unit_note, cu.decided_at AS unit_decided_at,
             (SELECT display_name FROM users WHERE id = cu.decided_by) AS unit_decided_by,
             ${categoryUnitsJson('c.id', 'display')} AS cat_units
      FROM goals g
+     LEFT JOIN seasons s ON s.id = g.season_id
      LEFT JOIN categories c ON g.category_id = c.id
      LEFT JOIN LATERAL (
        SELECT cu2.decision_note, cu2.decided_at, cu2.decided_by
@@ -208,111 +341,29 @@ export async function getPersonalDashboard(
        ORDER BY (cu2.status = 'rejected') = (g.status = 'rejected') DESC, cu2.created_at DESC
        LIMIT 1
      ) cu ON TRUE
-     WHERE g.user_id = $1 AND g.period_key = $2${options.activeOnly ? " AND g.status = 'active'" : ''}
+     WHERE g.user_id = $1 AND g.end_date >= $2::date${options.history ? ' AND g.start_date <= $3::date' : ''}${
+       options.activeOnly ? " AND g.status = 'active'" : ''
+     }
      ORDER BY g.created_at ASC`,
-    [userId, periodKey],
+    options.history ? [userId, first, last] : [userId, first],
   );
 
-  const goals: GoalWithProgress[] = [];
-
-  for (const row of goalsResult.rows) {
-    let currentValue: number;
-    if (row.goal_type === 'measurement') {
-      // Latest entry up to the selected day
-      const latestResult = await pool.query(
-        `SELECT value FROM progress_entries
-         WHERE goal_id = $1 AND logged_for <= $2
-         ORDER BY logged_for DESC, created_at DESC
-         LIMIT 1`,
-        [row.id, selectedDay],
-      );
-      currentValue = latestResult.rows.length > 0
-        ? parseFloat(latestResult.rows[0].value)
-        : parseFloat(row.start_value ?? row.target_value);
-    } else {
-      // Sum of entries up to and including the selected day
-      const sumResult = await pool.query(
-        `SELECT COALESCE(SUM(value), 0) AS current_value FROM progress_entries
-         WHERE goal_id = $1 AND logged_for <= $2`,
-        [row.id, selectedDay],
-      );
-      currentValue = parseFloat(sumResult.rows[0].current_value);
-    }
-
-    // Recent 5 entries up to selected day
-    const recentResult = await pool.query(
-      `SELECT id, value, logged_for, note, logged_unit, logged_value FROM progress_entries
-       WHERE goal_id = $1 AND logged_for <= $2
-       ORDER BY logged_for DESC, created_at DESC
-       LIMIT 5`,
-      [row.id, selectedDay],
-    );
-
-    // Entries logged on exactly the selected day
-    const dayResult = await pool.query(
-      `SELECT id, value, logged_for, note, logged_unit, logged_value FROM progress_entries
-       WHERE goal_id = $1 AND logged_for = $2
-       ORDER BY created_at DESC`,
-      [row.id, selectedDay],
-    );
-
-    const startValue = row.start_value != null ? parseFloat(row.start_value) : undefined;
-    const calc = calcProgress(
-      row.frequency_type as FrequencyType,
-      currentValue,
-      parseFloat(row.target_value),
-      periodKey,
-      paceDay,
-      row.goal_type as GoalType,
-      startValue,
-    );
-
-    goals.push({
-      id: row.id,
-      user_id: row.user_id,
-      category_id: row.category_id ?? null,
-      period_key: periodKey,
-      title: row.title,
-      category: categoryOf(row),
-      target_value: parseFloat(row.target_value),
-      unit: row.unit,
-      frequency_type: row.frequency_type,
-      goal_type: row.goal_type as GoalType,
-      start_value: row.start_value != null ? parseFloat(row.start_value) : null,
-      current_value: currentValue,
-      expected_value: calc.expectedValue,
-      percentage: Math.round(calc.percentage * 100) / 100,
-      on_track: calc.onTrack,
-      recent_entries: recentResult.rows,
-      day_entries: dayResult.rows,
-      day_entry_count: dayResult.rows.length,
-      like_count: 0,
-      liked_by: [],
-      ...approvalOf(row),
-    });
+  const all = await withProgress(goalsResult.rows, periodKey, selectedDay);
+  let goals = all;
+  let upcoming: GoalWithProgress[] = [];
+  let ended: GoalWithProgress[] = [];
+  if (!options.history) {
+    goals = all.filter((g) => g.start_date <= inMonth && g.end_date >= inMonth);
+    // Sorting is stable, so goals with the same date stay oldest first
+    upcoming = all.filter((g) => g.start_date > inMonth).sort((a, b) => a.start_date.localeCompare(b.start_date));
+    ended = all
+      .filter((g) => g.end_date >= first && g.end_date < inMonth && g.status !== 'rejected')
+      .sort((a, b) => b.end_date.localeCompare(a.end_date));
   }
 
-  // Batch-load likes for all goals on selectedDay
-  if (goals.length > 0) {
-    const goalIds = goals.map((g) => g.id);
-    const likesResult = await pool.query<{ goal_id: string; liker_user_id: string }>(
-      `SELECT goal_id, liker_user_id
-       FROM likes
-       WHERE goal_id = ANY($1) AND liked_for = $2`,
-      [goalIds, selectedDay],
-    );
-    const likersMap = new Map<string, string[]>();
-    for (const row of likesResult.rows) {
-      const existing = likersMap.get(row.goal_id) ?? [];
-      existing.push(row.liker_user_id);
-      likersMap.set(row.goal_id, existing);
-    }
-    for (const goal of goals) {
-      const liked_by = likersMap.get(goal.id) ?? [];
-      goal.liked_by = liked_by;
-      goal.like_count = liked_by.length;
-    }
-  }
+  const shown = [...goals, ...upcoming, ...ended];
+  await addEntries(shown, selectedDay);
+  await addLikes(shown, selectedDay);
 
   const streak = await getUserStreak(userId, ref);
 
@@ -359,7 +410,7 @@ export async function getPersonalDashboard(
 
   return {
     period_key: periodKey,
-    days_in_month: daysInMonth,
+    days_in_month: Number(last.slice(8, 10)),
     days_elapsed: daysElapsed,
     weeks_elapsed: weeksElapsed,
     streak,
@@ -367,6 +418,8 @@ export async function getPersonalDashboard(
     selected_day: selectedDay,
     last_logged_on: lastLoggedOn,
     goals,
+    upcoming,
+    ended,
     active_challenge: activeChallengeInfo,
   };
 }
@@ -376,129 +429,46 @@ export async function getGroupDashboard(
   periodKey: string,
   referenceDate?: Date,
 ): Promise<GroupDashboardResponse> {
-  const { selectedDay, paceDay } = viewedDay(referenceDate);
+  const { first, last } = monthBounds(periodKey);
+  const { selectedDay } = viewedDay(referenceDate);
 
   const usersResult = await pool.query(
     `SELECT id, display_name, avatar_color FROM users WHERE group_id = $1 ORDER BY sort_order ASC`,
     [groupId],
   );
 
-  const users: GroupDashboardUserEntry[] = [];
-
-  for (const userRow of usersResult.rows) {
-    const goalsResult = await pool.query(
-      `SELECT g.*, c.id AS cat_id, c.name AS cat_name, ${categoryUnitsJson('c.id')} AS cat_units,
-              CASE
-                WHEN g.goal_type = 'measurement' THEN (
-                  SELECT pe2.value
-                  FROM progress_entries pe2
-                  WHERE pe2.goal_id = g.id AND pe2.logged_for <= $3
-                  ORDER BY pe2.logged_for DESC, pe2.created_at DESC
-                  LIMIT 1
-                )
-                ELSE COALESCE(SUM(pe.value), 0)
-              END AS current_value
-       FROM goals g
-       LEFT JOIN categories c ON g.category_id = c.id
-       LEFT JOIN progress_entries pe ON pe.goal_id = g.id
-         AND g.goal_type = 'accumulation'
-         AND pe.logged_for <= $3
-       WHERE g.user_id = $1 AND g.period_key = $2 AND g.status = 'active'
-       GROUP BY g.id, c.id, c.name
-       ORDER BY g.created_at ASC`,
-      [userRow.id, periodKey, selectedDay],
-    );
-
-    const goals: GoalWithProgress[] = goalsResult.rows.map((row) => {
-      const startValue = row.start_value != null ? parseFloat(row.start_value) : undefined;
-      const rawCurrentValue = row.current_value;
-      const currentValue = rawCurrentValue != null
-        ? parseFloat(rawCurrentValue)
-        : (startValue ?? parseFloat(row.target_value));
-      const targetValue = parseFloat(row.target_value);
-      const calc = calcProgress(
-        row.frequency_type as FrequencyType,
-        currentValue,
-        targetValue,
-        periodKey,
-        paceDay,
-        row.goal_type as GoalType,
-        startValue,
-      );
-      return {
-        id: row.id,
-        user_id: row.user_id,
-        category_id: row.category_id ?? null,
-        period_key: periodKey,
-        title: row.title,
-        category: categoryOf(row),
-        target_value: targetValue,
-        unit: row.unit,
-        frequency_type: row.frequency_type,
-        goal_type: row.goal_type as GoalType,
-        start_value: row.start_value != null ? parseFloat(row.start_value) : null,
-        current_value: currentValue,
-        expected_value: calc.expectedValue,
-        percentage: Math.round(calc.percentage * 100) / 100,
-        on_track: calc.onTrack,
-        recent_entries: [],
-        day_entries: [],
-        day_entry_count: 0,
-        like_count: 0,
-        liked_by: [],
-        ...NOT_DECIDED,
-        status: 'active' as const,
-      };
-    });
-
-    users.push({
-      user: { id: userRow.id, display_name: userRow.display_name, avatar_color: userRow.avatar_color },
-      goals,
-    });
-  }
+  // Everyone's active goals that run on the viewed day, clamped into the month
+  const goalsResult = await pool.query(
+    `SELECT g.*, ${GOAL_DATE_COLUMNS}, ${SEASON_COLUMNS},
+            c.id AS cat_id, c.name AS cat_name, ${categoryUnitsJson('c.id')} AS cat_units
+     FROM goals g
+     JOIN users u ON u.id = g.user_id
+     LEFT JOIN seasons s ON s.id = g.season_id
+     LEFT JOIN categories c ON g.category_id = c.id
+     WHERE u.group_id = $1 AND ${runsOnSql('$2')} AND g.status = 'active'
+     ORDER BY g.created_at ASC`,
+    [groupId, clampDay(selectedDay, first, last)],
+  );
+  const allGoals = await withProgress(goalsResult.rows, periodKey, selectedDay);
 
   // Batch-load day entry counts and likes for all goals
-  const allGoals = users.flatMap((u) => u.goals);
   if (allGoals.length > 0) {
-    const goalIds = allGoals.map((g) => g.id);
-
-    const [entryCounts, likesResult] = await Promise.all([
-      pool.query<{ goal_id: string; count: number }>(
-        `SELECT goal_id, COUNT(*)::int AS count
-         FROM progress_entries
-         WHERE goal_id = ANY($1) AND logged_for = $2
-         GROUP BY goal_id`,
-        [goalIds, selectedDay],
-      ),
-      pool.query<{ goal_id: string; liker_user_id: string }>(
-        `SELECT goal_id, liker_user_id
-         FROM likes
-         WHERE goal_id = ANY($1) AND liked_for = $2`,
-        [goalIds, selectedDay],
-      ),
-    ]);
-
-    const entryCountMap = new Map<string, number>();
-    for (const row of entryCounts.rows) {
-      entryCountMap.set(row.goal_id, row.count);
-    }
-
-    const likersMap = new Map<string, string[]>();
-    for (const row of likesResult.rows) {
-      const existing = likersMap.get(row.goal_id) ?? [];
-      existing.push(row.liker_user_id);
-      likersMap.set(row.goal_id, existing);
-    }
-
-    for (const userEntry of users) {
-      for (const goal of userEntry.goals) {
-        goal.day_entry_count = entryCountMap.get(goal.id) ?? 0;
-        const liked_by = likersMap.get(goal.id) ?? [];
-        goal.liked_by = liked_by;
-        goal.like_count = liked_by.length;
-      }
-    }
+    const entryCounts = await pool.query<{ goal_id: string; count: number }>(
+      `SELECT goal_id, COUNT(*)::int AS count
+       FROM progress_entries
+       WHERE goal_id = ANY($1) AND logged_for = $2
+       GROUP BY goal_id`,
+      [allGoals.map((g) => g.id), selectedDay],
+    );
+    const entryCountMap = new Map(entryCounts.rows.map((r) => [r.goal_id, r.count]));
+    for (const goal of allGoals) goal.day_entry_count = entryCountMap.get(goal.id) ?? 0;
+    await addLikes(allGoals, selectedDay);
   }
 
-  return { users };
+  return {
+    users: usersResult.rows.map((u) => ({
+      user: { id: u.id, display_name: u.display_name, avatar_color: u.avatar_color },
+      goals: allGoals.filter((g) => g.user_id === u.id),
+    })),
+  };
 }

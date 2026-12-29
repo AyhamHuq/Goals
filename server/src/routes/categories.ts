@@ -17,6 +17,7 @@ import {
   rejectUnit,
   updateGoalType,
 } from '../services/goalTypeService';
+import { appToday } from '../services/appClock';
 
 const router = Router();
 const log = logger.child({ module: 'categories' });
@@ -94,7 +95,7 @@ function notify(userId: string | null, message: Message): void {
 // and how many non-archived active goals the group has in it this month
 router.get('/', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const periodKey = new Date().toISOString().slice(0, 7);
+    const periodKey = appToday().slice(0, 7);
     res.json(await listGoalTypes(memberOf(req).group_id, periodKey));
   } catch (err) {
     next(err);

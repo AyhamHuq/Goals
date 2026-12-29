@@ -99,7 +99,7 @@ describe('POST /api/goals/carry-over', () => {
     // Source goals: mine, last month (the month before the app clock's today), by id
     const sourceCall = mockQuery.mock.calls.find((c) => SOURCE_SQL.test(c[0]))!;
     expect(sourceCall[1]).toContain(ME_ID);
-    expect(sourceCall[1]).toContain('2026-11');
+    expect(sourceCall[1]).toContain('2026-11-01');
     expect(sourceCall[1]).toContainEqual([FROM_A]);
 
     // The new goal: this period, the new target, the type's spelling of the unit, the type's goal_type
@@ -121,7 +121,7 @@ describe('POST /api/goals/carry-over', () => {
       .send({ goals: [{ from_goal_id: FROM_A, target_value: 330 }] });
 
     const sourceCall = mockQuery.mock.calls.find((c) => SOURCE_SQL.test(c[0]))!;
-    expect(sourceCall[1]).toContain('2026-12');
+    expect(sourceCall[1]).toContain('2026-12-01');
     expect(mockQuery.mock.calls.find((c) => INSERT_SQL.test(c[0]))![1][2]).toBe('2027-01');
   });
 
@@ -206,7 +206,7 @@ describe('POST /api/goals/carry-over', () => {
     expect(mockQuery.mock.calls.map((c) => c[0])).toContain('ROLLBACK');
 
     const dup = mockQuery.mock.calls.find((c) => DUPLICATE_SQL.test(c[0]))!;
-    expect(dup[1]).toEqual([ME_ID, '2026-12', [CAT_READING]]);
+    expect(dup[1]).toEqual([ME_ID, '2026-12-01', [CAT_READING]]);
   });
 
   it('rolls everything back when an insert fails', async () => {

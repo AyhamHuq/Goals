@@ -4,8 +4,9 @@ import { appToday, isValidTimeZone } from '../appClock';
 import { compose } from './composer';
 import { deliver } from './dispatcher';
 import { goalFacts } from './facts';
-import { buildPaceGoal } from './pace';
-import type { FrequencyType, GoalType } from '../../types';
+import { progressOf } from '../goalPlan';
+import { GOAL_DATE_COLUMNS, planGoalOf } from '../goalDates';
+import type { PlanRow } from '../goalDates';
 import type { Message } from './types';
 
 /**
@@ -14,13 +15,14 @@ import type { Message } from './types';
  *
  *  1. Any log clears `users.reminders_paused_at`, the pause the lapse journey sets at day 14, so
  *     check-ins start again.
- *  2. A log that takes a goal across 50%, 80% or 100% of its month sends a milestone. Several
- *     thresholds at once send only the highest. Crossing 100% with days left in the month sends
+ *  2. A log that takes a running goal across 50%, 80% or 100% of its whole target sends a
+ *     milestone. Several thresholds at once send only the highest. Crossing 100% with days left
+ *     in the goal sends
  *     "finished early" (with the offer of a stretch goal) instead of the 100% milestone.
  *
  * Corrections (0 or a negative amount) never send anything. Dedupe keys (`milestone:<goal>:<n>`,
  * `finished_early:<goal>`) make a threshold fire once per goal, even if a member logs it away and
- * back. "This month" is the group clock's month, the same as the dashboard's `period_key`.
+ * back. "Running" is by the group clock's day, the same as the dashboard's.
  */
 
 export const MILESTONE_THRESHOLDS = [50, 80, 100] as const;
@@ -44,13 +46,7 @@ export interface ProgressLogged {
   value: number;
 }
 
-interface GoalRow {
-  period_key: string;
-  frequency_type: FrequencyType;
-  goal_type: GoalType;
-  unit: string;
-  target_value: string;
-  start_value: string | null;
+interface GoalRow extends PlanRow {
   timezone: string | null;
   before_value: string | null;
   after_value: string | null;
@@ -75,7 +71,7 @@ const toNumber = (v: string | null): number | null => (v == null ? null : parseF
 
 /** A goal's value with the dashboard's fallback for a measurement goal that has no reading. */
 function valueOf(row: GoalRow, raw: string | null): number {
-  return toNumber(raw) ?? toNumber(row.start_value) ?? parseFloat(row.target_value);
+  return toNumber(raw) ?? Number(row.start_value ?? row.target_value);
 }
 
 export async function onProgressLogged(input: ProgressLogged, now: Date = new Date()): Promise<void> {
@@ -91,8 +87,8 @@ export async function onProgressLogged(input: ProgressLogged, now: Date = new Da
 
   const today = appToday(now);
   const { rows } = await pool.query<GoalRow>(
-    `SELECT g.period_key, g.frequency_type, g.goal_type, g.unit, g.target_value, g.start_value,
-            u.timezone,
+    `SELECT g.frequency_type, g.goal_type, g.target_value, g.start_value, g.schedule,
+            ${GOAL_DATE_COLUMNS}, u.timezone,
             ${progressSql(true)} AS before_value,
             ${progressSql(false)} AS after_value
      FROM goals g
@@ -101,22 +97,11 @@ export async function onProgressLogged(input: ProgressLogged, now: Date = new Da
     [goalId, userId, today, entryId],
   );
   const row = rows[0];
-  // Not an active goal of this month (a backfill into an earlier month earns no milestone)
-  if (!row || row.period_key !== today.slice(0, 7)) return;
+  // Not an active goal running today (a backfill into one that is over earns no milestone)
+  if (!row || today < row.start_date || today > row.end_date) return;
 
-  const percentage = (current: number) =>
-    buildPaceGoal(
-      {
-        periodKey: row.period_key,
-        frequencyType: row.frequency_type,
-        goalType: row.goal_type,
-        target: parseFloat(row.target_value),
-        startValue: toNumber(row.start_value),
-        current,
-        unit: row.unit,
-      },
-      today,
-    ).percentage;
+  const plan = planGoalOf(row);
+  const percentage = (current: number) => progressOf(plan, current, today);
 
   const threshold = crossedThreshold(percentage(valueOf(row, row.before_value)), percentage(valueOf(row, row.after_value)));
   if (threshold === null) return;

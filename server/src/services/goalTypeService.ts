@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import { pool } from '../db/pool';
 import { inTransaction } from '../db/transaction';
 import { isUuid } from './accessService';
+import { appToday } from './appClock';
 import { categoryUnitsJson, parseUnits } from './categoryUnits';
 import type { ApprovalStatus, CategoryUnit, GoalStatus, GoalType, MemberContext } from '../types';
 
@@ -95,7 +96,8 @@ export interface TypeEdits {
 const SUMMARY_COLUMNS = `c.id, c.name, c.icon, c.sort_order, c.goal_type, c.status,
        ${categoryUnitsJson('c.id')} AS units,
        (SELECT COUNT(*)::int FROM goals g
-        WHERE g.category_id = c.id AND g.period_key = $2 AND NOT g.is_archived
+        WHERE g.category_id = c.id AND g.start_date < $2::date + INTERVAL '1 month'
+          AND g.end_date >= $2::date AND NOT g.is_archived
           AND g.status = 'active') AS goals_this_month`;
 
 interface SummaryRow {
@@ -131,16 +133,15 @@ export async function listGoalTypes(
      FROM categories c
      WHERE c.group_id = $1 AND c.status = 'approved'
      ORDER BY c.sort_order ASC, c.created_at ASC`,
-    [groupId, periodKey],
+    [groupId, `${periodKey}-01`],
   );
   return rows.map(toSummary);
 }
 
 async function summaryOf(client: Queryable, categoryId: string): Promise<GoalTypeSummary> {
-  const periodKey = new Date().toISOString().slice(0, 7);
   const { rows } = await client.query<SummaryRow>(
     `SELECT ${SUMMARY_COLUMNS} FROM categories c WHERE c.id = $1`,
-    [categoryId, periodKey],
+    [categoryId, `${appToday().slice(0, 7)}-01`],
   );
   return toSummary(rows[0]);
 }

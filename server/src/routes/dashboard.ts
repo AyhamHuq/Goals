@@ -3,6 +3,7 @@ import { getPersonalDashboard, getGroupDashboard } from '../services/dashboardSe
 import { memberOf } from '../middleware/requireAuth';
 import { getGroupCompare } from '../services/compareService';
 import { categoryInMyGroup, isUuid, resolveReadableUserId } from '../services/accessService';
+import { PERIOD_KEY, isIsoDay } from '../services/goalDates';
 
 const router = Router();
 
@@ -10,8 +11,8 @@ const router = Router();
 router.get('/personal', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { period_key } = req.query;
-    if (!period_key || typeof period_key !== 'string') {
-      res.status(400).json({ error: 'period_key query parameter is required' });
+    if (typeof period_key !== 'string' || !PERIOD_KEY.test(period_key)) {
+      res.status(400).json({ error: 'period_key query parameter must be YYYY-MM' });
       return;
     }
     const me = memberOf(req);
@@ -35,8 +36,8 @@ router.get('/personal', async (req: Request, res: Response, next: NextFunction):
 router.get('/group', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { period_key } = req.query;
-    if (!period_key || typeof period_key !== 'string') {
-      res.status(400).json({ error: 'period_key query parameter is required' });
+    if (typeof period_key !== 'string' || !PERIOD_KEY.test(period_key)) {
+      res.status(400).json({ error: 'period_key query parameter must be YYYY-MM' });
       return;
     }
     const refDate = typeof req.query.reference_date === 'string'
@@ -48,15 +49,6 @@ router.get('/group', async (req: Request, res: Response, next: NextFunction): Pr
     next(err);
   }
 });
-
-const PERIOD_KEY = /^\d{4}-(0[1-9]|1[0-2])$/;
-
-/** A real calendar day written YYYY-MM-DD (2026-02-30 is not one). */
-function isIsoDay(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const d = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
-}
 
 // GET /api/dashboard/group/compare?category_id=&period_key=&reference_date=
 // Everyone's progress in one goal type, in its main unit (the Family race view). Always my own group.

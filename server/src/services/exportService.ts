@@ -2,6 +2,7 @@ import { strToU8, zipSync } from 'fflate';
 import { pool } from '../db/pool';
 import { config } from '../config';
 import { monthEnd, monthStart } from './appClock';
+import { GOAL_DATE_COLUMNS, overlapsSql } from './goalDates';
 import { isUuid } from './accessService';
 
 export const EXPORT_FILES = ['activity', 'goals', 'weekly', 'challenges'] as const;
@@ -99,17 +100,17 @@ async function activityCsv({ groupId, from, to }: Window): Promise<string> {
 async function goalsCsv({ groupId, from, to }: Window): Promise<string> {
   const { rows } = await pool.query(
     `SELECT u.display_name AS member, g.period_key, g.title, c.name AS category, g.target_value, g.unit,
-            g.frequency_type, g.goal_type, g.start_value, g.status
+            g.frequency_type, g.goal_type, g.start_value, g.status, ${GOAL_DATE_COLUMNS}
      FROM goals g
      JOIN users u ON u.id = g.user_id
      LEFT JOIN categories c ON c.id = g.category_id
-     WHERE u.group_id = $1 AND g.period_key BETWEEN $2 AND $3 AND NOT g.is_archived
-     ORDER BY g.period_key, u.display_name, g.created_at`,
-    [groupId, (from ?? FAR_PAST).slice(0, 7), to.slice(0, 7)],
+     WHERE u.group_id = $1 AND ${overlapsSql('$2', '$3')} AND NOT g.is_archived
+     ORDER BY g.start_date, u.display_name, g.created_at`,
+    [groupId, monthStart(from ?? FAR_PAST), monthEnd(to)],
   );
   return toCsv(
-    ['Member', 'Month', 'Goal', 'Type', 'Target', 'Unit', 'Frequency', 'Tracked as', 'Start value', 'Status'],
-    rows.map((r) => [r.member, r.period_key, r.title, r.category, r.target_value, r.unit, r.frequency_type, r.goal_type, r.start_value, r.status]),
+    ['Member', 'Month', 'Goal', 'Type', 'Target', 'Unit', 'Frequency', 'Tracked as', 'Start value', 'Status', 'Start date', 'End date'],
+    rows.map((r) => [r.member, r.period_key, r.title, r.category, r.target_value, r.unit, r.frequency_type, r.goal_type, r.start_value, r.status, r.start_date, r.end_date]),
   );
 }
 

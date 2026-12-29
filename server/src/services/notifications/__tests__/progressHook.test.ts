@@ -24,7 +24,8 @@ interface GoalRowOver {
   frequency_type?: string;
   target_value?: string;
   start_value?: string | null;
-  period_key?: string;
+  start_date?: string;
+  end_date?: string;
   timezone?: string | null;
   before_value?: string | null;
   after_value?: string | null;
@@ -43,7 +44,8 @@ function world(over: GoalRowOver | null = {}, pausedCleared = 0) {
             frequency_type: 'total',
             target_value: '100',
             start_value: null,
-            period_key: '2026-12',
+            start_date: '2026-12-01',
+            end_date: '2026-12-31',
             timezone: null,
             before_value: '40',
             after_value: '55',
@@ -179,7 +181,7 @@ describe('onProgressLogged', () => {
   });
 
   it('ignores a goal that is not this month (a backfilled past month)', async () => {
-    world({ period_key: '2026-11' });
+    world({ start_date: '2026-11-01', end_date: '2026-11-30' });
     await log();
     expect(mockDeliver).not.toHaveBeenCalled();
   });

@@ -1,5 +1,8 @@
 import { pool } from '../db/pool';
-import { addDays, appToday, daysBetween, monthEnd } from './appClock';
+import { addDays, appToday, daysBetween } from './appClock';
+import { phaseOn } from './goalPlan';
+import { GOAL_DATE_COLUMNS, monthBounds, overlapsSql, planGoalOf } from './goalDates';
+import type { PlanRow } from './goalDates';
 import { categoryUnitsJson, parseUnits } from './categoryUnits';
 import { toMainUnit } from './notifications/pace';
 import type { GroupCompareMember, GroupCompareResponse } from './dashboardService';
@@ -15,15 +18,15 @@ type CompareRefusal = { error: 'not_found' };
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-interface GoalDayRow {
+interface GoalDayRow extends PlanRow {
   user_id: string;
   display_name: string;
   avatar_color: string;
   sort_order: number;
   goal_id: string;
   unit: string;
-  start_value: string | number | null;
-  target_value: string | number;
+  /** The last reading before the month, for a reading goal that began before it */
+  carried: string | number | null;
   /** YYYY-MM-DD, null for a goal with no entries in the window */
   day: string | null;
   amount: string | number;
@@ -35,11 +38,13 @@ interface GoalDayRow {
  *
  * - A month that has not started has `days: 0` and empty `daily` arrays (the dashboards pin such a
  *   month to day 1; a race over zero days has nothing to draw).
+ * - Every goal that runs in the month counts, with the entries logged inside the month.
  * - Only active, unarchived goals count. Goals waiting for approval are private to their owner.
  * - `progress_entries.value` is stored in the goal's own unit; each goal converts to the main unit
  *   with its unit's to_base. A goal whose unit has no rate is listed in `unconverted` and adds nothing.
  * - A measurement goal contributes the change between its latest reading each day and its
- *   previous reading (or start value). Movement toward the target is positive.
+ *   previous reading: the one before the month for a goal that began earlier, else its start
+ *   value. Movement the way the goal was headed on that day (phaseOn) is positive.
  * - Answers `not_found` for a category of another group or one that is not approved.
  */
 export async function getGroupCompare(
@@ -59,9 +64,8 @@ export async function getGroupCompare(
   const measurement = cat.goal_type === 'measurement';
   const units = parseUnits(cat.units);
 
-  const start = `${periodKey}-01`;
+  const { first: start, last: lastDay } = monthBounds(periodKey);
   const viewed = referenceDate ?? appToday();
-  const lastDay = monthEnd(start);
   const end = viewed < lastDay ? viewed : lastDay;
   const days = Math.max(daysBetween(start, end) + 1, 0);
 
@@ -70,19 +74,27 @@ export async function getGroupCompare(
   const dailyValue = measurement
     ? '(ARRAY_AGG(pe.value ORDER BY pe.created_at DESC, pe.id DESC))[1]'
     : 'SUM(pe.value)';
+  const carried = measurement
+    ? `CASE WHEN g.start_date < $3::date THEN (
+         SELECT before.value FROM progress_entries before
+         WHERE before.goal_id = g.id AND before.logged_for < $3::date
+         ORDER BY before.logged_for DESC, before.created_at DESC, before.id DESC LIMIT 1) END`
+    : 'NULL';
   const { rows } = await pool.query<GoalDayRow>(
     `SELECT u.id AS user_id, u.display_name, u.avatar_color, u.sort_order,
-            g.id AS goal_id, g.unit, g.start_value, g.target_value,
+            g.id AS goal_id, g.unit, g.start_value, g.target_value, g.frequency_type, g.goal_type, g.schedule,
+            ${GOAL_DATE_COLUMNS},
+            ${carried} AS carried,
             to_char(pe.logged_for, 'YYYY-MM-DD') AS day,
             COALESCE(${dailyValue}, 0) AS amount
      FROM goals g
      JOIN users u ON u.id = g.user_id
-     LEFT JOIN progress_entries pe ON pe.goal_id = g.id AND pe.logged_for BETWEEN $4 AND $5
-     WHERE u.group_id = $1 AND g.category_id = $2 AND g.period_key = $3
+     LEFT JOIN progress_entries pe ON pe.goal_id = g.id AND pe.logged_for BETWEEN $3 AND $5
+     WHERE u.group_id = $1 AND g.category_id = $2 AND ${overlapsSql('$3', '$4')}
        AND g.status = 'active' AND NOT g.is_archived
      GROUP BY u.id, g.id, pe.logged_for
      ORDER BY u.sort_order, u.created_at, g.created_at, pe.logged_for`,
-    [groupId, categoryId, periodKey, start, days === 0 ? addDays(start, -1) : end],
+    [groupId, categoryId, start, lastDay, days === 0 ? addDays(start, -1) : end],
   );
 
   interface Acc {
@@ -119,9 +131,9 @@ export async function getGroupCompare(
     let amount = reading;
     if (measurement) {
       if (row.start_value === null) continue;
-      const startValue = Number(row.start_value);
-      const previous = latestByGoal.get(row.goal_id) ?? startValue;
-      amount = (reading - previous) * Math.sign(Number(row.target_value) - startValue);
+      const previous = latestByGoal.get(row.goal_id) ?? Number(row.carried ?? row.start_value);
+      // Which way the goal was headed that day: a cut then a bulk counts both
+      amount = (reading - previous) * phaseOn({ ...planGoalOf(row), goal_type: 'measurement' }, row.day)!.direction;
       latestByGoal.set(row.goal_id, reading);
     }
     people.get(row.user_id)!.daily[index] += amount * rate;

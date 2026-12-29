@@ -20,11 +20,13 @@ const REF_DATE = new Date('2026-04-10T12:00:00Z'); // April 10 UTC noon — sele
 const USER_ID = '123e4567-e89b-12d3-a456-426614174000';
 const GROUP_ID = '223e4567-e89b-12d3-a456-426614174000';
 
-// Per-goal query sequence for accumulation goals:
-//   Q1: SUM progress (filtered by selectedDay)
-//   Q2: recent entries (filtered by selectedDay)
-//   Q3: day_entries (for selectedDay)
-// After all goals:
+// Query sequence once there are goals:
+//   Q1: goals
+//   Q2: every goal's values (as of selectedDay)
+//   Q3: recent entries
+//   Q4: day_entries
+//   Q5: likes
+// Then:
 //   Qn-1: streak (getUserStreak → progress_entries + daily_completions)
 //   Qn:   day_completed (daily_completions)
 
@@ -40,15 +42,16 @@ describe('getPersonalDashboard', () => {
             frequency_type: 'total',
             target_value: '4.00',
             unit: 'books',
+            start_date: '2026-04-01', end_date: '2026-04-30',
             cat_id: null,
             cat_name: null,
           },
         ],
       })
       // Q2: SUM progress
-      .mockResolvedValueOnce({ rows: [{ current_value: '1.00' }] })
+      .mockResolvedValueOnce({ rows: [{ goal_id: 'goal-1', total: '1.00' }] })
       // Q3: recent entries
-      .mockResolvedValueOnce({ rows: [{ id: 'pe-1', value: 1, logged_for: '2026-04-02', note: null }] })
+      .mockResolvedValueOnce({ rows: [{ goal_id: 'goal-1', id: 'pe-1', value: 1, logged_for: '2026-04-02', note: null }] })
       // Q4: day_entries
       .mockResolvedValueOnce({ rows: [] })
       // Q5: batch likes
@@ -95,9 +98,9 @@ describe('getPersonalDashboard', () => {
   it('handles daily goal and computes on_track', async () => {
     mockQuery
       .mockResolvedValueOnce({
-        rows: [{ id: 'goal-2', title: 'Run daily', frequency_type: 'daily', target_value: '1.00', unit: 'km', cat_id: null, cat_name: null }],
+        rows: [{ id: 'goal-2', title: 'Run daily', frequency_type: 'daily', target_value: '1.00', unit: 'km', start_date: '2026-04-01', end_date: '2026-04-30', cat_id: null, cat_name: null }],
       })
-      .mockResolvedValueOnce({ rows: [{ current_value: '10.00' }] }) // SUM
+      .mockResolvedValueOnce({ rows: [{ goal_id: 'goal-2', total: '10.00' }] }) // values
       .mockResolvedValueOnce({ rows: [] })  // recent
       .mockResolvedValueOnce({ rows: [] })  // day_entries
       .mockResolvedValueOnce({ rows: [] })  // batch likes
@@ -151,22 +154,17 @@ describe('getPersonalDashboard', () => {
 });
 
 describe('getPersonalDashboard — measurement goal', () => {
-  // Per-goal query sequence for measurement goals:
-  //   Q1: latest entry (with date filter)
-  //   Q2: recent entries
-  //   Q3: day_entries
-
   it('uses latest entry as current_value, not SUM', async () => {
     mockQuery
       .mockResolvedValueOnce({
         rows: [{
           id: 'goal-m', title: 'Lose weight', frequency_type: 'total',
           goal_type: 'measurement', target_value: '75.00', start_value: '90.00',
-          unit: 'kg', cat_id: null, cat_name: null,
+          unit: 'kg', start_date: '2026-04-01', end_date: '2026-04-30', cat_id: null, cat_name: null,
         }],
       })
-      .mockResolvedValueOnce({ rows: [{ value: '82.50' }] })  // latest entry
-      .mockResolvedValueOnce({ rows: [{ id: 'pe-1', value: 82.5, logged_for: '2026-04-05', note: null }] }) // recent
+      .mockResolvedValueOnce({ rows: [{ goal_id: 'goal-m', latest: '82.50' }] })  // values
+      .mockResolvedValueOnce({ rows: [{ goal_id: 'goal-m', id: 'pe-1', value: 82.5, logged_for: '2026-04-05', note: null }] }) // recent
       .mockResolvedValueOnce({ rows: [] })  // day_entries
       .mockResolvedValueOnce({ rows: [] })  // batch likes
       .mockResolvedValueOnce({ rows: [] })  // streak
@@ -187,7 +185,7 @@ describe('getPersonalDashboard — measurement goal', () => {
         rows: [{
           id: 'goal-m', title: 'Lose weight', frequency_type: 'total',
           goal_type: 'measurement', target_value: '75.00', start_value: '90.00',
-          unit: 'kg', cat_id: null, cat_name: null,
+          unit: 'kg', start_date: '2026-04-01', end_date: '2026-04-30', cat_id: null, cat_name: null,
         }],
       })
       .mockResolvedValueOnce({ rows: [] }) // no entries
@@ -210,10 +208,10 @@ describe('getPersonalDashboard — measurement goal', () => {
         rows: [{
           id: 'goal-m', title: 'Lose weight', frequency_type: 'total',
           goal_type: 'measurement', target_value: '75.00', start_value: '90.00',
-          unit: 'kg', cat_id: null, cat_name: null,
+          unit: 'kg', start_date: '2026-04-01', end_date: '2026-04-30', cat_id: null, cat_name: null,
         }],
       })
-      .mockResolvedValueOnce({ rows: [{ value: '80.00' }] })
+      .mockResolvedValueOnce({ rows: [{ goal_id: 'goal-m', latest: '80.00' }] })
       .mockResolvedValueOnce({ rows: [] }) // recent
       .mockResolvedValueOnce({ rows: [] }) // day_entries
       .mockResolvedValueOnce({ rows: [] }) // batch likes
@@ -235,11 +233,12 @@ describe('getGroupDashboard', () => {
       })
       .mockResolvedValueOnce({
         rows: [{
-          id: 'goal-1', title: 'Read books', frequency_type: 'total',
-          target_value: '4.00', current_value: '4.00', unit: 'books',
-          cat_id: null, cat_name: null,
+          id: 'goal-1', user_id: 'user-1', title: 'Read books', frequency_type: 'total',
+          target_value: '4.00', unit: 'books',
+          start_date: '2026-04-01', end_date: '2026-04-30', cat_id: null, cat_name: null,
         }],
       })
+      .mockResolvedValueOnce({ rows: [{ goal_id: 'goal-1', total: '4.00' }] }) // values
       .mockResolvedValueOnce({ rows: [] })  // batch: day entry counts
       .mockResolvedValueOnce({ rows: [] }); // batch: likes
 
@@ -284,17 +283,15 @@ describe('category units on goals', () => {
         rows: [
           {
             id: 'goal-1', title: 'Read Quran', frequency_type: 'total', goal_type: 'accumulation',
-            target_value: '20.00', unit: 'pages', cat_id: 'cat-1', cat_name: 'Quran', cat_units: UNITS,
+            target_value: '20.00', unit: 'pages', start_date: '2026-04-01', end_date: '2026-04-30', cat_id: 'cat-1', cat_name: 'Quran', cat_units: UNITS,
           },
           {
             id: 'goal-2', title: 'No type', frequency_type: 'total', goal_type: 'accumulation',
-            target_value: '5.00', unit: 'x', cat_id: null, cat_name: null, cat_units: null,
+            target_value: '5.00', unit: 'x', start_date: '2026-04-01', end_date: '2026-04-30', cat_id: null, cat_name: null, cat_units: null,
           },
         ],
       })
-      .mockImplementation(async (sql: string) => ({
-        rows: /SUM\(value\)/.test(sql) ? [{ current_value: '0' }] : [],
-      }));
+      .mockResolvedValue({ rows: [] });
 
     const result = await getPersonalDashboard(USER_ID, PERIOD, REF_DATE);
 
@@ -311,9 +308,9 @@ describe('category units on goals', () => {
       .mockResolvedValueOnce({
         rows: [
           {
-            id: 'goal-1', title: 'Read Quran', frequency_type: 'total', goal_type: 'accumulation',
-            target_value: '20.00', current_value: '4.00', unit: 'pages',
-            cat_id: 'cat-1', cat_name: 'Quran', cat_units: UNITS,
+            id: 'goal-1', user_id: 'user-1', title: 'Read Quran', frequency_type: 'total', goal_type: 'accumulation',
+            target_value: '20.00', unit: 'pages',
+            start_date: '2026-04-01', end_date: '2026-04-30', cat_id: 'cat-1', cat_name: 'Quran', cat_units: UNITS,
           },
         ],
       })

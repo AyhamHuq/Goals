@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { makeGoal as baseGoal } from '../../test/makeGoal';
 import type { GoalWithProgress } from '../../types';
 import {
   LAPSE_DAYS,
@@ -11,7 +12,7 @@ import {
 } from '../welcomeBack';
 
 function goal(over: Partial<GoalWithProgress> = {}): GoalWithProgress {
-  return {
+  return baseGoal({
     id: 'g',
     user_id: 'u1',
     category_id: 'c1',
@@ -38,11 +39,11 @@ function goal(over: Partial<GoalWithProgress> = {}): GoalWithProgress {
     like_count: 0,
     liked_by: [],
     ...over,
-  };
+  });
 }
 
 // Dec 17: 17 days gone, 14 left (the design's example)
-const CTX = { daysElapsed: 17, daysInMonth: 31 };
+const TODAY = '2026-12-17';
 
 describe('daysSinceLog / isLapsed', () => {
   it('counts calendar days from the last log', () => {
@@ -66,21 +67,21 @@ describe('daysSinceLog / isLapsed', () => {
 
 describe('daysLeftIn', () => {
   it('is the days after today', () => {
-    expect(daysLeftIn(CTX)).toBe(14);
+    expect(daysLeftIn({ daysElapsed: 17, daysInMonth: 31 })).toBe(14);
     expect(daysLeftIn({ daysElapsed: 31, daysInMonth: 31 })).toBe(0);
   });
 });
 
 describe('buildPlan', () => {
   it('shows the old daily amount and the new one for a goal that is still reachable', () => {
-    const [row] = buildPlan([goal()], CTX); // 310 target = 10 a day; 140 left over 14 days = 10 a day
+    const [row] = buildPlan([goal()], TODAY); // 310 target = 10 a day; 140 left over 14 days = 10 a day
     expect(row).toMatchObject({ kind: 'reachable', was: '10 pages a day', now: '10 pages a day', lowerTo: null });
     expect(row.name).toBe('Read 310 pages');
     expect(row.progress).toBe('170 pages so far');
   });
 
   it('rounds the new daily amount up so the plan actually gets there', () => {
-    const [row] = buildPlan([goal({ target_value: 300, current_value: 120 })], { ...CTX, daysInMonth: 31 });
+    const [row] = buildPlan([goal({ target_value: 300, current_value: 120 })], TODAY);
     expect(row.now).toBe('13 pages a day'); // 180 over 14 days = 12.9
     expect(row.was).toBe('9.7 pages a day');
   });
@@ -89,7 +90,7 @@ describe('buildPlan', () => {
     expect(STRETCH_RATIO).toBe(1.3);
     const [row] = buildPlan(
       [goal({ title: 'Run 100 miles', unit: 'miles', target_value: 100, current_value: 38 })],
-      CTX,
+      TODAY,
     );
     // 62 over 14 days = 4.43, shown as 4.5 (rounded up), against 3.2 a day: 1.37 times
     expect(row.kind).toBe('stretch');
@@ -101,12 +102,12 @@ describe('buildPlan', () => {
 
   it('is not a stretch at exactly 1.3 times', () => {
     // target 310 (10 a day): 13 a day needed = 14 days * 13 = 182 left -> current 128
-    const [row] = buildPlan([goal({ current_value: 128 })], CTX);
+    const [row] = buildPlan([goal({ current_value: 128 })], TODAY);
     expect(row.kind).toBe('reachable');
   });
 
   it('gives no lower target when it would not be below the target or above what is done', () => {
-    const [row] = buildPlan([goal({ target_value: 100, current_value: 0, unit: 'miles', title: 'Run' })], { daysElapsed: 25, daysInMonth: 31 });
+    const [row] = buildPlan([goal({ target_value: 100, current_value: 0, unit: 'miles', title: 'Run' })], '2026-12-25');
     // needs 100 in 6 days = 16.7 a day vs 3.2: a stretch; original pace for 6 days = 19 -> lowering to 20
     expect(row.kind).toBe('stretch');
     expect(row.lowerTo).toBe(20);
@@ -115,7 +116,7 @@ describe('buildPlan', () => {
   it('says a daily goal is a fresh start', () => {
     const [row] = buildPlan(
       [goal({ title: 'Pray on time', frequency_type: 'daily', target_value: 1, unit: 'times', current_value: 9 })],
-      CTX,
+      TODAY,
     );
     expect(row).toMatchObject({
       kind: 'daily',
@@ -127,19 +128,19 @@ describe('buildPlan', () => {
   });
 
   it('says a goal that is already done needs nothing more', () => {
-    const [row] = buildPlan([goal({ current_value: 320, percentage: 100 })], CTX);
+    const [row] = buildPlan([goal({ current_value: 320, percentage: 100 })], TODAY);
     expect(row).toMatchObject({ kind: 'done', now: 'Already done' });
   });
 
   it('makes a plan only for active goals', () => {
-    const rows = buildPlan([goal({ id: 'a' }), goal({ id: 'b', status: 'pending' }), goal({ id: 'c', status: 'rejected' })], CTX);
+    const rows = buildPlan([goal({ id: 'a' }), goal({ id: 'b', status: 'pending' }), goal({ id: 'c', status: 'rejected' })], TODAY);
     expect(rows.map((r) => r.goalId)).toEqual(['a']);
   });
 
   it('shows a measurement goal the per-day move it still needs, without offering to lower it', () => {
     const [row] = buildPlan(
       [goal({ title: 'Weight', goal_type: 'measurement', unit: 'lbs', start_value: 200, target_value: 180, current_value: 196, percentage: 20 })],
-      CTX,
+      TODAY,
     );
     // 16 lbs to go over 14 days = 1.2 a day, against 20 / 31 = 0.65 a day: nearly twice
     expect(row.now).toBe('1.2 lbs a day');
@@ -156,22 +157,22 @@ describe('focusOf', () => {
         goal({ id: 'a', current_value: 150 }),
         goal({ id: 'b', title: 'Run', unit: 'miles', target_value: 100, current_value: 38 }),
       ],
-      CTX,
+      TODAY,
     );
     const goals = [goal({ id: 'a', current_value: 150 }), goal({ id: 'b', title: 'Run', unit: 'miles', target_value: 100, current_value: 38 })];
-    const focus = focusOf(plan, goals);
+    const focus = focusOf(plan, goals, TODAY);
     expect(focus?.goal.id).toBe('b');
     expect(focus?.amount).toBe(2);
   });
 
   it('logs a day of a daily goal', () => {
     const goals = [goal({ id: 'p', frequency_type: 'daily', target_value: 2, unit: 'times' })];
-    expect(focusOf(buildPlan(goals, CTX), goals)).toMatchObject({ amount: 2 });
+    expect(focusOf(buildPlan(goals, TODAY), goals, TODAY)).toMatchObject({ amount: 2 });
   });
 
   it('has no amount for a measurement goal, and no focus without goals', () => {
     const goals = [goal({ goal_type: 'measurement', start_value: 200, target_value: 180, current_value: 196, unit: 'lbs' })];
-    expect(focusOf(buildPlan(goals, CTX), goals)?.amount).toBeUndefined();
-    expect(focusOf([], [])).toBeNull();
+    expect(focusOf(buildPlan(goals, TODAY), goals, TODAY)?.amount).toBeUndefined();
+    expect(focusOf([], [], TODAY)).toBeNull();
   });
 });

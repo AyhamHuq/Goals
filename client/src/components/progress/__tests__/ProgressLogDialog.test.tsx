@@ -1,4 +1,5 @@
 import React from 'react';
+import { makeGoal as baseGoal } from '../../../test/makeGoal';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -12,7 +13,8 @@ vi.mock('../../../hooks/useProgress', () => ({
 vi.mock('../../../context/PeriodContext', () => ({
   usePeriodContext: () => ({ selectedDay: '2026-11-17' }),
 }));
-vi.mock('../../Toast', () => ({ useToast: () => ({ showToast: vi.fn() }) }));
+const showToast = vi.fn();
+vi.mock('../../Toast', () => ({ useToast: () => ({ showToast }) }));
 
 import ProgressLogDialog from '../ProgressLogDialog';
 
@@ -27,7 +29,7 @@ const QURAN = {
 };
 
 function makeGoal(overrides: Partial<GoalWithProgress> = {}): GoalWithProgress & { id: string } {
-  return {
+  return baseGoal({
     id: 'g1',
     user_id: 'me',
     category_id: 'c1',
@@ -49,7 +51,7 @@ function makeGoal(overrides: Partial<GoalWithProgress> = {}): GoalWithProgress &
     like_count: 0,
     liked_by: [],
     ...overrides,
-  };
+  });
 }
 
 beforeEach(() => {
@@ -114,5 +116,17 @@ describe('ProgressLogDialog amount field', () => {
     const input = screen.getByRole('spinbutton');
     expect(input).toHaveValue(30);
     expect(getComputedStyle(input.parentElement as HTMLElement).fontSize).toBe('56px');
+  });
+});
+
+describe('ProgressLogDialog and the goal dates', () => {
+  it('says so when the server refuses a day outside them', async () => {
+    mutateAsync.mockRejectedValue({ isAxiosError: true, response: { data: { error: 'outside_goal_dates' } } });
+    render(<ProgressLogDialog open onClose={vi.fn()} goal={makeGoal()} initialAmount={5} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Log 5 pages' }));
+    expect(showToast).toHaveBeenCalledWith({
+      message: "That day is outside this goal's dates (Nov 1 to Nov 30).",
+      severity: 'error',
+    });
   });
 });

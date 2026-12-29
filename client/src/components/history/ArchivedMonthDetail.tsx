@@ -5,10 +5,12 @@ import { GoalWithProgress } from '../../types';
 import { useCopyFromPrevious } from '../../hooks/useGoals';
 import { monthBounds, useMonthSummary } from '../../hooks/useMonthSummary';
 import { usePeriodContext } from '../../context/PeriodContext';
-import { fmtValue, getMonthlyLabel } from '../../utils/frequency';
+import { fmtPlanned, fmtValue, getMonthlyLabel } from '../../utils/frequency';
 import { monthGrid } from '../../utils/week';
-import { goalFigures } from '../../utils/pace';
-import { periodKeyToLabel } from '../../utils/dates';
+import { goalFigures, shownAmount } from '../../utils/pace';
+import { formatLongDate, periodKeyToLabel } from '../../utils/dates';
+import { monthShare } from '../../utils/goalPlan';
+import { isCarryable, localToday, monthPercentage } from '../../utils/goalMonth';
 import { COLORS, SECTION_LABEL_SX } from '../../theme/tokens';
 import { Figure } from '../shared/ui';
 
@@ -18,12 +20,43 @@ function resultColor(pct: number): string {
   return COLORS.pace.behind;
 }
 
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+/** A longer goal is shown with the month's amount and share, never "done": it may well go on. */
 function resultText(goal: GoalWithProgress): string {
+  if (goal.month) {
+    const { done, percentage } = goal.month;
+    const amount =
+      goal.goal_type === 'measurement'
+        ? `${fmtValue(done)} ${goal.unit}`
+        : `${fmtValue(round1(shownAmount(goal, done)))} ${goalFigures(goal).unit}`;
+    return percentage === null ? amount : `${amount} · ${Math.min(Math.round(percentage), 100)}%`;
+  }
   const pct = Math.round(goal.percentage);
   const done = pct >= 100 ? 'done' : `${pct}%`;
   if (goal.goal_type === 'measurement') return `${fmtValue(goal.current_value)} ${goal.unit} · ${done}`;
   const m = goalFigures(goal);
-  return `${fmtValue(Math.round(m.current * 10) / 10)} ${m.unit} · ${done}`;
+  return `${fmtValue(round1(m.current))} ${m.unit} · ${done}`;
+}
+
+/** Under a longer goal: what the month asked of it, and how long it runs. */
+function shareLine(goal: GoalWithProgress, periodKey: string): string | null {
+  const share = goal.month && monthShare(goal, periodKey);
+  if (!goal.month || !share) return null;
+  const month = format(parseISO(`${periodKey}-01`), 'MMMM');
+  const planned =
+    goal.goal_type === 'measurement'
+      ? fmtValue(round1(goal.month.planned))
+      : fmtPlanned(shownAmount(goal, goal.month.planned));
+  let asked = `Nothing was planned for ${month}.`;
+  if (goal.month.percentage !== null) {
+    asked =
+      goal.goal_type === 'measurement'
+        ? `The plan was ${planned} by ${formatLongDate(share.to)}.`
+        : `${month}'s share was ${planned}.`;
+  }
+  const runs = goal.end_date < localToday() ? 'Ended' : 'Runs to';
+  return `${asked} ${runs} ${formatLongDate(goal.end_date)}.`;
 }
 
 /** The month's calendar with closed-out days filled in. */
@@ -82,7 +115,14 @@ export default function ArchivedMonthDetail({ periodKey, userId, variant = 'mobi
   const copyFromPrevious = useCopyFromPrevious();
   const { isCurrentPeriod } = usePeriodContext();
   const currentMonth = format(new Date(), 'yyyy-MM');
-  const canCopy = periodKey !== currentMonth && isCurrentPeriod && summary.goals.length > 0;
+  const offerCopy = periodKey !== currentMonth && isCurrentPeriod;
+  // Only one-month goals are copied; longer ones are already running
+  const carryable = summary.goals.filter(isCarryable);
+  const carryOn = offerCopy && summary.goals.some((g) => !isCarryable(g) && g.end_date >= localToday());
+  const copyWhat =
+    carryable.length === 1
+      ? (carryable[0].category?.name ?? carryable[0].title ?? 'goal')
+      : `${carryable.length} monthly goals`;
   const desktop = variant === 'desktop';
   const monthName = format(parseISO(`${periodKey}-01`), 'MMMM');
 
@@ -99,7 +139,9 @@ export default function ArchivedMonthDetail({ periodKey, userId, variant = 'mobi
       )}
       <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: desktop ? 1.75 : 1.25 }}>
         {summary.goals.map((g) => {
-          const color = resultColor(g.percentage);
+          const pct = monthPercentage(g);
+          const color = pct === null ? COLORS.muted : resultColor(pct);
+          const line = shareLine(g, periodKey);
           return (
             <Box component="li" key={g.id} sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
               <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, fontSize: desktop ? 14 : 13 }}>
@@ -112,8 +154,13 @@ export default function ArchivedMonthDetail({ periodKey, userId, variant = 'mobi
                 </Box>
               </Box>
               <Box sx={{ height: 6, borderRadius: 3, bgcolor: COLORS.track, overflow: 'hidden' }}>
-                <Box sx={{ width: `${Math.min(100, g.percentage)}%`, height: '100%', bgcolor: color }} />
+                <Box sx={{ width: `${Math.min(100, pct ?? 0)}%`, height: '100%', bgcolor: color }} />
               </Box>
+              {line && (
+                <Box component="span" sx={{ fontSize: desktop ? 13 : 12, color: COLORS.muted }}>
+                  {line}
+                </Box>
+              )}
             </Box>
           );
         })}
@@ -143,7 +190,7 @@ export default function ArchivedMonthDetail({ periodKey, userId, variant = 'mobi
           <Typography component="span" sx={{ fontSize: desktop ? 14 : 13, color: COLORS.muted }}>
             {summary.loading
               ? 'Loading…'
-              : `${summary.completed} of ${summary.goals.length} goals completed · ${summary.closedDays.length} of ${summary.days} days closed out`}
+              : `${summary.completed} of ${summary.total} goals completed · ${summary.closedDays.length} of ${summary.days} days closed out`}
           </Typography>
         </Box>
         {!summary.loading && <Figure size={desktop ? 40 : 28} sx={{ lineHeight: 1 }}>{summary.avg}%</Figure>}
@@ -173,7 +220,7 @@ export default function ArchivedMonthDetail({ periodKey, userId, variant = 'mobi
       {copyFromPrevious.isSuccess && <Alert severity="success">Goals copied to {periodKeyToLabel(currentMonth)}.</Alert>}
       {copyFromPrevious.isError && <Alert severity="error">Could not copy the goals. Try again.</Alert>}
 
-      {canCopy && (
+      {offerCopy && carryable.length > 0 && (
         <Box sx={{ display: 'flex', justifyContent: desktop ? 'flex-end' : 'stretch' }}>
           <Button
             variant="outlined"
@@ -183,9 +230,14 @@ export default function ArchivedMonthDetail({ periodKey, userId, variant = 'mobi
               copyFromPrevious.mutate({ user_id: userId, from_period_key: periodKey, to_period_key: currentMonth })
             }
           >
-            Copy these goals to {format(new Date(), 'MMMM')}
+            Copy {copyWhat} to {format(new Date(), 'MMMM')}
           </Button>
         </Box>
+      )}
+      {carryOn && (
+        <Typography sx={{ fontSize: 13, color: COLORS.muted, textAlign: desktop ? 'right' : 'center' }}>
+          Longer goals carry on by themselves.
+        </Typography>
       )}
     </Box>
   );

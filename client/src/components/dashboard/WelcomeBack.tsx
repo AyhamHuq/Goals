@@ -7,6 +7,7 @@ import { CARD_SX, COLORS, FONTS } from '../../theme/tokens';
 import { fmtValue } from '../../utils/frequency';
 import { amountText } from '../../utils/units';
 import { PlanRow, buildPlan, daysLeftIn, focusOf } from '../../utils/welcomeBack';
+import { isMonthGoal } from '../../utils/goalPlan';
 import ProgressLogDialog from '../progress/ProgressLogDialog';
 import { useToast } from '../Toast';
 import { CheckIcon, ChevronRightIcon } from '../shell/icons';
@@ -42,10 +43,12 @@ export default function WelcomeBack({ name, data, day, onDismiss }: WelcomeBackP
   const ctx = { daysElapsed: data.days_elapsed, daysInMonth: data.days_in_month };
   const daysLeft = daysLeftIn(ctx);
   const month = format(parseISO(`${data.period_key}-01`), 'MMMM');
-  const plan = buildPlan(data.goals, ctx);
+  const plan = buildPlan(data.goals, day);
+  // Longer goals have their own days left, so the month's count would not be theirs
+  const oneMonthOnly = data.goals.every(isMonthGoal);
   // The old daily amounts as they were when the screen opened, so a lowered goal still shows them
   const [opening] = useState(() => plan);
-  const focus = focusOf(plan, data.goals);
+  const focus = focusOf(plan, data.goals, day);
 
   const lower = (row: PlanRow) => {
     if (!row.lowerTo) return;
@@ -70,7 +73,9 @@ export default function WelcomeBack({ name, data, day, onDismiss }: WelcomeBackP
           Welcome back, {name}.
         </Typography>
         <Typography sx={{ m: 0, fontSize: 15, lineHeight: 1.5, color: COLORS.muted }}>
-          Life happens. Here&apos;s a fresh plan for the {daysLeft} {daysLeft === 1 ? 'day' : 'days'} left in {month}, based on where you are now.
+          {oneMonthOnly
+            ? `Life happens. Here's a fresh plan for the ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left in ${month}, based on where you are now.`
+            : "Life happens. Here's a fresh plan, based on where you are now."}
         </Typography>
       </Box>
 

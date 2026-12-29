@@ -48,3 +48,14 @@ export function formatLoggedFor(date: string): string {
   if (isYesterday(d)) return 'Yesterday';
   return format(d, 'MMM d');
 }
+
+const withYear = (dayKey: string, pattern: string) => {
+  const d = parseDayKey(dayKey);
+  return format(d, d.getFullYear() === new Date().getFullYear() ? pattern : `${pattern}, yyyy`);
+};
+
+/** 'Mar 31', with the year when it is not this one. */
+export const formatShortDate = (dayKey: string) => withYear(dayKey, 'MMM d');
+
+/** 'March 31', with the year when it is not this one. */
+export const formatLongDate = (dayKey: string) => withYear(dayKey, 'MMMM d');

@@ -1,10 +1,12 @@
 import React from 'react';
+import { makeGoal as baseGoal } from '../../../test/makeGoal';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import type { GoalWithProgress, PersonalDashboardResponse } from '../../../types';
 
+vi.mock('../../../hooks/useCategories', () => ({ useCategories: () => ({ data: [] }) }));
 const dashboardQuery = vi.fn();
 const carryOver = vi.fn();
 vi.mock('../../../hooks/useDashboard', () => ({
@@ -48,7 +50,7 @@ vi.mock('../../progress/ProgressLogDialog', () => ({ default: () => null }));
 import PersonalDashboard from '../PersonalDashboard';
 
 function goal(over: Partial<GoalWithProgress> = {}): GoalWithProgress {
-  return {
+  return baseGoal({
     id: 'g',
     user_id: 'me',
     category_id: 'c1',
@@ -75,7 +77,7 @@ function goal(over: Partial<GoalWithProgress> = {}): GoalWithProgress {
     like_count: 0,
     liked_by: [],
     ...over,
-  };
+  });
 }
 const lastMonthGoal = goal({ id: 'nov', period_key: '2026-11', title: 'Read in Nov', percentage: 100, current_value: 300 });
 
@@ -91,6 +93,8 @@ function dashboard(over: Partial<PersonalDashboardResponse> = {}) {
       selected_day: '2026-12-17',
       last_logged_on: '2026-12-16',
       goals: [goal()],
+      upcoming: [],
+      ended: [],
       active_challenge: null,
       ...over,
     } as PersonalDashboardResponse,
@@ -190,5 +194,47 @@ describe('Today with the Welcome back and New month screens', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Not now' }));
     expect(screen.queryByRole('heading', { name: /Welcome back/ })).not.toBeInTheDocument();
     expect(screen.getByText('card:Walk')).toBeInTheDocument();
+  });
+});
+
+describe('Today with goals that are not running', () => {
+  const later = goal({ id: 'later', title: 'Cycle 200 miles', start_date: '2027-01-05', end_date: '2027-02-28' });
+  const done = goal({ id: 'done', title: 'Swim 40 laps', percentage: 100, start_date: '2026-12-01', end_date: '2026-12-05' });
+  const short = goal({ id: 'short', title: 'Walk', percentage: 62, start_date: '2026-12-01', end_date: '2026-12-10' });
+
+  it('lists what is coming up and what ended this month', () => {
+    dashboardQuery.mockReturnValue(dashboard({ upcoming: [later], ended: [short, done] }));
+    renderToday();
+    const coming = screen.getByRole('region', { name: 'Coming up' });
+    expect(within(coming).getByText('Cycle 200 miles')).toBeInTheDocument();
+    expect(within(coming).getByText('January 5, 2027 to February 28, 2027')).toBeInTheDocument();
+    expect(within(coming).getByText('In 19 days')).toBeInTheDocument();
+
+    const ended = screen.getByRole('region', { name: 'Ended this month' });
+    expect(within(ended).getByText('ended December 5')).toBeInTheDocument();
+    expect(within(ended).getByText('Done')).toBeInTheDocument();
+    expect(within(ended).getByText('62%')).toBeInTheDocument();
+  });
+
+  it('shows neither list when there is nothing in it', () => {
+    dashboardQuery.mockReturnValue(dashboard());
+    renderToday();
+    expect(screen.queryByRole('region', { name: 'Coming up' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Ended this month' })).not.toBeInTheDocument();
+  });
+
+  it('keeps upcoming goals in view when nothing is running', () => {
+    dashboardQuery.mockReturnValue(dashboard({ goals: [], upcoming: [later] }));
+    renderToday();
+    expect(screen.getByRole('heading', { name: 'No goals running today' })).toBeInTheDocument();
+    expect(screen.getByText('Cycle 200 miles')).toBeInTheDocument();
+  });
+
+  it.each(['later', 'done'])('opens the %s goal from its row or a link', async (id) => {
+    dashboardQuery.mockReturnValue(dashboard({ upcoming: [later], ended: [done] }));
+    renderToday();
+    await userEvent.click(screen.getByRole('button', { name: new RegExp(id === 'later' ? 'Cycle' : 'Swim') }));
+    // The goal page takes the list's place on a phone
+    expect(screen.queryByRole('region', { name: 'Coming up' })).not.toBeInTheDocument();
   });
 });

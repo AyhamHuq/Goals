@@ -3,20 +3,25 @@ import { ButtonBase } from '@mui/material';
 import { GoalWithProgress } from '../../types';
 import { COLORS, FONTS } from '../../theme/tokens';
 import { getMonthlyLabel } from '../../utils/frequency';
+import { canLogOn } from '../../utils/goalMonth';
 import { PlusIcon } from '../shell/icons';
 import ProgressLogDialog from './ProgressLogDialog';
 
 interface QuickLogButtonProps {
   goal: GoalWithProgress & { id: string };
+  /** The day on screen, YYYY-MM-DD: no button outside the goal's dates */
+  day: string;
   /** Compact height for the desktop card */
   compact?: boolean;
 }
 
 /** The outlined "+ Log" pill on a goal card; opens the log sheet. */
-export default function QuickLogButton({ goal, compact = false }: QuickLogButtonProps) {
+export default function QuickLogButton({ goal, day, compact = false }: QuickLogButtonProps) {
   const [open, setOpen] = useState(false);
   const title = goal.title || getMonthlyLabel(goal);
   const verb = goal.goal_type === 'measurement' ? 'Log measurement for' : 'Log progress for';
+
+  if (!canLogOn(goal, day)) return null;
 
   return (
     <>

@@ -10,49 +10,78 @@ const BOTTOM = 150; // y of the start line
 
 interface PaceChartProps {
   points: SeriesPoint[];
-  daysInMonth: number;
-  /** Value at the start of the month: 0, or a measurement goal's start value */
+  /** How many days the goal runs */
+  days: number;
+  /** Value at the start: 0, or a measurement goal's start value */
   start: number;
-  /** Value to reach by the end of the month */
+  /** Value to reach by the end */
   target: number;
+  /** The plan's value at the end of each day; a straight line from start to target without it */
+  plan?: number[];
+  planLabel: string;
+  /** Days before each month line (longer goals) */
+  monthLines?: number[];
   color: string;
   projection: FinishProjection | null;
+  /** Where the projection heads and by which day: the target and the last day, or a phase's */
+  aim?: { value: number; day: number };
   /** Describes the chart for screen readers */
   ariaLabel: string;
-  labels: { start: string; today: string; end: string };
+  /** `today` is null when the day on screen is outside the goal */
+  labels: { start: string; today: string | null; end: string };
+}
+
+/** The most points a line is drawn with: a goal can run five years. */
+const MAX_POINTS = 180;
+
+/** Every so many items, always keeping the last. */
+function thin<T>(items: T[], max = MAX_POINTS): T[] {
+  const step = Math.ceil(items.length / max);
+  return step <= 1 ? items : items.filter((_, i) => i % step === 0 || i === items.length - 1);
 }
 
 /**
- * The goal's line against a dashed steady pace from start to target, with a dotted projection
- * at the current rate. Values are plotted as a share of the way to the target, so it works for
- * goals that count up and goals that count down alike.
+ * The goal's line against its dashed plan, with a dotted projection at the current rate. The
+ * scale runs from the start towards the target (and whatever the plan passes on the way), so it
+ * works for goals that count up and goals that count down alike.
  */
-export default function PaceChart({ points, daysInMonth, start, target, color, projection, ariaLabel, labels }: PaceChartProps) {
-  const span = target - start || 1;
-  const x = (day: number) => (day / daysInMonth) * W;
-  const y = (v: number) => Math.max(4, Math.min(H - 4, BOTTOM - ((v - start) / span) * (BOTTOM - TOP)));
+export default function PaceChart({ points, days, start, target, plan, planLabel, monthLines = [], color, projection, aim, ariaLabel, labels }: PaceChartProps) {
+  const rising = target >= start;
+  const planned = plan ? thin(plan.map((value, i) => ({ day: i + 1, value }))) : [{ day: days, value: target }];
+  const extremes = [start, target, ...planned.map((p) => p.value)];
+  const bottom = rising ? Math.min(...extremes) : Math.max(...extremes);
+  const top = rising ? Math.max(...extremes) : Math.min(...extremes);
+  const span = top - bottom || 1;
+  const x = (day: number) => (day / days) * W;
+  const y = (v: number) => Math.max(4, Math.min(H - 4, BOTTOM - ((v - bottom) / span) * (BOTTOM - TOP)));
+  const line = (series: SeriesPoint[]) => series.map((p) => `${x(p.day).toFixed(1)},${y(p.value).toFixed(1)}`).join(' ');
 
   const last = points[points.length - 1] ?? { day: 0, value: start };
   const todayX = x(last.day);
+  // Before the goal starts there is nothing of yours to draw
+  const started = last.day > 0;
 
   let projectionEnd: { x: number; y: number } | null = null;
   if (projection && !projection.done && projection.perDay > 0) {
-    const dir = target >= start ? 1 : -1;
-    const remaining = Math.abs(target - last.value);
-    const endDay = Math.min(daysInMonth, last.day + remaining / projection.perDay);
+    const to = aim ?? { value: target, day: days };
+    const dir = to.value >= last.value ? 1 : -1;
+    const endDay = Math.min(to.day, last.day + Math.abs(to.value - last.value) / projection.perDay);
     projectionEnd = { x: x(endDay), y: y(last.value + dir * projection.perDay * (endDay - last.day)) };
   }
 
   const todayPct = (todayX / W) * 100;
-  const showTodayLabel = todayPct > 14 && todayPct < 86;
+  const showTodayLabel = labels.today !== null && todayPct > 14 && todayPct < 86;
 
   return (
     <Box>
       <svg width="100%" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={ariaLabel} style={{ display: 'block' }}>
         <line x1="0" y1={BOTTOM} x2={W} y2={BOTTOM} stroke={COLORS.border} strokeWidth="1" />
         <line x1="0" y1={TOP} x2={W} y2={TOP} stroke={COLORS.divider} strokeWidth="1" />
-        <line x1={todayX} y1="0" x2={todayX} y2={BOTTOM} stroke={COLORS.border} strokeWidth="1" />
-        <line x1="0" y1={BOTTOM} x2={W} y2={TOP} stroke={COLORS.faint} strokeWidth="1.5" strokeDasharray="4 4" />
+        {monthLines.map((day) => (
+          <line key={day} data-testid="month-line" x1={x(day)} y1="0" x2={x(day)} y2={BOTTOM} stroke={COLORS.divider} strokeWidth="1" />
+        ))}
+        {labels.today !== null && <line x1={todayX} y1="0" x2={todayX} y2={BOTTOM} stroke={COLORS.border} strokeWidth="1" />}
+        <polyline data-testid="plan-line" points={line([{ day: 0, value: start }, ...planned])} fill="none" stroke={COLORS.faint} strokeWidth="1.5" strokeDasharray="4 4" />
         {projectionEnd && (
           <line
             x1={todayX}
@@ -65,15 +94,12 @@ export default function PaceChart({ points, daysInMonth, start, target, color, p
             strokeLinecap="round"
           />
         )}
-        <polyline
-          points={points.map((p) => `${x(p.day).toFixed(1)},${y(p.value).toFixed(1)}`).join(' ')}
-          fill="none"
-          stroke={color}
-          strokeWidth="2.5"
-          strokeLinejoin="round"
-          strokeLinecap="round"
-        />
-        <circle cx={todayX} cy={y(last.value)} r="4.5" fill={color} stroke="#FFFFFF" strokeWidth="2" />
+        {started && (
+          <>
+            <polyline points={line(thin(points))} fill="none" stroke={color} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
+            <circle cx={todayX} cy={y(last.value)} r="4.5" fill={color} stroke="#FFFFFF" strokeWidth="2" />
+          </>
+        )}
       </svg>
       <Box sx={{ position: 'relative', height: 16, mt: 1, fontSize: 11, color: COLORS.muted, fontWeight: 500 }}>
         <Box component="span" sx={{ position: 'absolute', left: 0 }}>{labels.start}</Box>
@@ -91,7 +117,7 @@ export default function PaceChart({ points, daysInMonth, start, target, color, p
         </Box>
         <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
           <Box component="span" sx={{ width: 14, borderTop: `2px dashed ${COLORS.faint}` }} />
-          Steady pace
+          {planLabel}
         </Box>
       </Box>
     </Box>

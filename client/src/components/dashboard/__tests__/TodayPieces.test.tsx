@@ -1,4 +1,5 @@
 import React from 'react';
+import { makeGoal as baseGoal } from '../../../test/makeGoal';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -15,7 +16,7 @@ import { MonthSummaryCard, MonthSummaryTiles } from '../MonthSummary';
 import ChallengeCard from '../ChallengeCard';
 
 function goal(overrides: Partial<GoalWithProgress>): GoalWithProgress {
-  return {
+  return baseGoal({
     id: 'g',
     user_id: 'u1',
     category_id: null,
@@ -42,7 +43,7 @@ function goal(overrides: Partial<GoalWithProgress>): GoalWithProgress {
     like_count: 0,
     liked_by: [],
     ...overrides,
-  };
+  });
 }
 
 function dashboard(overrides: Partial<PersonalDashboardResponse> = {}): PersonalDashboardResponse {
@@ -55,6 +56,8 @@ function dashboard(overrides: Partial<PersonalDashboardResponse> = {}): Personal
     day_completed: false,
     selected_day: '2026-11-17',
     goals: [goal({ id: 'a', on_track: true, current_value: 182, percentage: 61 }), goal({ id: 'b' }), goal({ id: 'c', percentage: 100 })],
+    upcoming: [],
+    ended: [],
     active_challenge: {
       id: 'ch1',
       end_date: '2026-11-23',

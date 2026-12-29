@@ -15,6 +15,7 @@ import WeekStrip from './WeekStrip';
 import { MonthSummaryCard, MonthSummaryTiles } from './MonthSummary';
 import GoalDetail from '../progress/GoalDetail';
 import DeepLinkLog from './DeepLinkLog';
+import { ComingUp, EndedThisMonth } from './GoalLists';
 import DeleteGoalDialog from '../goals/DeleteGoalDialog';
 import { MoveGoalPanel, MoveSuggestionCard } from '../goals/MoveGoal';
 import { isActive } from '../../utils/goalStatus';
@@ -88,12 +89,14 @@ export default function PersonalDashboard() {
 
   const { data, isLoading, isError } = usePersonalDashboard(selectedUser?.id, periodKey, selectedDay);
   const goals = data?.goals ?? [];
+  const upcoming = data?.upcoming ?? [];
+  const ended = data?.ended ?? [];
   const today = format(new Date(), 'yyyy-MM-dd');
   const day = parseISO(selectedDay);
   const weekday = format(day, 'EEEE');
   const dayCompleted = data?.day_completed ?? false;
   // A notification's "Log 12 pages" link: /dashboard?log=<goalId>&amount=<n>
-  const deepLinkLog = <DeepLinkLog goals={goals} loaded={!!data} />;
+  const deepLinkLog = <DeepLinkLog goals={goals} day={selectedDay} loaded={!!data} />;
 
   // DeepLinkLog strips ?log= as it opens the sheet, but the visit still came from that link
   const [fromLogLink, setFromLogLink] = useState(() => searchParams.has('log'));
@@ -121,7 +124,8 @@ export default function PersonalDashboard() {
   const goalParam = searchParams.get('goal');
   const openGoal = (id: string) => setSearchParams({ goal: id });
   const closeGoal = () => setSearchParams({});
-  const detailGoal = goals.find((g) => g.id === goalParam) ?? (isDesktop ? goals[0] : undefined);
+  const detailGoal =
+    [...goals, ...upcoming, ...ended].find((g) => g.id === goalParam) ?? (isDesktop ? goals[0] : undefined);
 
   const toggleDone = () => {
     if (!selectedUser) return;
@@ -176,7 +180,6 @@ export default function PersonalDashboard() {
         <GoalDetail
           goal={detailGoal}
           variant="page"
-          daysElapsed={data.days_elapsed}
           selectedDay={selectedDay}
           onBack={closeGoal}
         />
@@ -195,17 +198,19 @@ export default function PersonalDashboard() {
     />
   );
 
+  // Goals that start later or have ended are listed below, so this is only about today
+  const hasOtherGoals = upcoming.length > 0 || ended.length > 0;
   const emptyState = (
     <Box sx={{ ...CARD_SX, p: 4, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.5, textAlign: 'center' }}>
       <Typography component="h2" sx={{ fontSize: 18, fontWeight: 600 }}>
-        No goals for {format(day, 'MMMM')} yet
+        {hasOtherGoals ? `No goals running ${isToday ? 'today' : 'that day'}` : `No goals for ${format(day, 'MMMM')} yet`}
       </Typography>
       <Typography variant="body2" sx={{ maxWidth: 300 }}>
-        Set a goal for the month, then log a little each day.
+        {hasOtherGoals ? 'Set one for the month, or see your other goals below.' : 'Set a goal for the month, then log a little each day.'}
       </Typography>
       {isCurrentPeriod && (
         <Button variant="contained" startIcon={<PlusIcon size={16} />} onClick={shell.openNewGoal} sx={{ mt: 1 }}>
-          Create your first goal
+          {hasOtherGoals ? 'New goal' : 'Create your first goal'}
         </Button>
       )}
     </Box>
@@ -231,6 +236,7 @@ export default function PersonalDashboard() {
               <GoalCard
                 goal={goal}
                 onOpen={openGoal}
+                day={selectedDay}
                 isToday={isToday}
                 variant={isDesktop ? 'desktop' : 'mobile'}
                 selected={isDesktop && detailGoal?.id === goal.id}
@@ -247,6 +253,19 @@ export default function PersonalDashboard() {
         </>
       )}
     </Box>
+  );
+
+  const listProps = {
+    day: selectedDay,
+    groupId: selectedUser?.group_id,
+    onOpen: openGoal,
+    selectedId: isDesktop ? detailGoal?.id : undefined,
+  };
+  const otherGoals = (
+    <>
+      <ComingUp goals={upcoming} {...listProps} />
+      <EndedThisMonth goals={ended} {...listProps} />
+    </>
   );
 
   const deleteDialog = deletingId && <DeleteGoalDialog open goalId={deletingId} onClose={() => setDeletingId(null)} onDeleted={() => setMovingId(null)} />;
@@ -286,13 +305,16 @@ export default function PersonalDashboard() {
         {data && hasActiveGoals && <MonthSummaryTiles data={data} />}
 
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 3, alignItems: 'flex-start' }}>
-          <Box sx={{ flex: '3 1 440px', minWidth: 0 }}>{goalList}</Box>
+          <Box sx={{ flex: '3 1 440px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
+            {goalList}
+            {otherGoals}
+          </Box>
           {detailGoal && data && (
             <Box sx={{ flex: '2 1 360px', minWidth: 0 }}>
               {detailGoal.status === 'rejected' ? (
                 <MoveGoalPanel key={detailGoal.id} goal={detailGoal} />
               ) : (
-                <GoalDetail goal={detailGoal} variant="panel" daysElapsed={data.days_elapsed} selectedDay={selectedDay} />
+                <GoalDetail goal={detailGoal} variant="panel" selectedDay={selectedDay} />
               )}
             </Box>
           )}
@@ -340,6 +362,7 @@ export default function PersonalDashboard() {
       {weekStrip}
       {data && hasActiveGoals && <MonthSummaryCard data={data} />}
       {goalList}
+      {otherGoals}
 
       {showCloseOut && (
         <Box

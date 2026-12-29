@@ -8,6 +8,7 @@ import { useGroupDashboard } from '../../hooks/useDashboard';
 import { CARD_SX, COLORS, FONTS, SECTION_LABEL_SX } from '../../theme/tokens';
 import { getFrequencyLabel } from '../../utils/frequency';
 import { monthResult, previousPeriodKey, setTheirsLine, suggestCarryOver } from '../../utils/newMonth';
+import { isCarryable } from '../../utils/goalMonth';
 import { Figure } from '../shared/ui';
 import { useToast } from '../Toast';
 import { CheckIcon, PlusIcon } from '../shell/icons';
@@ -90,7 +91,7 @@ export default function NewMonth({
   // Only names of people who have set theirs: nobody is ever named for not having
   const group = useGroupDashboard(groupId, periodKey, day);
   const names = (group.data?.users ?? [])
-    .filter((u) => u.user.id !== userId && u.goals.length > 0)
+    .filter((u) => u.user.id !== userId && u.goals.some(isCarryable))
     .map((u) => u.user.display_name);
   const theirs = setTheirsLine(names);
 

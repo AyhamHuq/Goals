@@ -1,4 +1,5 @@
 import React from 'react';
+import { makeGoal as baseGoal } from '../../../test/makeGoal';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -46,7 +47,7 @@ vi.mock('../ProgressLogDialog', () => ({
 import GoalDetail from '../GoalDetail';
 
 function makeGoal(overrides: Partial<GoalWithProgress> = {}): GoalWithProgress & { id: string } {
-  return {
+  return baseGoal({
     id: 'g1',
     user_id: 'me',
     category_id: 'c1',
@@ -81,11 +82,11 @@ function makeGoal(overrides: Partial<GoalWithProgress> = {}): GoalWithProgress &
     like_count: 0,
     liked_by: [],
     ...overrides,
-  };
+  });
 }
 
 function renderDetail(props: Partial<React.ComponentProps<typeof GoalDetail>> = {}) {
-  return render(<GoalDetail goal={makeGoal()} variant="page" daysElapsed={17} selectedDay="2026-11-17" onBack={vi.fn()} {...props} />);
+  return render(<GoalDetail goal={makeGoal()} variant="page" selectedDay="2026-11-17" onBack={vi.fn()} {...props} />);
 }
 
 beforeEach(() => {
@@ -244,5 +245,62 @@ describe('GoalDetail', () => {
     expect(screen.getByTestId('log-sheet')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Back to Today' }));
     expect(onBack).toHaveBeenCalled();
+  });
+});
+
+describe('GoalDetail for a longer goal', () => {
+  // 90 days; 2026-11-17 is day 48
+  const long = (overrides: Partial<GoalWithProgress> = {}) =>
+    makeGoal({ start_date: '2026-10-01', end_date: '2026-12-29', target_value: 900, current_value: 500, expected_value: 480, on_track: true, ...overrides });
+
+  it('runs the page over the goal dates', () => {
+    renderDetail({ goal: long() });
+    expect(screen.getByText('Quran · day 48 of 90')).toBeInTheDocument();
+    expect(screen.getByText('On course to finish by Dec 29')).toBeInTheDocument();
+    expect(screen.getByText(/^10 pages on Nov 17$/)).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /compared with your plan to reach 900 pages by Dec 29/ })).toBeInTheDocument();
+    expect(screen.getByText('Oct 1')).toBeInTheDocument();
+    expect(screen.getByText('Dec 29')).toBeInTheDocument();
+    expect(screen.getAllByTestId('month-line')).toHaveLength(2);
+    expect(screen.getByText('Your plan')).toBeInTheDocument();
+  });
+
+  it('shows each month against its share', () => {
+    renderDetail({ goal: long() });
+    const card = screen.getByRole('region', { name: 'Month by month' });
+    // The entries are both in November; October planned 31 days of 10
+    expect(within(card).getByText('0 of 310')).toBeInTheDocument();
+    expect(within(card).getByText('32 of 300')).toBeInTheDocument();
+    expect(within(card).getByText('290 pages')).toBeInTheDocument();
+  });
+
+  it('has no month card or month lines for a one-month goal', () => {
+    renderDetail();
+    expect(screen.queryByRole('region', { name: 'Month by month' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('month-line')).not.toBeInTheDocument();
+    expect(screen.getByText('Steady pace')).toBeInTheDocument();
+  });
+
+  it('shows the dates and plan, and no log button, before it starts', () => {
+    renderDetail({ goal: long({ start_date: '2026-12-01', end_date: '2027-01-31', current_value: 0, expected_value: 14 }) });
+    expect(screen.getByText('Quran · December 1 to January 31, 2027')).toBeInTheDocument();
+    expect(screen.getByText('Starts in 14 days')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Log / })).not.toBeInTheDocument();
+    expect(screen.queryByText(/ahead|behind/)).not.toBeInTheDocument();
+    expect(screen.getByTestId('plan-line')).toBeInTheDocument();
+  });
+
+  it('says when an ended goal ended, with no log button', () => {
+    renderDetail({ goal: long({ end_date: '2026-11-10', on_track: false }) });
+    expect(screen.getByText('Quran · ended November 10')).toBeInTheDocument();
+    expect(screen.getByText('Ended November 10')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Log / })).not.toBeInTheDocument();
+  });
+
+  it('draws a five-year goal with a manageable number of points', () => {
+    renderDetail({ goal: long({ start_date: '2025-01-01', end_date: '2029-12-31' }) });
+    const points = screen.getByTestId('plan-line').getAttribute('points')!.split(' ');
+    expect(points.length).toBeLessThanOrEqual(182);
+    expect(screen.getAllByTestId('month-line').length).toBeLessThanOrEqual(12);
   });
 });

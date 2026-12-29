@@ -192,7 +192,7 @@ export default function BigGoalPage({ id }: { id: string }) {
               )}
             </Box>
           )
-        ) : (
+        ) : running.length > 0 ? (
           <Box component="section" aria-label="Smaller goals" sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
             <Typography component="h2" sx={{ ...SECTION_LABEL_SX, mx: 0.5 }}>
               Smaller goals
@@ -210,6 +210,14 @@ export default function BigGoalPage({ id }: { id: string }) {
               />
             ))}
           </Box>
+        ) : (
+          mine &&
+          !achieved &&
+          upcoming.length === 0 && (
+            <Typography sx={{ fontSize: 14, color: COLORS.muted, lineHeight: 1.45 }}>
+              Its smaller goals have ended. Add the next one, or mark it achieved if you got there.
+            </Typography>
+          )
         )}
         <ComingUp goals={upcoming} day={selectedDay} {...lists} />
         <EndedThisMonth goals={ended} title="Ended" {...lists} />
@@ -224,7 +232,7 @@ export default function BigGoalPage({ id }: { id: string }) {
             <Button variant="outlined" size="large" fullWidth disabled={update.isPending} onClick={() => void setAchieved(achieved ? null : today)}>
               {achieved ? 'Undo' : 'Mark as achieved'}
             </Button>
-            <Typography sx={{ fontSize: 13, color: COLORS.muted }}>You decide when it&apos;s done.</Typography>
+            {!achieved && <Typography sx={{ fontSize: 13, color: COLORS.muted }}>You decide when it&apos;s done.</Typography>}
           </Box>
         )}
       </Box>

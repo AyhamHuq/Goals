@@ -16,16 +16,19 @@ export const MAX_OPEN_BIG_GOALS = 20;
 const COLUMNS = `b.id, b.user_id, b.title, b.note, b.target_date::text AS target_date,
   b.achieved_on::text AS achieved_on, b.created_at, b.updated_at`;
 
-/** With `activeOnly` (someone else is reading) goals waiting for approval or refused do not count. */
-const goalCountSql = (activeOnly: boolean): string =>
-  `(SELECT COUNT(*)::int FROM goals g WHERE g.big_goal_id = b.id${
-    activeOnly ? " AND g.status = 'active'" : ''
-  }) AS goal_count`;
+/**
+ * How many smaller goals there are and the last day any of them runs. With `activeOnly` (someone
+ * else is reading) goals waiting for approval or refused do not count.
+ */
+const goalsSql = (activeOnly: boolean): string => {
+  const from = `FROM goals g WHERE g.big_goal_id = b.id${activeOnly ? " AND g.status = 'active'" : ''}`;
+  return `(SELECT COUNT(*)::int ${from}) AS goal_count, (SELECT MAX(g.end_date)::text ${from}) AS goals_end_on`;
+};
 
 /** One member's big goals, oldest first. */
 export async function listBigGoals(userId: string, activeOnly: boolean): Promise<BigGoal[]> {
   const { rows } = await pool.query<BigGoal>(
-    `SELECT ${COLUMNS}, ${goalCountSql(activeOnly)} FROM big_goals b WHERE b.user_id = $1 ORDER BY b.created_at, b.id`,
+    `SELECT ${COLUMNS}, ${goalsSql(activeOnly)} FROM big_goals b WHERE b.user_id = $1 ORDER BY b.created_at, b.id`,
     [userId],
   );
   return rows;
@@ -38,17 +41,17 @@ export async function findBigGoal(
   db: Queryable = pool,
 ): Promise<BigGoal | null> {
   if (!isUuid(id)) return null;
-  const { rows } = await db.query<BigGoal & { own_count: number; active_count: number }>(
-    `SELECT ${COLUMNS},
-            (SELECT COUNT(*)::int FROM goals g WHERE g.big_goal_id = b.id) AS own_count,
-            (SELECT COUNT(*)::int FROM goals g WHERE g.big_goal_id = b.id AND g.status = 'active') AS active_count
+  const { rows } = await db.query<BigGoal>(
+    `SELECT ${COLUMNS}, n.goal_count, n.goals_end_on
      FROM big_goals b JOIN users u ON u.id = b.user_id
+     CROSS JOIN LATERAL (
+       SELECT COUNT(*)::int AS goal_count, MAX(g.end_date)::text AS goals_end_on
+       FROM goals g WHERE g.big_goal_id = b.id AND (b.user_id = $3 OR g.status = 'active')
+     ) n
      WHERE b.id = $1 AND u.group_id = $2`,
-    [id, member.group_id],
+    [id, member.group_id, member.id],
   );
-  if (rows.length === 0) return null;
-  const { own_count, active_count, ...bigGoal } = rows[0];
-  return { ...bigGoal, goal_count: bigGoal.user_id === member.id ? own_count : active_count };
+  return rows[0] ?? null;
 }
 
 /** Is `id` one of `userId`'s own big goals? A goal may only point at one of those. */

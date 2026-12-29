@@ -105,6 +105,8 @@ export interface BigGoal {
   achieved_on: string | null;
   /** How many smaller goals it has (for someone else's: the active ones) */
   goal_count: number;
+  /** The last day any of them runs; null without any */
+  goals_end_on: string | null;
   created_at: Date;
   updated_at: Date;
 }

@@ -136,6 +136,24 @@ describe('Today with the Welcome back and New month screens', () => {
     expect(screen.getByText('card:Read')).toBeInTheDocument();
   });
 
+  it('keeps a long goal that ended with last month on Today for a few days', () => {
+    const ran = goal({ id: 'long', title: 'Khatm', start_date: '2026-09-01', end_date: '2026-11-30', percentage: 90 });
+    dashboardQuery.mockReturnValue(dashboard({ just_ended: [ran] }));
+    renderToday();
+    expect(within(screen.getByRole('region', { name: 'Recently ended' })).getByText('Khatm')).toBeInTheDocument();
+  });
+
+  it('does not call it the first goal for someone who has logged before', () => {
+    dashboardQuery.mockReturnValue(dashboard({ goals: [] }));
+    const { unmount } = renderToday();
+    expect(screen.getByText('No goals for December yet')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create your first goal' })).not.toBeInTheDocument();
+    unmount();
+    dashboardQuery.mockReturnValue(dashboard({ goals: [], last_logged_on: null }));
+    renderToday();
+    expect(screen.getByRole('button', { name: 'Create your first goal' })).toBeInTheDocument();
+  });
+
   it('does not get in the way of a notification deep link', () => {
     dashboardQuery.mockReturnValue(dashboard({ last_logged_on: '2026-12-10' }));
     renderToday('/dashboard?log=g&amount=5');

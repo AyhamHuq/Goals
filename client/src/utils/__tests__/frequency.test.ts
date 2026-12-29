@@ -125,6 +125,12 @@ describe('getMonthlyLabel', () => {
     const goal = makeGoal({ frequency_type: 'total', target_value: 4, unit: 'books' });
     expect(getMonthlyLabel(goal)).toBe('4 books/month');
   });
+
+  it('says what each day or week asks for over own dates, and until when', () => {
+    const dates = { start_date: '2027-02-08', end_date: '2027-03-09' };
+    expect(getMonthlyLabel(makeGoal({ ...dates, frequency_type: 'daily', target_value: 10, unit: 'pages' }))).toBe('10 pages a day until Mar 9');
+    expect(getMonthlyLabel(makeGoal({ ...dates, frequency_type: 'weekly', target_value: 90, unit: 'minutes' }))).toBe('90 minutes a week until Mar 9');
+  });
 });
 
 // ── getMonthlyDisplay ───────────────────────────────────────────────────────

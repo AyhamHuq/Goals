@@ -155,6 +155,8 @@ export interface BigGoal {
   achieved_on: string | null;
   /** How many smaller goals it has (for someone else's: the active ones) */
   goal_count: number;
+  /** The last day any of them runs; null without any */
+  goals_end_on?: string | null;
 }
 
 /** GET /api/big-goals/:id: with its smaller goals as they stand on the day asked for. */
@@ -183,6 +185,8 @@ export interface GoalWithProgress {
    * uses `month.percentage` when there is one. See monthProgress in utils/goalPlan.ts.
    */
   month: MonthProgress | null;
+  /** When the goal was made: a month's goals can be set ahead of it */
+  created_at?: string | null;
   title: string;
   category: { id: string; name: string; units: CategoryUnit[] } | null;
   target_value: number;
@@ -240,6 +244,8 @@ export interface PersonalDashboardResponse {
   upcoming: GoalWithProgress[];
   /** Goals that ended earlier in the viewed month, latest first; empty in History */
   ended: GoalWithProgress[];
+  /** Longer goals that ended last month, in the week up to the viewed day; no part of this month */
+  just_ended?: GoalWithProgress[];
   active_challenge: ActiveChallengeInfo | null;
 }
 

@@ -42,7 +42,8 @@ describe('labels for longer goals', () => {
     expect(getMonthlyDisplay(daily)).toMatchObject({ target: 180, isApprox: true });
     const weekly = long({ frequency_type: 'weekly', target_value: 15, unit: 'miles', end_date: '2027-05-31' });
     // 151 days is 21.6 weeks
-    expect(getMonthlyLabel(weekly)).toBe('~324 miles by May 31');
+    expect(getMonthlyDisplay(weekly)).toMatchObject({ target: 324, isApprox: true });
+    expect(getMonthlyLabel(weekly)).toBe('15 miles a week until May 31');
   });
 
   it('keeps the month wording for a one-month goal', () => {

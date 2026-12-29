@@ -127,6 +127,7 @@ describe('POST /api/big-goals', () => {
       .send({ title: 'Read more', goals: [smaller(), smaller({ title: 'Second' })] });
     expect(res.status).toBe(201);
     expect(res.body.goal_count).toBe(2);
+    expect(res.body.goals_end_on).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     const { rows } = await pool.query(
       'SELECT user_id, big_goal_id, status, period_key, end_date::text FROM goals',
     );

@@ -207,6 +207,23 @@ describe('useNewMonth', () => {
   });
 });
 
+describe('useNewMonth and goals set ahead', () => {
+  const NOV = [
+    goal({ id: 'a', period_key: '2026-11', category_id: 'c1' }),
+    goal({ id: 'b', period_key: '2026-11', category_id: 'c2' }),
+  ];
+  const withGoalMadeOn = (created_at: string) =>
+    ctx({ day: '2026-12-02', data: dashboard({ goals: [goal({ category_id: 'c1', created_at })], selected_day: '2026-12-02' }) });
+
+  it('still offers the rest to someone who set a goal for the month before it began', () => {
+    history.mockReturnValue({ data: { goals: NOV }, isLoading: false });
+    const { result } = renderHook(() => useNewMonth(withGoalMadeOn('2026-11-28T15:00:00Z')));
+    expect(result.current.show).toBe(true);
+    expect(result.current.candidates.map((g) => g.id)).toEqual(['b']);
+    expect(renderHook(() => useNewMonth(withGoalMadeOn('2026-12-01T15:00:00Z'))).result.current.show).toBe(false);
+  });
+});
+
 describe('useNewMonth and longer goals', () => {
   const long = (over: Partial<GoalWithProgress> = {}) =>
     goal({ id: 'long', category_id: 'c1', start_date: '2026-10-01', end_date: '2027-03-31', ...over });
@@ -227,5 +244,6 @@ describe('useNewMonth and longer goals', () => {
     );
     expect(result.current.show).toBe(true);
     expect(result.current.candidates.map((g) => g.id)).toEqual(['month']);
+    expect(result.current.covered).toEqual({ month: 'Goal' });
   });
 });

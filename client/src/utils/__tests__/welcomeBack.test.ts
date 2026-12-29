@@ -9,6 +9,7 @@ import {
   daysSinceLog,
   focusOf,
   isLapsed,
+  needsFreshPlan,
 } from '../welcomeBack';
 
 function goal(over: Partial<GoalWithProgress> = {}): GoalWithProgress {
@@ -65,6 +66,27 @@ describe('daysSinceLog / isLapsed', () => {
   });
 });
 
+// Monday, Wednesday and Friday. Dec 16, 2026 is a Wednesday
+const MWF = { front_load: 0, weekdays: [1, 3, 5], month_amounts: null, days_off: [], phases: [] };
+
+describe('needsFreshPlan', () => {
+  it('is about planned days: a rest day is not a missed one', () => {
+    expect(needsFreshPlan([goal()], '2026-12-14', TODAY)).toBe(true);
+    // Logged on Friday, now Monday: nothing missed. Now Thursday: Monday and Wednesday were
+    expect(needsFreshPlan([goal({ schedule: MWF })], '2026-12-11', '2026-12-14')).toBe(false);
+    expect(needsFreshPlan([goal({ schedule: MWF })], '2026-12-11', '2026-12-17')).toBe(true);
+    // One goal with missed days is enough
+    expect(needsFreshPlan([goal({ schedule: MWF }), goal()], '2026-12-11', '2026-12-14')).toBe(true);
+  });
+
+  it('does not welcome anyone back to a goal that just started', () => {
+    const started = (start: string) => [goal({ start_date: start, end_date: '2027-03-31' })];
+    expect(needsFreshPlan(started('2026-12-17'), '2026-12-01', TODAY)).toBe(false);
+    expect(needsFreshPlan(started('2026-12-16'), '2026-12-01', TODAY)).toBe(false);
+    expect(needsFreshPlan(started('2026-12-15'), '2026-12-01', TODAY)).toBe(true);
+  });
+});
+
 describe('daysLeftIn', () => {
   it('is the days after today', () => {
     expect(daysLeftIn({ daysElapsed: 17, daysInMonth: 31 })).toBe(14);
@@ -98,6 +120,12 @@ describe('buildPlan', () => {
     // what the original pace (3.2 a day) would reach by the end: 38 + 3.23 * 14 = 83, rounded to 80
     expect(row.lowerTo).toBe(80);
     expect(row.note).toBe('4.5 miles a day would be a stretch. 80 keeps it realistic.');
+  });
+
+  it('counts only planned days, and says so', () => {
+    // 13 planned days in December, 6 of them left after the 17th (18, 21, 23, 25, 28, 30)
+    const [row] = buildPlan([goal({ title: 'Lift', unit: 'sets', target_value: 130, current_value: 40, schedule: MWF })], TODAY);
+    expect(row).toMatchObject({ kind: 'stretch', was: '10 sets', now: '15 sets each planned day', lowerTo: 100 });
   });
 
   it('is not a stretch at exactly 1.3 times', () => {

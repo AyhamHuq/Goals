@@ -182,11 +182,19 @@ export default function BigGoalDialog({
         };
   const backCloses = step === 'start' || !!existing;
   const back = () => (backCloses ? onClose() : setStep('start'));
+  // Once something is filled in, Escape goes back a step and a click outside does nothing
+  const [touched, setTouched] = useState(!!existing);
+  const dismiss = (reason: 'backdropClick' | 'escapeKeyDown') => {
+    if (submitting) return;
+    if (!touched) onClose();
+    else if (reason === 'escapeKeyDown') back();
+  };
 
   return (
     <Dialog
       open
-      onClose={onClose}
+      onClose={(_, reason) => dismiss(reason)}
+      onInput={() => setTouched(true)}
       fullScreen={!desktop}
       maxWidth={false}
       aria-label="Big goal"

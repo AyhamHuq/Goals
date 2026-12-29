@@ -1,11 +1,11 @@
 import { pool } from '../db/pool';
-import { paceOf } from './goalPlan';
+import { isMonthGoal, paceOf } from './goalPlan';
 import type { GoalSchedule, MonthProgress } from './goalPlan';
 import { GOAL_DATE_COLUMNS, goalValues, monthBounds, monthOf, overlapsSql, planGoalOf } from './goalDates';
 import type { GoalValues, PlanRow } from './goalDates';
 import { getUserStreak } from './streakService';
 import { getActiveChallenge } from './challengeService';
-import { appToday } from './appClock';
+import { addDays, appToday } from './appClock';
 import { categoryUnitsJson, parseUnits } from './categoryUnits';
 import { CategoryUnit, FrequencyType, GoalStatus, GoalType } from '../types';
 
@@ -17,6 +17,9 @@ function viewedDay(referenceDate?: Date): { ref: Date; selectedDay: string } {
   const ref = referenceDate ?? new Date(`${appToday()}T00:00:00Z`);
   return { ref, selectedDay: ref.toISOString().slice(0, 10) };
 }
+
+/** How long a goal that ended in the month before stays on Today. */
+const JUST_ENDED_DAYS = 7;
 
 /** `day` moved into the month from `first` to `last`. */
 const clampDay = (day: string, first: string, last: string): string => (day < first ? first : day > last ? last : day);
@@ -93,6 +96,8 @@ interface GoalWithProgress {
   big_goal: { id: string; title: string } | null;
   /** The goal's share of the month asked for; null for a goal that is exactly one calendar month */
   month: MonthProgress | null;
+  /** When the goal was made: a month's goals can be set ahead of it */
+  created_at: string | null;
   title: string;
   category: { id: string; name: string; units: CategoryUnit[] } | null;
   target_value: number;
@@ -150,6 +155,11 @@ export interface PersonalDashboardResponse {
   upcoming: GoalWithProgress[];
   /** Goals that ended earlier in the viewed month, latest first; empty in History */
   ended: GoalWithProgress[];
+  /**
+   * Longer goals that ended in the month before, in the week up to the viewed day, latest first.
+   * They have no part in this month; without them a goal to the 31st is gone on the 1st.
+   */
+  just_ended: GoalWithProgress[];
   active_challenge: ActiveChallengeInfo | null;
 }
 
@@ -205,6 +215,7 @@ interface GoalRow extends PlanRow, ApprovalRow {
   period_key: string;
   title: string;
   unit: string;
+  created_at?: Date;
   season_id: string | null;
   season_name: string | null;
   cat_id: string | null;
@@ -232,6 +243,7 @@ function toGoal(row: GoalRow, values: GoalValues, periodKey: string, day: string
     season: row.season_id ? { id: row.season_id, name: row.season_name! } : null,
     big_goal: row.big_id ? { id: row.big_id, title: row.big_title! } : null,
     month: monthOf(plan, periodKey, values, day),
+    created_at: toIso(row.created_at),
     title: row.title,
     category: categoryOf(row),
     target_value: plan.target_value,
@@ -367,7 +379,8 @@ export async function getPersonalDashboard(
   const daysElapsed = Number(inMonth.slice(8, 10));
   const weeksElapsed = Math.round((daysElapsed / 7) * 100) / 100;
 
-  // Every goal of this user that has not ended before the month (History: that ran in it). The
+  // Every goal of this user that has not ended before the month (History: that ran in it), and those
+  // that ended in the week before it. The
   // owner also sees goals waiting for (or refused) approval, with the decision that applies to
   // them; `activeOnly` leaves those out (what others see).
   const goalsResult = await pool.query(
@@ -376,13 +389,14 @@ export async function getPersonalDashboard(
        options.activeOnly ? " AND g.status = 'active'" : ''
      }
      ORDER BY g.created_at ASC`,
-    options.history ? [userId, first, last] : [userId, first],
+    options.history ? [userId, first, last] : [userId, addDays(first, -JUST_ENDED_DAYS)],
   );
 
   const all = await withProgress(goalsResult.rows, periodKey, selectedDay);
   let goals = all;
   let upcoming: GoalWithProgress[] = [];
   let ended: GoalWithProgress[] = [];
+  let justEnded: GoalWithProgress[] = [];
   if (!options.history) {
     goals = all.filter((g) => g.start_date <= inMonth && g.end_date >= inMonth);
     // Sorting is stable, so goals with the same date stay oldest first
@@ -390,9 +404,15 @@ export async function getPersonalDashboard(
     ended = all
       .filter((g) => g.end_date >= first && g.end_date < inMonth && g.status !== 'rejected')
       .sort((a, b) => b.end_date.localeCompare(a.end_date));
+    const since = addDays(inMonth, -JUST_ENDED_DAYS);
+    justEnded = all
+      .filter((g) => g.end_date < first && g.end_date >= since && g.status !== 'rejected')
+      // A one-month goal's result is on the New month screen
+      .filter((g) => g.season !== null || !isMonthGoal(g))
+      .sort((a, b) => b.end_date.localeCompare(a.end_date));
   }
 
-  const shown = [...goals, ...upcoming, ...ended];
+  const shown = [...goals, ...upcoming, ...ended, ...justEnded];
   await addEntries(shown, selectedDay);
   await addLikes(shown, selectedDay);
 
@@ -451,6 +471,7 @@ export async function getPersonalDashboard(
     goals,
     upcoming,
     ended,
+    just_ended: justEnded,
     active_challenge: activeChallengeInfo,
   };
 }

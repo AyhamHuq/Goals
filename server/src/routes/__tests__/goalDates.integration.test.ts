@@ -297,6 +297,27 @@ describe('upcoming and ended', () => {
     expect(res.upcoming[1].month).toBeNull();
   });
 
+  it('gives longer goals that ended in the week before, up to last month, apart from the month', async () => {
+    await longGoal({ title: 'to the end of January', start: '2026-12-01', end: '2027-01-31' });
+    await longGoal({ title: 'refused', start: '2026-12-01', end: '2027-01-31', status: 'rejected' });
+    await longGoal({ title: 'a while ago', start: '2026-12-01', end: '2027-01-20' });
+    const on = async (day: string) => (await personal('2027-02', day)).body;
+
+    // "ended in January" ran for exactly that month: the New month screen says how it went
+    const first = await on('2027-02-01');
+    expect(titles(first.just_ended)).toEqual(['to the end of January']);
+    expect(first.just_ended[0]).toMatchObject({ percentage: 0, month: null });
+    expect(titles(first.ended)).toEqual([]);
+
+    expect(titles((await on('2027-02-07')).just_ended)).toEqual(['to the end of January']);
+    expect((await on('2027-02-08')).just_ended).toEqual([]);
+  });
+
+  it('says when each goal was made', async () => {
+    const [first] = (await personal()).body.goals;
+    expect(new Date(first.created_at).getTime()).not.toBeNaN();
+  });
+
   it('keeps a one-month goal on screen whenever its month is', async () => {
     // Today is in February while March is on screen: the day is pinned to March 1
     await month('2027-03');

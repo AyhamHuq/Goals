@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -104,6 +104,7 @@ describe('BigGoalsStrip', () => {
     getBigGoals.mockResolvedValue([
       bigGoal(),
       bigGoal({ id: 'b2', title: 'Memorise Al-Kahf', goal_count: 0, target_date: null }),
+      bigGoal({ id: 'b5', title: 'Read more', goals_end_on: day(-1) }),
       bigGoal({ id: 'b3', title: 'Done today', achieved_on: today }),
       bigGoal({ id: 'b4', title: 'Done before', achieved_on: day(-1) }),
     ]);
@@ -111,6 +112,7 @@ describe('BigGoalsStrip', () => {
     const strip = await screen.findByRole('region', { name: 'Big goals' });
     expect(within(strip).getByRole('button', { name: /Run a sub-20 5K\s*By .* · 2 smaller goals/ })).toBeInTheDocument();
     expect(within(strip).getByRole('button', { name: /Memorise Al-Kahf\s*Keeping it in sight/ })).toBeInTheDocument();
+    expect(within(strip).getByRole('button', { name: /Read more\s*Its smaller goals have ended/ })).toBeInTheDocument();
     expect(within(strip).getByText('Done today')).toBeInTheDocument();
     expect(within(strip).queryByText('Done before')).not.toBeInTheDocument();
     await userEvent.click(within(strip).getByRole('button', { name: 'Achieved (1)' }));
@@ -128,6 +130,14 @@ describe('BigGoalsStrip', () => {
 });
 
 describe('BigGoalDialog', () => {
+  it('is not thrown away by a click outside once something is typed', async () => {
+    const onClose = vi.fn();
+    show(<BigGoalDialog userId="me" onClose={onClose} onSaved={vi.fn()} />);
+    await userEvent.type(screen.getAllByRole('textbox')[0], 'Run');
+    fireEvent.click(document.querySelector('.MuiDialog-container')!);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   const open = () => {
     const onSaved = vi.fn();
     show(<BigGoalDialog userId="me" onClose={vi.fn()} onSaved={onSaved} />);
@@ -252,6 +262,7 @@ describe('BigGoalPage', () => {
     await openPage(detail({ achieved_on: today }));
     expect(screen.getByText(/^Achieved on /)).toBeInTheDocument();
     expect(screen.queryByText('110 days left')).not.toBeInTheDocument();
+    expect(screen.queryByText("You decide when it's done.")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
     expect(updateBigGoal).toHaveBeenCalledWith('b1', { achieved_on: null });
   });
@@ -265,6 +276,13 @@ describe('BigGoalPage', () => {
     await waitFor(() => expect(createGoal).toHaveBeenCalledTimes(2));
     expect(createGoal.mock.calls[0][0]).toMatchObject({ big_goal_id: 'b1' });
     expect(createBigGoal).not.toHaveBeenCalled();
+  });
+
+  it('says what to do next once every smaller goal has ended', async () => {
+    await openPage(detail({ goals: [makeGoal({ id: 'done', title: 'Miles', start_date: day(-40), end_date: day(-1) })] }));
+    expect(screen.queryByRole('region', { name: 'Smaller goals' })).not.toBeInTheDocument();
+    expect(screen.getByText(/^Its smaller goals have ended\./)).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Ended' })).getByText('Miles')).toBeInTheDocument();
   });
 
   it('asks before deleting, then goes back to Today', async () => {

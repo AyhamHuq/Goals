@@ -8,11 +8,12 @@ import { useBigGoals } from '../../hooks/useBigGoals';
 import { formatLongDate, formatShortDate } from '../../utils/dates';
 import type { BigGoal } from '../../types';
 
-/** "By May 31 · 2 smaller goals", "Keeping it in sight", "Achieved February 10". */
-function about(goal: BigGoal): string {
+/** "By May 31 · 2 smaller goals", "Its smaller goals have ended", "Keeping it in sight", "Achieved February 10". */
+function about(goal: BigGoal, today: string): string {
   if (goal.achieved_on) return `Achieved ${formatLongDate(goal.achieved_on)}`;
   if (goal.goal_count === 0) return 'Keeping it in sight';
   const count = `${goal.goal_count} smaller ${goal.goal_count === 1 ? 'goal' : 'goals'}`;
+  if (goal.goals_end_on && goal.goals_end_on < today) return `${goal.goal_count === 1 ? 'Its smaller goal has' : 'Its smaller goals have'} ended`;
   return goal.target_date ? `By ${formatShortDate(goal.target_date)} · ${count}` : count;
 }
 
@@ -62,7 +63,7 @@ export default function BigGoalsStrip({ userId }: { userId: string | undefined }
                   {goal.title}
                 </Box>
                 <Box component="span" sx={{ fontSize: 13, color: COLORS.muted }}>
-                  {about(goal)}
+                  {about(goal, today)}
                 </Box>
               </Box>
               <ChevronRightIcon size={18} />

@@ -63,7 +63,7 @@ beforeEach(() => {
   groupData.mockReturnValue({ users: [] });
 });
 
-function renderIt(over: { candidates?: GoalWithProgress[]; onAddGoal?: () => void; onDismiss?: () => void } = {}) {
+function renderIt(over: { candidates?: GoalWithProgress[]; covered?: Record<string, string>; onAddGoal?: () => void; onDismiss?: () => void } = {}) {
   const all = [RUN, READ, PRAY];
   const props = {
     userId: 'me',
@@ -117,6 +117,15 @@ describe('NewMonth', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'Carry over Read' }));
     await userEvent.click(screen.getByRole('button', { name: 'Start December with 2 goals' }));
     expect(mutate.mock.calls[0][0].map((p: { from_goal_id: string }) => p.from_goal_id)).toEqual(['run', 'pray']);
+  });
+
+  it('leaves out a goal whose type a longer goal covers, unless it is ticked', async () => {
+    renderIt({ covered: { read: '600 pages by Mar 31' } });
+    expect(screen.getByRole('checkbox', { name: 'Carry over Read' })).not.toBeChecked();
+    expect(screen.getByText('Already covered by “600 pages by Mar 31”')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start December with 2 goals' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Carry over Read' }));
+    expect(screen.getByRole('button', { name: 'Start December with 3 goals' })).toBeInTheDocument();
   });
 
   it('cannot start with nothing ticked', async () => {

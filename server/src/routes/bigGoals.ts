@@ -4,7 +4,7 @@ import { pool } from '../db/pool';
 import { inTransaction } from '../db/transaction';
 import { validate } from '../middleware/validate';
 import { memberOf } from '../middleware/requireAuth';
-import { bigGoalLimiter } from '../middleware/rateLimit';
+import { bigGoalLimiter, goalReadLimiter } from '../middleware/rateLimit';
 import { resolveReadableUserId } from '../services/accessService';
 import { appToday } from '../services/appClock';
 import {
@@ -59,7 +59,7 @@ function sendError(err: unknown, res: Response, next: NextFunction): void {
 }
 
 // GET /api/big-goals?user_id= — user_id defaults to me; anyone in my group is readable
-router.get('/', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/', goalReadLimiter, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const me = memberOf(req);
     const userId = await resolveReadableUserId(me, req.query.user_id);
@@ -75,7 +75,7 @@ router.get('/', async (req: Request, res: Response, next: NextFunction): Promise
 
 // GET /api/big-goals/:id?day= — with its smaller goals as they stand on that day (default today).
 // Someone else's shows only the active ones.
-router.get('/:id', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/:id', goalReadLimiter, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const day = req.query.day ?? appToday();
     if (typeof day !== 'string' || !isIsoDay(day)) {

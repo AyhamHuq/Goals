@@ -190,6 +190,8 @@ export function draftToPayload(draft: GoalDraft, context: PayloadContext): Creat
     dates = editing?.season_id === season.id ? {} : { season_id: season.id };
   } else if (editing) {
     if (start === editing.start_date && end === editing.end_date) dates = {};
+    // Off its season, also when it keeps the same days
+    if (editing.season_id) dates.season_id = null;
   } else if (draft.when.kind === 'month') {
     dates = { period_key: periodKey };
   }

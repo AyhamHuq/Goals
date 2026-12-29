@@ -193,7 +193,7 @@ function Race({
           ))}
         </Box>
         <Typography sx={{ px: 2, pt: 1, pb: 1.5, fontSize: 12, lineHeight: 1.4, color: COLORS.muted }}>
-          {measurement && 'Positive values show change in your goal?s direction. '}
+          {measurement && 'Positive values show change in your goal’s direction. '}
           {note}
         </Typography>
       </Box>

@@ -944,6 +944,6 @@ describe('A goal on a season', () => {
     await waitFor(() => expect(updateGoal).toHaveBeenCalled());
     const data = updateGoal.mock.calls[0][1];
     expect(data).toMatchObject({ start_date: '2027-02-08', end_date: '2027-03-09' });
-    expect(data).not.toHaveProperty('season_id');
+    expect(data).toMatchObject({ season_id: null });
   });
 });

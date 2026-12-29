@@ -9,8 +9,8 @@ export interface CreateGoalInput {
   /** YYYY-MM-DD, both inclusive */
   start_date?: string;
   end_date?: string;
-  /** A season sets the dates; leave out period_key and dates */
-  season_id?: string;
+  /** A season sets the dates; leave out period_key and dates. Null takes a goal off its season */
+  season_id?: string | null;
   title: string;
   target_value: number;
   unit: string;

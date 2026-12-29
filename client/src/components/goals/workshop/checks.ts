@@ -2,7 +2,8 @@ import type { RecentPace } from '../../../api/goals';
 import type { FrequencyType, Goal } from '../../../types';
 import { goalLength } from '../../../utils/goalPlan';
 import { unitFor } from '../../../utils/units';
-import { datesLabel, dayLabel } from './draft';
+import { formatShortDate } from '../../../utils/dates';
+import { datesLabel } from './draft';
 
 /* What the workshop says about the goal being made. None of it blocks. */
 
@@ -95,7 +96,7 @@ export function overlapNote({
   const until = other.end_date.slice(0, 10);
   const when =
     from <= today && until >= today
-      ? `running until ${dayLabel(until, until.slice(0, 4) !== today.slice(0, 4))}`
+      ? `running until ${formatShortDate(until)}`
       : `from ${datesLabel(from, until)}`;
   return `You already have a ${typeName} goal ${when}. A log counts toward one goal, so you'd pick which one each time.`;
 }

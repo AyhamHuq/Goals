@@ -1,4 +1,4 @@
-import { addDays, addMonths, endOfMonth, format, parseISO } from 'date-fns';
+import { addDays, addMonths, endOfMonth, format, parseISO, startOfMonth } from 'date-fns';
 import type { CreateGoalInput } from '../../../api/goals';
 import type { FrequencyType, Goal, GoalType } from '../../../types';
 import { isMonthGoal } from '../../../utils/goalPlan';
@@ -19,8 +19,9 @@ export interface WhenState {
   start: string;
   /** "My own dates" and "Several months" */
   end: string;
-  /** Where "Several months" starts */
+  /** Where "Several months" starts, and the starts it offers */
   monthsStart: string;
+  starts: string[];
 }
 
 export interface GoalDraft {
@@ -33,10 +34,20 @@ export interface GoalDraft {
 const iso = (date: Date) => format(date, 'yyyy-MM-dd');
 const monthEndOf = (day: string) => iso(endOfMonth(parseISO(day)));
 
+/** Past this day of the month, a longer goal is taken to start with the next one. */
+const NEARLY_OVER = 20;
+
+/** The starts "Several months" offers: this month's 1st in its first week, else today, and the next 1st. */
+export function startChoices(today: string): string[] {
+  const now = Number(today.slice(8)) <= 7 ? `${today.slice(0, 7)}-01` : today;
+  return [now, iso(startOfMonth(addMonths(parseISO(today), 1)))];
+}
+
 export function newDraft(today: string, goal?: Goal): GoalDraft {
   const monthStart = `${today.slice(0, 7)}-01`;
   const start = goal?.start_date ?? monthStart;
   const end = goal?.end_date ?? monthEndOf(today);
+  const [now, next] = startChoices(today);
   return {
     selection: goal?.category_id ? { kind: 'existing', id: goal.category_id } : { kind: 'none' },
     proposal: emptyDraft(),
@@ -44,7 +55,8 @@ export function newDraft(today: string, goal?: Goal): GoalDraft {
       kind: !goal || isMonthGoal({ start_date: start, end_date: end }) ? 'month' : 'own',
       start,
       end,
-      monthsStart: goal?.start_date ?? monthStart,
+      monthsStart: goal?.start_date ?? (Number(today.slice(8)) > NEARLY_OVER ? next : now),
+      starts: [...new Set([...(goal ? [goal.start_date] : []), now, next])].sort(),
     },
     details: goal
       ? {
@@ -66,10 +78,10 @@ export function draftRange(draft: GoalDraft, periodKey: string): { start: string
   return { start: kind === 'months' ? monthsStart : start, end };
 }
 
-/** The end dates "Several months" offers: the next two month ends, the half year and the year. */
-export function endChoices(today: string): string[] {
-  const date = parseISO(today);
-  const thisMonthEnd = monthEndOf(today);
+/** The end dates "Several months" offers from its start: the next two month ends, the half year and the year. */
+export function endChoices(start: string): string[] {
+  const date = parseISO(start);
+  const thisMonthEnd = monthEndOf(start);
   const year = date.getFullYear();
   const later = (days: string[]) => days.find((d) => d > thisMonthEnd) as string;
   return [

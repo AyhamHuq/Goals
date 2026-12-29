@@ -3,9 +3,60 @@ import { Box, ButtonBase } from '@mui/material';
 import { format, parseISO } from 'date-fns';
 import { COLORS, FONTS } from '../../../theme/tokens';
 import { Field, FieldError, TextInput } from '../fields';
-import { WhenState, datesLabel, dayLabel, draftRange, endChoices, GoalDraft } from './draft';
+import { formatShortDate } from '../../../utils/dates';
+import { WhenState, datesLabel, draftRange, endChoices, GoalDraft } from './draft';
 
 const FOCUS = { '&.Mui-focusVisible': { outline: `2px solid ${COLORS.ink}`, outlineOffset: 2 } };
+
+/** A labelled row of dates to pick one of. */
+function DateChips({
+  label,
+  days,
+  value,
+  today,
+  onPick,
+}: {
+  label: string;
+  days: string[];
+  value: string;
+  today: string;
+  onPick: (day: string) => void;
+}) {
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+      <Box component="span" aria-hidden="true" sx={{ fontSize: 13, fontWeight: 600 }}>
+        {label}
+      </Box>
+      <Box role="radiogroup" aria-label={label} sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+        {days.map((day) => {
+          const checked = value === day;
+          return (
+            <ButtonBase
+              key={day}
+              role="radio"
+              aria-checked={checked}
+              onClick={() => onPick(day)}
+              sx={{
+                height: 44,
+                px: 1.75,
+                borderRadius: '22px',
+                border: `1px solid ${checked ? COLORS.ink : COLORS.control}`,
+                bgcolor: checked ? COLORS.ink : COLORS.surface,
+                color: checked ? '#FFFFFF' : COLORS.ink,
+                fontFamily: FONTS.body,
+                fontSize: 14,
+                fontWeight: 600,
+                ...FOCUS,
+              }}
+            >
+              {day === today ? 'Today' : formatShortDate(day)}
+            </ButtonBase>
+          );
+        })}
+      </Box>
+    </Box>
+  );
+}
 
 /** "When": this month, several months (with its end dates) or my own dates. */
 export default function WhenFields({
@@ -23,7 +74,7 @@ export default function WhenFields({
 }) {
   const { when } = draft;
   const month = draftRange({ ...draft, when: { ...when, kind: 'month' } }, periodKey);
-  const ends = endChoices(today);
+  const ends = endChoices(when.monthsStart);
   const tiles = [
     {
       kind: 'month' as const,
@@ -35,7 +86,7 @@ export default function WhenFields({
     {
       kind: 'months' as const,
       name: 'Several months',
-      sub: 'Pick an end date',
+      sub: 'Until a month ends',
       pick: () => onChange({ kind: 'months', end: ends.includes(when.end) ? when.end : ends[0] }),
     },
     {
@@ -97,33 +148,19 @@ export default function WhenFields({
       </Box>
 
       {when.kind === 'months' && (
-        <Box role="radiogroup" aria-label="End date" sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-          {ends.map((end) => {
-            const checked = when.end === end;
-            return (
-              <ButtonBase
-                key={end}
-                role="radio"
-                aria-checked={checked}
-                onClick={() => onChange({ end })}
-                sx={{
-                  height: 44,
-                  px: 1.75,
-                  borderRadius: '22px',
-                  border: `1px solid ${checked ? COLORS.ink : COLORS.control}`,
-                  bgcolor: checked ? COLORS.ink : COLORS.surface,
-                  color: checked ? '#FFFFFF' : COLORS.ink,
-                  fontFamily: FONTS.body,
-                  fontSize: 14,
-                  fontWeight: 600,
-                  ...FOCUS,
-                }}
-              >
-                {dayLabel(end, end.slice(0, 4) !== today.slice(0, 4))}
-              </ButtonBase>
-            );
-          })}
-        </Box>
+        <>
+          <DateChips
+            label="Starts"
+            days={when.starts}
+            value={when.monthsStart}
+            today={today}
+            onPick={(monthsStart) => {
+              const next = endChoices(monthsStart);
+              onChange({ monthsStart, end: next.includes(when.end) ? when.end : next[0] });
+            }}
+          />
+          <DateChips label="Ends" days={ends} value={when.end} today={today} onPick={(end) => onChange({ end })} />
+        </>
       )}
 
       {when.kind === 'own' && (

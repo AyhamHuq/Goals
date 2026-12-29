@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Goal } from '../../../../types';
-import { datesLabel, draftRange, draftToPayload, endChoices, monthsIn, newDraft } from '../draft';
+import { datesLabel, draftRange, draftToPayload, endChoices, monthsIn, newDraft, startChoices } from '../draft';
 
 const context = {
   userId: 'u1',
@@ -48,6 +48,29 @@ describe('endChoices', () => {
   });
 });
 
+describe('startChoices', () => {
+  it('offers this month in its first week, then today, and always the next month', () => {
+    expect(startChoices('2027-01-01')).toEqual(['2027-01-01', '2027-02-01']);
+    expect(startChoices('2027-01-07')).toEqual(['2027-01-01', '2027-02-01']);
+    expect(startChoices('2027-01-08')).toEqual(['2027-01-08', '2027-02-01']);
+    expect(startChoices('2026-12-29')).toEqual(['2026-12-29', '2027-01-01']);
+  });
+});
+
+describe('newDraft', () => {
+  it('starts several months from the next 1st once a month is nearly over', () => {
+    expect(newDraft('2026-12-29').when.monthsStart).toBe('2027-01-01');
+    expect(newDraft('2027-01-15').when.monthsStart).toBe('2027-01-15');
+    expect(newDraft('2027-01-03').when.monthsStart).toBe('2027-01-01');
+  });
+
+  it("offers an edited goal's own start too, and keeps it", () => {
+    const { when } = newDraft('2027-02-10', goal());
+    expect(when.monthsStart).toBe('2027-01-01');
+    expect(when.starts).toEqual(['2027-01-01', '2027-02-10', '2027-03-01']);
+  });
+});
+
 describe('draftRange', () => {
   const draft = newDraft('2027-01-15');
 
@@ -55,9 +78,9 @@ describe('draftRange', () => {
     expect(draftRange(draft, '2026-02')).toEqual({ start: '2026-02-01', end: '2026-02-28' });
   });
 
-  it('runs from the 1st of the current month for several months', () => {
-    const months = { ...draft, when: { ...draft.when, kind: 'months' as const, end: '2027-03-31' } };
-    expect(draftRange(months, '2026-11')).toEqual({ start: '2027-01-01', end: '2027-03-31' });
+  it('runs from the chosen start for several months', () => {
+    const months = { ...draft, when: { ...draft.when, kind: 'months' as const, monthsStart: '2027-02-01', end: '2027-03-31' } };
+    expect(draftRange(months, '2026-11')).toEqual({ start: '2027-02-01', end: '2027-03-31' });
   });
 
   it("keeps a goal's own start when it is extended", () => {

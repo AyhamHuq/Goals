@@ -7,7 +7,7 @@ A lightweight, self-hostable web app for small, trusted groups (families, close 
 ## Features
 
 - **Monthly goals**: Each member creates goals with a title, goal type (a category such as Fitness or Reading; each group has its own, with its own units), target value, unit, and frequency (total, daily, or weekly).
-- **Guided new goal**: pick what, then how much and by when: this month (a few taps), several months, or your own dates. It shows your recent daily pace next to what the goal needs, and longer goals are reviewed before they are created.
+- **Guided new goal**: pick what, then how much and by when: this month (a few taps), several months (starting today or on a 1st), or your own dates. It shows your recent daily pace next to what the goal needs, and longer goals are reviewed before they are created.
 - **Goal type approval**: a member can propose a new goal type, or a new unit on an existing one. The group admin approves it (optionally fixing the name, icon or rates) or rejects it with a note. A goal on a type or unit that is waiting shows for its owner but cannot be logged until it is approved. See [ARCHITECTURE.md](ARCHITECTURE.md#goal-types--approval).
 - **Multi-unit logging**: Log progress in any unit that has an exchange rate to the goal's unit (for example pages or juz, minutes or hours). Values are converted automatically. Goal types, their units and the rates between them are stored per group, not hardcoded.
 - **Progress logging**: Log incremental progress with support for backdating. The current value is always the `SUM` of entries, never cached.

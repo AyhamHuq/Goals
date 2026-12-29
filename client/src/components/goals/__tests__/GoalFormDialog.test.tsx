@@ -654,7 +654,7 @@ describe('A goal longer than a month', () => {
       'true',
     );
     await userEvent.click(screen.getByRole('radio', { name: /^Several months/ }));
-    const ends = screen.getByRole('radiogroup', { name: 'End date' });
+    const ends = screen.getByRole('radiogroup', { name: 'Ends' });
     expect(within(ends).getAllByRole('radio').map((r) => r.textContent)).toEqual([
       'Feb 28',
       'Mar 31',
@@ -799,7 +799,7 @@ describe('A goal longer than a month', () => {
     expect(updateGoal.mock.calls[0][1]).toMatchObject({ start_date: '2027-01-01', end_date: '2027-02-28' });
   });
 
-  it('will not end a goal before it starts when it is moved to several months', async () => {
+  it('offers a coming goal end dates after its own start', async () => {
     renderForm({
       ...january,
       goal: {
@@ -825,8 +825,20 @@ describe('A goal longer than a month', () => {
     });
     await userEvent.click(await screen.findByRole('button', { name: /^When/ }));
     await userEvent.click(screen.getByRole('radio', { name: /^Several months/ }));
-    await userEvent.click(screen.getByRole('button', { name: 'Next: check your plan' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('The end date is before the start date.');
+    expect(screen.getByRole('radio', { name: 'Aug 1' })).toHaveAttribute('aria-checked', 'true');
+    expect(within(screen.getByRole('radiogroup', { name: 'Ends' })).getAllByRole('radio')[0]).toHaveTextContent('Sep 30');
+  });
+
+  it('starts several months today or on the next 1st, and moves the ends along', async () => {
+    vi.setSystemTime(new Date(2026, 11, 29, 12));
+    renderForm({ periodKey: '2026-12' });
+    await pickType('Quran');
+    await userEvent.click(screen.getByRole('radio', { name: /^Several months/ }));
+    expect(screen.getByRole('radio', { name: 'Jan 1' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('radio', { name: 'Feb 28' })).toHaveAttribute('aria-checked', 'true');
+    await userEvent.click(screen.getByRole('radio', { name: 'Today' }));
+    expect(screen.getByRole('radio', { name: 'Feb 28' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('radio', { name: 'Jan 31' })).toBeInTheDocument();
   });
 
   it('moves focus to the heading of each new step', async () => {

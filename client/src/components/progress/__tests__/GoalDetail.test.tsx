@@ -354,3 +354,23 @@ describe('GoalDetail with a schedule', () => {
     expect(screen.queryByText(/behind/)).not.toBeInTheDocument();
   });
 });
+
+it('keeps the turning point on the line of a long plan, and reads the scale in short numbers', () => {
+  const goal = makeGoal({
+    start_date: '2026-11-16',
+    end_date: '2027-07-31',
+    goal_type: 'measurement',
+    unit: 'lbs',
+    start_value: 158,
+    target_value: 160,
+    current_value: 154.6,
+    expected_value: 155,
+    percentage: 19,
+    schedule: { front_load: 0, weekdays: null, month_amounts: null, days_off: [], phases: [{ until: '2027-03-31', reading: 150 }] },
+  });
+  const { container } = renderDetail({ goal, selectedDay: '2026-12-29' });
+  const mark = screen.getByTestId('turning-point');
+  const at = `${Number(mark.getAttribute('cx')).toFixed(1)},${Number(mark.getAttribute('cy')).toFixed(1)}`;
+  expect(screen.getByTestId('plan-line').getAttribute('points')).toContain(at);
+  expect([...container.querySelectorAll('svg text')].map((t) => t.textContent)).toEqual(['150', '155', '160']);
+});

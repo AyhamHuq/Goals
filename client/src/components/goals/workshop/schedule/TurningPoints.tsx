@@ -91,7 +91,7 @@ export default function TurningPoints({
           <React.Fragment key={i}>
             <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center' }}>
               <Dot filled={false} />
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1, minWidth: 0 }}>
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, flex: 1, minWidth: 0 }}>
                 <TextInput
                   aria-label={`Turning point ${i + 1} in ${unit}`}
                   inputMode="decimal"
@@ -109,7 +109,7 @@ export default function TurningPoints({
                   max={goal.end_date}
                   value={p.until}
                   onChange={(e) => put(i, { until: e.target.value })}
-                  sx={{ flex: 1, minWidth: 0 }}
+                  sx={{ flex: '1 1 150px' }}
                 />
               </Box>
               <IconButton aria-label={`Remove turning point ${i + 1}`} onClick={() => onChange(phases.filter((_, j) => j !== i))} sx={{ width: 44, height: 44 }}>

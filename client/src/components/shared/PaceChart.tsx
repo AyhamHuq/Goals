@@ -49,7 +49,11 @@ function thin<T>(items: T[], max = MAX_POINTS): T[] {
  */
 export default function PaceChart({ points, days, start, target, plan, planLabel, monthLines = [], turns = [], color, projection, aim, ariaLabel, labels }: PaceChartProps) {
   const rising = target >= start;
-  const planned = plan ? thin(plan.map((value, i) => ({ day: i + 1, value }))) : [{ day: days, value: target }];
+  const daily = plan?.map((value, i) => ({ day: i + 1, value }));
+  // Thinning must not cut a corner off: the turning points stay in the line
+  const planned = daily
+    ? [...thin(daily).filter((p) => !turns.some((t) => t.day === p.day)), ...turns].sort((a, b) => a.day - b.day)
+    : [{ day: days, value: target }];
   const extremes = [start, target, ...planned.map((p) => p.value)];
   const bottom = rising ? Math.min(...extremes) : Math.max(...extremes);
   const top = rising ? Math.max(...extremes) : Math.min(...extremes);
@@ -75,7 +79,7 @@ export default function PaceChart({ points, days, start, target, plan, planLabel
 
   const todayPct = (todayX / W) * 100;
   const showTodayLabel = turns.length === 0 && labels.today !== null && todayPct > 14 && todayPct < 86;
-  const scale = turns.length > 0 ? [...new Set([bottom, Math.round((bottom + top) / 2), top])] : [];
+  const scale = turns.length > 0 ? [...new Set([bottom, (bottom + top) / 2, top].map((v) => Math.round(v * 10) / 10))] : [];
 
   return (
     <Box>

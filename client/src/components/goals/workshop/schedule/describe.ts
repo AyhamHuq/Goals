@@ -77,7 +77,10 @@ export function scheduleWords(goal: PlanGoal, unit: string): ScheduleWords {
     };
   }
 
-  if (schedule?.month_amounts) return { name: 'Month by month', line: 'Set by you, month by month' };
+  if (schedule?.month_amounts) {
+    const line = `Amounts set by you${days === 7 ? '' : `, on ${days} ${days === 1 ? 'day' : 'days'} a week`}`;
+    return { name: 'Month by month', line };
+  }
 
   const amounts = workingAmounts(goal);
   const first = amounts[0] ?? 0;

@@ -62,7 +62,7 @@ function TotalCurve({ goal }: { goal: PlanGoal }) {
         </Box>
       </Box>
       {months.length > 1 && (
-        <Box component="ul" aria-label="Planned for each month" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(84px, 1fr))', gap: 1.5 }}>
+        <Box component="ul" aria-label="Planned for each month" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(76px, 1fr))', gap: 1.5 }}>
           {months.map((month, i) => (
             <Box component="li" key={month} sx={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
               <Box component="span" aria-hidden="true" sx={{ height: 6, borderRadius: 3, bgcolor: COLORS.track, overflow: 'hidden', mb: '2px' }}>

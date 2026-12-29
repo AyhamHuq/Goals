@@ -60,6 +60,12 @@ describe('the words for a schedule', () => {
     );
   });
 
+  it('says which days are worked on when the months are set by hand', () => {
+    const months = { '2027-01': '200', '2027-02': '200', '2027-03': '200' };
+    expect(scheduleWords(planned({ months }), 'pages')).toEqual({ name: 'Month by month', line: 'Amounts set by you' });
+    expect(scheduleWords(planned({ months, weekdays: [1, 3, 5] }), 'pages').line).toBe('Amounts set by you, on 3 days a week');
+  });
+
   it('describes a path with turning points', () => {
     const goal = planned({ phases: [{ until: '2027-03-31', reading: '150' }] }, weight);
     expect(scheduleWords(goal, 'lbs')).toEqual({ name: 'Down to 150, then up to 160', line: 'The same change every week' });

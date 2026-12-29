@@ -3,7 +3,7 @@ import { Box } from '@mui/material';
 import { format, parseISO } from 'date-fns';
 import { COLORS } from '../../../../theme/tokens';
 import { PlanGoal, dayOfGoal, goalLength, monthShare, phaseOn, planCurve } from '../../../../utils/goalPlan';
-import { scheduleMonths } from '../../../../utils/goalSchedule';
+import { scheduleMonths, tidySchedule } from '../../../../utils/goalSchedule';
 import { datesLabel } from '../draft';
 
 const W = 350;
@@ -23,14 +23,16 @@ function pathOf(goal: PlanGoal, start: number, x: (day: number) => number, y: (v
 }
 
 /** A running total against the steady pace, with what each month is planned to hold. */
-function TotalCurve({ goal }: { goal: PlanGoal }) {
+function TotalCurve({ goal, typed }: { goal: PlanGoal; typed: Record<string, string> | null }) {
   const days = goalLength(goal);
   const curve = planCurve(goal);
   const total = curve[curve.length - 1] || 1;
   const x = (day: number) => (day / days) * W;
   const y = (value: number) => 150 - (value / total) * 140;
   const months = scheduleMonths(goal);
-  const shares = months.map((m) => monthShare(goal, m)?.planned ?? 0);
+  // Months set by hand show as typed, also while they do not add up yet
+  const shares = months.map((m) => (typed ? Number(typed[m]) || 0 : (monthShare(goal, m)?.planned ?? 0)));
+  const steady = tidySchedule(goal.schedule) === null;
   const top = Math.max(...shares, 0) || 1;
   const spansYears = goal.start_date.slice(0, 4) !== goal.end_date.slice(0, 4);
   const lines = months.length <= 12 ? months.slice(1).map((m) => dayOfGoal(goal, `${m}-01`) - 1) : [];
@@ -41,26 +43,28 @@ function TotalCurve({ goal }: { goal: PlanGoal }) {
         width="100%"
         viewBox={`0 0 ${W} 156`}
         role="img"
-        aria-label={`Planned running total from ${datesLabel(goal.start_date, goal.end_date)}, against a steady pace`}
+        aria-label={`Planned running total from ${datesLabel(goal.start_date, goal.end_date)}, ${steady ? 'at' : 'against'} a steady pace`}
       >
         <path d={`M0 150 L${W} 150`} stroke={COLORS.border} strokeWidth="1" />
         <path d={`M0 10 L${W} 10`} stroke={COLORS.divider} strokeWidth="1" />
         {lines.map((day) => (
           <path key={day} d={`M${x(day)} 4 L${x(day)} 150`} stroke={COLORS.divider} strokeWidth="1" />
         ))}
-        <path d={`M0 150 L${W} 10`} stroke={COLORS.faint} strokeWidth="1.5" strokeDasharray="4 4" fill="none" />
+        {!steady && <path d={`M0 150 L${W} 10`} stroke={COLORS.faint} strokeWidth="1.5" strokeDasharray="4 4" fill="none" />}
         <path data-testid="plan-curve" d={pathOf(goal, 0, x, y)} stroke={COLORS.ink} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" fill="none" />
       </svg>
-      <Box sx={{ display: 'flex', gap: 2, fontSize: 12, color: COLORS.muted }}>
-        <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
-          <Box component="span" sx={{ width: 14, height: 3, borderRadius: 2, bgcolor: COLORS.ink }} />
-          Your plan
+      {!steady && (
+        <Box sx={{ display: 'flex', gap: 2, fontSize: 12, color: COLORS.muted }}>
+          <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
+            <Box component="span" sx={{ width: 14, height: 3, borderRadius: 2, bgcolor: COLORS.ink }} />
+            Your plan
+          </Box>
+          <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
+            <Box component="span" sx={{ width: 14, borderTop: `2px dashed ${COLORS.faint}` }} />
+            Steady
+          </Box>
         </Box>
-        <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
-          <Box component="span" sx={{ width: 14, borderTop: `2px dashed ${COLORS.faint}` }} />
-          Steady
-        </Box>
-      </Box>
+      )}
       {months.length > 1 && (
         <Box component="ul" aria-label="Planned for each month" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(76px, 1fr))', gap: 1.5 }}>
           {months.map((month, i) => (
@@ -130,6 +134,7 @@ function ReadingCurve({ goal }: { goal: PlanGoal }) {
   );
 }
 
-export default function ScheduleCurve({ goal }: { goal: PlanGoal }) {
-  return goal.goal_type === 'measurement' ? <ReadingCurve goal={goal} /> : <TotalCurve goal={goal} />;
+/** `typed` is the months set by hand ('YYYY-MM' -> what is in the field), null while the slider decides. */
+export default function ScheduleCurve({ goal, typed = null }: { goal: PlanGoal; typed?: Record<string, string> | null }) {
+  return goal.goal_type === 'measurement' ? <ReadingCurve goal={goal} /> : <TotalCurve goal={goal} typed={typed} />;
 }

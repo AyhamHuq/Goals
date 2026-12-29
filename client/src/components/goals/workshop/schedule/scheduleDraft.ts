@@ -10,8 +10,15 @@ export interface ScheduleDraft {
   weekdays: number[] | null;
   /** 'YYYY-MM' -> what is typed; null while the slider decides */
   months: Record<string, string> | null;
-  daysOff: { from: string; to: string }[];
+  daysOff: DateRange[];
+  /** Dates off being filled in, before "Add" */
+  addingOff: DateRange | null;
   phases: { until: string; reading: string }[];
+}
+
+export interface DateRange {
+  from: string;
+  to: string;
 }
 
 export function newScheduleDraft(schedule: GoalSchedule | null | undefined): ScheduleDraft {
@@ -21,6 +28,7 @@ export function newScheduleDraft(schedule: GoalSchedule | null | undefined): Sch
     weekdays: schedule?.weekdays ?? null,
     months: amounts ? Object.fromEntries(Object.entries(amounts).map(([m, v]) => [m, String(v)])) : null,
     daysOff: schedule?.days_off ?? [],
+    addingOff: null,
     phases: schedule?.phases.map((p) => ({ until: p.until, reading: String(p.reading) })) ?? [],
   };
 }
@@ -69,6 +77,10 @@ export function plannedGoal(draft: ScheduleDraft, goal: BareGoal): PlanGoal {
 
 /** Why the draft cannot be saved, or null when it can. */
 export function draftProblem(draft: ScheduleDraft, goal: BareGoal): string | null {
+  if (draft.addingOff) {
+    const added = addDaysOff(draft, goal);
+    if ('problem' in added) return added.problem;
+  }
   if (goal.goal_type === 'measurement' && draft.phases.some((p) => !p.until || parsePositive(p.reading) === null)) {
     return 'Give each turning point a reading and a date';
   }
@@ -76,6 +88,28 @@ export function draftProblem(draft: ScheduleDraft, goal: BareGoal): string | nul
     return 'A turning point must be after the start date and before the end date';
   }
   return scheduleProblem({ ...goal, schedule: savedSchedule(draft, goal) });
+}
+
+/** The dates off being filled in as part of the list, or what is wrong with them. */
+export function addDaysOff(
+  { daysOff, addingOff }: Pick<ScheduleDraft, 'daysOff' | 'addingOff'>,
+  goal: Pick<BareGoal, 'start_date' | 'end_date'>,
+): { daysOff: DateRange[] } | { problem: string } {
+  const range = { from: addingOff?.from ?? '', to: addingOff?.to || addingOff?.from || '' };
+  if (!range.from) return { problem: 'Choose the first day off.' };
+  if (range.to < range.from) return { problem: 'The last day is before the first.' };
+  if (range.from < goal.start_date || range.to > goal.end_date) return { problem: "Dates off must be inside the goal's dates." };
+  if (daysOff.some((o) => range.from <= o.to && range.to >= o.from)) return { problem: 'Some of those days are already off.' };
+  return { daysOff: [...daysOff, range].sort((a, b) => a.from.localeCompare(b.from)) };
+}
+
+/** The draft with the dates off being filled in added to it; unchanged while something is wrong with them. */
+export function settleDaysOff(draft: ScheduleDraft, goal: BareGoal): ScheduleDraft {
+  const { addingOff } = draft;
+  if (!addingOff) return draft;
+  if (!addingOff.from && !addingOff.to) return { ...draft, addingOff: null };
+  const added = addDaysOff(draft, goal);
+  return 'problem' in added ? draft : { ...draft, daysOff: added.daysOff, addingOff: null };
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;

@@ -14,8 +14,8 @@ import { DetailsErrors, DetailsState, SelectedType, effectiveUnit, referenceUnit
 import { TypeDraft, proposalPayload, unitToBase, validateDraft } from '../typeDraft';
 import { errorMessage } from '../../../utils/apiError';
 import { overlapNote, paceCheck, readingRate } from './checks';
-import { GoalDraft, WhenState, datesProblem, draftGoal, draftRange, draftToPayload, monthsIn, newDraft } from './draft';
-import { ScheduleDraft, draftProblem, plannedGoal } from './schedule/scheduleDraft';
+import { GoalDraft, WhenState, datesProblem, draftGoal, draftRange, draftToPayload, isOneMonth, monthsIn, newDraft } from './draft';
+import { ScheduleDraft, draftProblem, plannedGoal, settleDaysOff } from './schedule/scheduleDraft';
 
 export interface WorkshopProps {
   open: boolean;
@@ -54,6 +54,8 @@ const toSelected = (c: Category): SelectedType => ({
   units: c.units,
   isNew: false,
 });
+
+const UNIT_FIELDS = ['unit', 'addingUnit', 'newUnitName', 'newUnitRate', 'newUnitRef'] as const;
 
 const todayKey = () => format(new Date(), 'yyyy-MM-dd');
 
@@ -102,12 +104,15 @@ export function useWorkshop({
   const [reached, setReached] = useState(0);
   const [errors, setErrors] = useState<DetailsErrors>({});
   const [proposeError, setProposeError] = useState<string | null>(null);
-  const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const [scheduleError, setScheduleError] = useState<{ text: string } | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   // What the server already accepted during this submit, so a retry after a failed goal save does
   // not propose the same type or unit twice (that would answer 409)
   const created = useRef<{ typeId?: string; unit?: string }>({});
+
+  /** The draft the workshop opened with: any other object means something was chosen or typed */
+  const opened = useRef(draft);
 
   // The heading of each new step takes focus, so keyboard and screen reader users follow along
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -123,6 +128,7 @@ export function useWorkshop({
     }
     const entry = entryView({ goal, moveTo, startAtPick, startAtSchedule });
     created.current = {};
+    opened.current = next;
     shownView.current = entry;
     setToday(now);
     setDraft(next);
@@ -168,16 +174,26 @@ export function useWorkshop({
   useEffect(() => {
     if (shownView.current === shown) return;
     shownView.current = shown;
-    headingRef.current?.focus();
+    headingRef.current?.focus({ preventScroll: true });
   }, [shown]);
 
   const goTo = (next: View) => {
+    // Dates off that were filled in but not added go along
+    if (shown === 'schedule' && bare) setDraft((d) => ({ ...d, schedule: settleDaysOff(d.schedule, bare) }));
     setView(next);
     if (next !== 'propose') setReached((r) => Math.max(r, STEPS.indexOf(next)));
   };
 
-  const patchDetails = (patch: Partial<DetailsState>) =>
+  const patchDetails = (patch: Partial<DetailsState>) => {
     setDraft((d) => ({ ...d, details: { ...d.details, ...patch } }));
+    // A message goes once its field is changed
+    setErrors(({ target, start, unit, dates }) => ({
+      target: 'target' in patch ? undefined : target,
+      start: 'start' in patch ? undefined : start,
+      unit: UNIT_FIELDS.some((f) => f in patch) ? undefined : unit,
+      dates,
+    }));
+  };
   const patchWhen = (patch: Partial<WhenState>) => {
     setDraft((d) => ({ ...d, when: { ...d.when, ...patch } }));
     setErrors((e) => ({ ...e, dates: undefined }));
@@ -220,7 +236,7 @@ export function useWorkshop({
   // ── What the draft says ───────────────────────────────────────────────────
   const range = draftRange(draft, periodKey);
   const season = draft.when.kind === 'season' ? seasons.find((s) => s.id === draft.when.season?.id) : undefined;
-  const rangeProblem = draft.when.kind === 'month' ? undefined : datesProblem(range.start, range.end);
+  const rangeProblem = isOneMonth(draft.when.kind) ? undefined : datesProblem(range.start, range.end);
   const measurement = type?.goal_type === 'measurement';
   const unit = type ? effectiveUnit(type, details) : '';
   const newUnitName = details.newUnitName.trim();
@@ -305,7 +321,7 @@ export function useWorkshop({
 
   const validateSchedule = (): boolean => {
     const problem = bare ? draftProblem(draft.schedule, bare) : null;
-    setScheduleError(problem);
+    setScheduleError(problem ? { text: problem } : null);
     return !problem;
   };
 
@@ -382,6 +398,16 @@ export function useWorkshop({
     else goTo(entry);
   };
 
+  /**
+   * Escape, or a click outside the dialog. Once something is filled in, neither throws it away:
+   * Escape goes back a step and the click does nothing.
+   */
+  const dismiss = (reason: 'backdropClick' | 'escapeKeyDown') => {
+    if (submitting) return;
+    if (draft === opened.current) onClose();
+    else if (reason === 'escapeKeyDown') back();
+  };
+
   const saveLabel = isEdit
     ? 'Save changes'
     : collect
@@ -390,7 +416,7 @@ export function useWorkshop({
         ? 'Create and send for approval'
         : 'Create goal';
   /** A plain month goal is saved from the amount step; anything longer is scheduled and reviewed */
-  const toSchedule = shown === 'amount' && draft.when.kind !== 'month';
+  const toSchedule = shown === 'amount' && !isOneMonth(draft.when.kind);
   const openSchedule = () => {
     if (validate()) goTo('schedule');
   };
@@ -447,6 +473,7 @@ export function useWorkshop({
     secondary,
     backCloses,
     back,
+    dismiss,
     goTo,
     pickType,
     pickProposed,

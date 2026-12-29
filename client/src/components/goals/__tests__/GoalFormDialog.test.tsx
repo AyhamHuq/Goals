@@ -216,6 +216,27 @@ describe('New goal on a phone: an approved type and unit', () => {
     expect(createGoal).not.toHaveBeenCalled();
   });
 
+  it('drops a message once its field is changed', async () => {
+    renderForm();
+    await pickType('Quran');
+    await userEvent.click(screen.getByRole('button', { name: 'Create goal' }));
+    await screen.findByText('Enter a number above zero.');
+    await userEvent.type(screen.getByLabelText('Target for November'), '5');
+    expect(screen.queryByText('Enter a number above zero.')).not.toBeInTheDocument();
+  });
+
+  it('closes on Escape while empty, and then only steps back, never on a click outside', async () => {
+    const { onClose } = renderForm();
+    await pickType('Quran');
+    fireEvent.click(document.querySelector('.MuiDialog-container')!);
+    expect(onClose).not.toHaveBeenCalled();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.getByRole('heading', { name: 'What are you working toward?' })).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    await userEvent.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('goes back to the type list with Change', async () => {
     renderForm();
     await pickType('Quran');
@@ -667,6 +688,26 @@ describe('A goal longer than a month', () => {
     ]);
   });
 
+  it('offers all of next month too, saved like this one', async () => {
+    renderForm(january);
+    await pickType('Quran');
+    await userEvent.click(screen.getByRole('radio', { name: /^February\s*Feb 1 to 28/ }));
+    await userEvent.type(screen.getByLabelText('Target for February'), '200');
+    await userEvent.click(screen.getByRole('button', { name: 'Create goal' }));
+    await waitFor(() => expect(createGoal).toHaveBeenCalled());
+    expect(createGoal.mock.calls[0][0]).toMatchObject({ period_key: '2027-02', target_value: 200 });
+    expect(createGoal.mock.calls[0][0]).not.toHaveProperty('start_date');
+  });
+
+  it('offers no next month while another month is on screen', async () => {
+    renderForm({ periodKey: '2026-12' });
+    await pickType('Quran');
+    expect(screen.getAllByRole('radio').map((r) => r.textContent)).toEqual(
+      expect.arrayContaining(['DecemberDec 1 to 31', 'Several monthsUntil a month ends', 'My own datesAny start and end']),
+    );
+    expect(screen.queryByRole('radio', { name: /^January/ })).not.toBeInTheDocument();
+  });
+
   it('is reviewed before it is created with its dates', async () => {
     renderForm(january);
     await pickType('Quran');
@@ -795,7 +836,9 @@ describe('A goal longer than a month', () => {
     });
     await userEvent.click(await screen.findByRole('button', { name: /^When/ }));
     expect(getProgress).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText('Ends'), { target: { value: '2027-02-28' } });
+    // Reads as it was picked: several months, with their ends
+    expect(screen.getByRole('radio', { name: 'Mar 31' })).toHaveAttribute('aria-checked', 'true');
+    await userEvent.click(screen.getByRole('radio', { name: 'Feb 28' }));
     expect(
       await screen.findByText('1 entry falls outside these dates. It still counts toward this goal.'),
     ).toBeInTheDocument();
@@ -1019,6 +1062,8 @@ describe('The schedule step', () => {
       await userEvent.type(screen.getByLabelText(month), value);
     }
     expect(screen.getByText('40 pages left to place')).toBeInTheDocument();
+    // What was typed, not stretched to fit
+    expect(screen.getByRole('list', { name: 'Planned for each month' })).toHaveTextContent('January100February200March260');
     await button('Next: check your plan');
     expect(screen.getByRole('alert')).toHaveTextContent('The months add up to 560, not 600');
 
@@ -1035,6 +1080,33 @@ describe('The schedule step', () => {
       days_off: [{ from: '2027-02-14', to: '2027-02-20' }],
       phases: [],
     });
+  });
+
+  it('keeps dates off that were filled in but not added, or says what is wrong with them', async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    await quranToMarch();
+    await button(/^Advanced/);
+    await button('+ Add dates off');
+    fireEvent.change(screen.getByLabelText('First day off'), { target: { value: '2027-04-02' } });
+    await button('Next: check your plan');
+    expect(screen.getByRole('alert')).toHaveTextContent("Dates off must be inside the goal's dates.");
+    expect(scrolled).toHaveBeenCalledTimes(1);
+    await button('Next: check your plan');
+    expect(scrolled).toHaveBeenCalledTimes(2);
+
+    fireEvent.change(screen.getByLabelText('First day off'), { target: { value: '2027-02-02' } });
+    await button('Next: check your plan');
+    await button('Create goal');
+    await waitFor(() => expect(createGoal).toHaveBeenCalled());
+    expect(createGoal.mock.calls[0][0].schedule.days_off).toEqual([{ from: '2027-02-02', to: '2027-02-02' }]);
+  });
+
+  it('shows the steady pace only beside a plan that is not steady', async () => {
+    await quranToMarch();
+    expect(screen.queryByText('Your plan')).not.toBeInTheDocument();
+    slide(0.5);
+    expect(screen.getByText('Your plan')).toBeInTheDocument();
   });
 
   it('offers a month goal a schedule first, and leaves it out otherwise', async () => {

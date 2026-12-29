@@ -60,7 +60,7 @@ function DateChips({
   );
 }
 
-/** "When": this month, several months (with its end dates), a season or my own dates. */
+/** "When": this month, the next, several months (with its end dates), a season or my own dates. */
 export default function WhenFields({
   draft,
   periodKey,
@@ -79,20 +79,34 @@ export default function WhenFields({
 }) {
   const { when } = draft;
   const month = draftRange({ ...draft, when: { ...when, kind: 'month' } }, periodKey);
+  const nextMonth = draftRange({ ...draft, when: { ...when, kind: 'next' } }, periodKey);
   const ends = endChoices(when.monthsStart);
   const chosen = seasons.find((s) => s.id === when.season?.id);
   const coming = comingSeasons(seasons, today);
   // A goal being edited can be on a season that has ended
   const offered = chosen && !coming.includes(chosen) ? [...coming, chosen] : coming;
+  const isThisMonth = periodKey === today.slice(0, 7);
   const tiles = [
     {
       key: 'month',
       kind: 'month' as const,
       // A past month being viewed is named, not called "this month"
-      name: periodKey === today.slice(0, 7) ? 'This month' : format(parseISO(month.start), 'MMMM'),
+      name: isThisMonth ? 'This month' : format(parseISO(month.start), 'MMMM'),
       sub: datesLabel(month.start, month.end),
       pick: () => onChange({ kind: 'month' }),
     },
+    // To set next month up ahead of it
+    ...(isThisMonth
+      ? [
+          {
+            key: 'next',
+            kind: 'next' as const,
+            name: format(parseISO(nextMonth.start), 'MMMM'),
+            sub: datesLabel(nextMonth.start, nextMonth.end),
+            pick: () => onChange({ kind: 'next' }),
+          },
+        ]
+      : []),
     {
       key: 'months',
       kind: 'months' as const,

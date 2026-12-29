@@ -6,7 +6,7 @@ import { useIsDesktop } from '../shell/shell';
 import { BackIcon, CloseIcon } from '../shell/icons';
 import GoalDetailsFields from './GoalDetailsFields';
 import ProposeTypeForm from './ProposeTypeForm';
-import { amountSummary, datesLabel, dayLabel } from './workshop/draft';
+import { amountSummary, datesLabel, dayLabel, isOneMonth } from './workshop/draft';
 import ReviewStep from './workshop/ReviewStep';
 import ScheduleStep from './workshop/schedule/ScheduleStep';
 import { scheduleWords } from './workshop/schedule/describe';
@@ -164,7 +164,7 @@ function StepBody({
       </>
     );
   }
-  const month = draft.when.kind === 'month';
+  const month = isOneMonth(draft.when.kind);
   const endLabel = range.end
     ? dayLabel(range.end, range.end.slice(0, 4) !== range.start.slice(0, 4))
     : 'the end';
@@ -247,7 +247,7 @@ export default function GoalFormDialog(props: WorkshopProps) {
     return (
       <Dialog
         open={open}
-        onClose={onClose}
+        onClose={(_, reason) => workshop.dismiss(reason)}
         fullScreen
         aria-label={title}
         PaperProps={{
@@ -280,7 +280,9 @@ export default function GoalFormDialog(props: WorkshopProps) {
           <Box sx={{ width: 44 }} />
         </Box>
         <ProgressBar step={step} />
+        {/* Each step starts at its top, not where the last one was scrolled to */}
         <Box
+          key={view}
           sx={{
             flex: 1,
             overflowY: 'auto',
@@ -317,7 +319,7 @@ export default function GoalFormDialog(props: WorkshopProps) {
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={(_, reason) => workshop.dismiss(reason)}
       maxWidth={false}
       aria-label={title}
       PaperProps={{
@@ -366,6 +368,7 @@ export default function GoalFormDialog(props: WorkshopProps) {
           }}
         />
         <Box
+          key={view}
           data-testid="new-goal-body"
           sx={{ flex: 1, minWidth: 0, minHeight: 0, overflowY: 'auto', p: 3, boxSizing: 'border-box' }}
         >

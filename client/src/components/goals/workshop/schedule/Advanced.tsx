@@ -119,7 +119,7 @@ const SECTION_SX = { borderTop: `1px solid ${COLORS.divider}`, pt: 2 };
 export default function Advanced({ goal, draft, unit, onChange, desktop }: Props & { desktop: boolean }) {
   const reading = goal.goal_type === 'measurement';
   const total = !reading && goal.frequency_type === 'total';
-  const used = !!(draft.weekdays || draft.months || draft.daysOff.length || draft.phases.length);
+  const used = !!(draft.weekdays || draft.months || draft.daysOff.length || draft.addingOff || draft.phases.length);
   // A daily or weekly goal has nothing else on this step, so it starts open
   const [open, setOpen] = useState(used || (!reading && !total));
   const shown = desktop || open;
@@ -196,10 +196,11 @@ export default function Advanced({ goal, draft, unit, onChange, desktop }: Props
           <Box sx={SECTION_SX}>
             <DaysOff
               daysOff={draft.daysOff}
+              adding={draft.addingOff}
               start={goal.start_date}
               end={goal.end_date}
               hint={daysOffHint}
-              onChange={(daysOff) => onChange({ daysOff })}
+              onChange={onChange}
             />
           </Box>
         </>

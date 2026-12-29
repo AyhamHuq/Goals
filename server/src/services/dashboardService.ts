@@ -180,10 +180,12 @@ export interface GroupCompareMember {
 export interface GroupCompareResponse {
   /** Approved units, main first; to_base null = no rate yet */
   category: { id: string; name: string; units: CategoryUnit[] };
-  period_key: string;
-  /** YYYY-MM-01 */
+  /** The month compared; null over a season */
+  period_key: string | null;
+  season: { id: string; name: string } | null;
+  /** The first day of the month or season */
   start_date: string;
-  /** Inclusive: the viewed day clamped to the month */
+  /** Inclusive: the viewed day clamped to the month or season */
   end_date: string;
   days: number;
   /** People with at least one convertible goal; total desc, then sort_order */

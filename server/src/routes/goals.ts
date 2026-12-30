@@ -1,10 +1,10 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { pool } from '../db/pool';
-import { goalWriteLimiter } from '../middleware/rateLimit';
+import { goalReadLimiter, goalWriteLimiter } from '../middleware/rateLimit';
 import { validate } from '../middleware/validate';
 import { memberOf } from '../middleware/requireAuth';
-import { resolveReadableUserId, seasonInMyGroup } from '../services/accessService';
+import { isUuid, resolveReadableUserId, seasonInMyGroup } from '../services/accessService';
 import {
   GOAL_DATE_COLUMNS,
   PERIOD_KEY,
@@ -15,6 +15,7 @@ import {
 } from '../services/goalDates';
 import { resolveGoalType } from '../services/goalTypeService';
 import { appToday } from '../services/appClock';
+import { getRecentPace } from '../services/recentPaceService';
 import { inTransaction } from '../db/transaction';
 
 const router = Router();
@@ -122,6 +123,25 @@ router.get('/', async (req: Request, res: Response, next: NextFunction): Promise
       [userId, monthBounds(period_key).first, monthBounds(period_key).last],
     );
     res.json(result.rows);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/goals/recent-pace?category_id= : my daily average in a goal type, for the goal workshop
+router.get('/recent-pace', goalReadLimiter, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const { category_id } = req.query;
+    if (!isUuid(category_id)) {
+      res.status(400).json({ error: 'category_id must be a goal type id' });
+      return;
+    }
+    const pace = await getRecentPace(memberOf(req), category_id);
+    if (!pace) {
+      res.status(404).json({ error: 'Goal type not found' });
+      return;
+    }
+    res.json(pace);
   } catch (err) {
     next(err);
   }

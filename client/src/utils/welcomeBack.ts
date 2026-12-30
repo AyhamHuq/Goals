@@ -1,4 +1,4 @@
-import { differenceInCalendarDays, parseISO } from 'date-fns';
+import { addDays, differenceInCalendarDays, format, parseISO } from 'date-fns';
 import type { GoalWithProgress } from '../types';
 import { isActive } from './goalStatus';
 import { fmtValue } from './frequency';
@@ -32,6 +32,27 @@ export function isLapsed(lastLoggedOn: string | null, today: string): boolean {
   return days !== null && days >= LAPSE_DAYS;
 }
 
+/** Planned days a goal went without a log after `last`, not counting today. Rest days and days before it started are not missed. */
+function plannedDaysMissed(goal: GoalWithProgress, last: string, today: string): number {
+  const day = (date: string, by: number) => format(addDays(parseISO(date), by), 'yyyy-MM-dd');
+  return workDaysBetween(goal, day(last, 1), day(today, -1));
+}
+
+/**
+ * Is there something to welcome the member back to? 3 or more days without a log, and a goal with
+ * days left that went as many of its planned days short as that makes for an everyday goal. So a
+ * Monday, Wednesday and Friday goal can go from Friday to Monday, and a goal that just started is
+ * not one to come back to.
+ */
+export function needsFreshPlan(goals: GoalWithProgress[], lastLoggedOn: string | null, today: string): boolean {
+  return (
+    isLapsed(lastLoggedOn, today) &&
+    goals.some(
+      (g) => isRunning(g, today) && g.end_date > today && plannedDaysMissed(g, lastLoggedOn!, today) >= LAPSE_DAYS - 1,
+    )
+  );
+}
+
 export interface PlanContext {
   /** Day of the month today is (1 = the 1st): the dashboard's days_elapsed */
   daysElapsed: number;
@@ -61,10 +82,10 @@ export interface PlanRow {
 }
 
 /** "13 a day": whole numbers from 10, tenths from 1, hundredths below, rounded up (or to nearest) */
-function perDay(amount: number, unit: string, mode: 'up' | 'nearest'): string {
+function perDay(amount: number, unit: string, mode: 'up' | 'nearest', per = ' a day'): string {
   const round = mode === 'up' ? Math.ceil : Math.round;
   const scaled = amount >= 10 ? round(amount) : amount >= 1 ? round(amount * 10) / 10 : round(amount * 100) / 100;
-  return `${scaled} ${unitFor(scaled, unit)} a day`;
+  return `${scaled} ${unitFor(scaled, unit)}${per}`;
 }
 
 /** The days a goal still has after `today`. */
@@ -98,7 +119,7 @@ function originalPerDay(goal: GoalWithProgress, today: string): number {
 /** The target that the original pace would reach by the goal's end from here, rounded; null when none makes sense. */
 function lowerTarget(goal: GoalWithProgress, today: string): number | null {
   if (goal.goal_type === 'measurement' || goal.frequency_type !== 'total') return null;
-  const reach = goal.current_value + originalPerDay(goal, today) * goalDaysLeft(goal, today);
+  const reach = goal.current_value + originalPerDay(goal, today) * (workDaysLeft(goal, today) ?? goalDaysLeft(goal, today));
   const step = friendlyStep(reach);
   let target = Math.round(reach / step) * step;
   if (target <= goal.current_value) target = (Math.floor(goal.current_value / step) + 1) * step;
@@ -133,8 +154,10 @@ export function buildPlan(goals: GoalWithProgress[], today: string): PlanRow[] {
 
     const original = originalPerDay(goal, today);
     const ratio = original > 0 ? required.amount / original : 1;
-    const was = perDay(original, goal.unit, 'nearest');
-    const now = perDay(required.amount, goal.unit, 'up');
+    // With rest days both amounts are for a day that is worked on
+    const restDays = workDaysLeft(goal, today) !== null;
+    const was = perDay(original, goal.unit, 'nearest', restDays ? '' : undefined);
+    const now = perDay(required.amount, goal.unit, 'up', restDays ? ' each planned day' : undefined);
 
     const runsTo = oneMonth ? '' : ` Runs to ${formatLongDate(goal.end_date)}.`;
     if (ratio > STRETCH_RATIO) {
@@ -144,7 +167,7 @@ export function buildPlan(goals: GoalWithProgress[], today: string): PlanRow[] {
         : `${now} would be a stretch. You can lower the target from the goal.`;
       return { ...base, kind: 'stretch', was, now, note: note + runsTo, lowerTo, ratio };
     }
-    const note = ratio > 1.05 ? 'Still reachable. A little extra each day.' : 'Still reachable.';
+    const note = ratio > 1.05 ? (restDays ? 'Still reachable. A little extra each time.' : 'Still reachable. A little extra each day.') : 'Still reachable.';
     return { ...base, kind: 'reachable', was, now, note: note + runsTo, ratio };
   });
 }

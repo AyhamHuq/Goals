@@ -49,6 +49,8 @@ export interface GoalDetailProps {
   /** Owner's name, shown in the sheet header */
   ownerName?: string;
   onBack?: () => void;
+  /** The page's back button, when it does not go to Today */
+  backLabel?: string;
   onClose?: () => void;
 }
 
@@ -147,6 +149,7 @@ export default function GoalDetail({
   selectedDay,
   ownerName,
   onBack,
+  backLabel = 'Back to Today',
   onClose,
 }: GoalDetailProps) {
   const { selectedUser, users } = useUserContext();
@@ -564,7 +567,7 @@ export default function GoalDetail({
     body = (
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, pb: 'calc(96px + env(safe-area-inset-bottom, 0px))' }}>
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mx: -1 }}>
-          <IconButton aria-label="Back to Today" onClick={onBack} sx={{ width: 44, height: 44 }}>
+          <IconButton aria-label={backLabel} onClick={onBack} sx={{ width: 44, height: 44 }}>
             <BackIcon />
           </IconButton>
           {unitToggle}

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import axios from 'axios';
 import { format } from 'date-fns';
 import type { Category, Goal } from '../../../types';
+import type { CreateGoalInput } from '../../../api/goals';
 import { useCategories, useProposeGoalType, useProposeUnit } from '../../../hooks/useCategories';
 import { useCreateGoal, useGoalsInMonths, useRecentPace, useUpdateGoal } from '../../../hooks/useGoals';
 import { useProgress } from '../../../hooks/useProgress';
@@ -12,9 +12,10 @@ import { parsePositive, toBaseFromReference } from '../../../utils/unitRates';
 import { useToast } from '../../Toast';
 import { DetailsErrors, DetailsState, SelectedType, effectiveUnit, referenceUnit } from '../goalFormState';
 import { TypeDraft, proposalPayload, unitToBase, validateDraft } from '../typeDraft';
+import { errorMessage } from '../../../utils/apiError';
 import { overlapNote, paceCheck, readingRate } from './checks';
-import { GoalDraft, WhenState, datesProblem, draftGoal, draftRange, draftToPayload, monthsIn, newDraft } from './draft';
-import { ScheduleDraft, draftProblem, plannedGoal } from './schedule/scheduleDraft';
+import { GoalDraft, WhenState, datesProblem, draftGoal, draftRange, draftToPayload, isOneMonth, monthsIn, newDraft } from './draft';
+import { ScheduleDraft, draftProblem, plannedGoal, settleDaysOff } from './schedule/scheduleDraft';
 
 export interface WorkshopProps {
   open: boolean;
@@ -30,6 +31,12 @@ export interface WorkshopProps {
   startAtPick?: boolean;
   /** Edit mode: open on the schedule */
   startAtSchedule?: boolean;
+  /** New goal: offers "A big goal" above the types */
+  onBigGoal?: () => void;
+  /** A smaller goal of a big goal: its id once it exists, and its by-when date */
+  prefill?: { bigGoalId?: string; end: string | null };
+  /** Hands the filled-in goal back instead of saving it (a big goal saves it with itself) */
+  collect?: (goal: CreateGoalInput, typeName: string, icon: string | null, waiting: boolean) => void;
 }
 
 /** The steps in order. Proposing a type happens inside "what". */
@@ -38,13 +45,6 @@ export type Step = (typeof STEPS)[number];
 export type View = Step | 'propose';
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-
-/** The server's own message for a failed call (409 "name taken", 400 "unknown unit"), or a fallback. */
-function errorMessage(err: unknown, fallback: string): string {
-  if (axios.isAxiosError(err) && typeof err.response?.data?.error === 'string')
-    return err.response.data.error;
-  return fallback;
-}
 
 const toSelected = (c: Category): SelectedType => ({
   id: c.id,
@@ -55,7 +55,16 @@ const toSelected = (c: Category): SelectedType => ({
   isNew: false,
 });
 
+const UNIT_FIELDS = ['unit', 'addingUnit', 'newUnitName', 'newUnitRate', 'newUnitRef'] as const;
+
 const todayKey = () => format(new Date(), 'yyyy-MM-dd');
+
+/** A new draft, running up to the by-when date when there is one still ahead. */
+function startDraft(today: string, goal: Goal | undefined, prefill: WorkshopProps['prefill']): GoalDraft {
+  const draft = newDraft(today, goal);
+  if (!prefill?.end || prefill.end < today) return draft;
+  return { ...draft, when: { ...draft.when, kind: 'own', start: today, end: prefill.end } };
+}
 
 const entryView = (props: Pick<WorkshopProps, 'goal' | 'moveTo' | 'startAtPick' | 'startAtSchedule'>): View => {
   if (!props.goal || props.startAtPick) return 'what';
@@ -73,6 +82,8 @@ export function useWorkshop({
   moveTo,
   startAtPick = false,
   startAtSchedule = false,
+  prefill,
+  collect,
 }: WorkshopProps) {
   const { selectedUser } = useUserContext();
   const { showToast } = useToast();
@@ -87,18 +98,21 @@ export function useWorkshop({
   const proposeUnit = useProposeUnit();
 
   const [today, setToday] = useState(todayKey);
-  const [draft, setDraft] = useState<GoalDraft>(() => newDraft(today, goal));
+  const [draft, setDraft] = useState<GoalDraft>(() => startDraft(today, goal, prefill));
   const [view, setView] = useState<View>(() => entryView({ goal, moveTo, startAtPick, startAtSchedule }));
   /** The furthest step reached, so the desktop rail can offer the way back to it */
   const [reached, setReached] = useState(0);
   const [errors, setErrors] = useState<DetailsErrors>({});
   const [proposeError, setProposeError] = useState<string | null>(null);
-  const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const [scheduleError, setScheduleError] = useState<{ text: string } | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   // What the server already accepted during this submit, so a retry after a failed goal save does
   // not propose the same type or unit twice (that would answer 409)
   const created = useRef<{ typeId?: string; unit?: string }>({});
+
+  /** The draft the workshop opened with: any other object means something was chosen or typed */
+  const opened = useRef(draft);
 
   // The heading of each new step takes focus, so keyboard and screen reader users follow along
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -107,13 +121,14 @@ export function useWorkshop({
   useEffect(() => {
     if (!open) return;
     const now = todayKey();
-    const next = newDraft(now, goal);
+    const next = startDraft(now, goal, prefill);
     if (goal && moveTo) {
       next.selection = { kind: 'existing', id: moveTo.category_id };
       next.details = { ...next.details, target: '', unit: moveTo.unit ?? '' };
     }
     const entry = entryView({ goal, moveTo, startAtPick, startAtSchedule });
     created.current = {};
+    opened.current = next;
     shownView.current = entry;
     setToday(now);
     setDraft(next);
@@ -159,16 +174,26 @@ export function useWorkshop({
   useEffect(() => {
     if (shownView.current === shown) return;
     shownView.current = shown;
-    headingRef.current?.focus();
+    headingRef.current?.focus({ preventScroll: true });
   }, [shown]);
 
   const goTo = (next: View) => {
+    // Dates off that were filled in but not added go along
+    if (shown === 'schedule' && bare) setDraft((d) => ({ ...d, schedule: settleDaysOff(d.schedule, bare) }));
     setView(next);
     if (next !== 'propose') setReached((r) => Math.max(r, STEPS.indexOf(next)));
   };
 
-  const patchDetails = (patch: Partial<DetailsState>) =>
+  const patchDetails = (patch: Partial<DetailsState>) => {
     setDraft((d) => ({ ...d, details: { ...d.details, ...patch } }));
+    // A message goes once its field is changed
+    setErrors(({ target, start, unit, dates }) => ({
+      target: 'target' in patch ? undefined : target,
+      start: 'start' in patch ? undefined : start,
+      unit: UNIT_FIELDS.some((f) => f in patch) ? undefined : unit,
+      dates,
+    }));
+  };
   const patchWhen = (patch: Partial<WhenState>) => {
     setDraft((d) => ({ ...d, when: { ...d.when, ...patch } }));
     setErrors((e) => ({ ...e, dates: undefined }));
@@ -211,7 +236,7 @@ export function useWorkshop({
   // ── What the draft says ───────────────────────────────────────────────────
   const range = draftRange(draft, periodKey);
   const season = draft.when.kind === 'season' ? seasons.find((s) => s.id === draft.when.season?.id) : undefined;
-  const rangeProblem = draft.when.kind === 'month' ? undefined : datesProblem(range.start, range.end);
+  const rangeProblem = isOneMonth(draft.when.kind) ? undefined : datesProblem(range.start, range.end);
   const measurement = type?.goal_type === 'measurement';
   const unit = type ? effectiveUnit(type, details) : '';
   const newUnitName = details.newUnitName.trim();
@@ -296,7 +321,7 @@ export function useWorkshop({
 
   const validateSchedule = (): boolean => {
     const problem = bare ? draftProblem(draft.schedule, bare) : null;
-    setScheduleError(problem);
+    setScheduleError(problem ? { text: problem } : null);
     return !problem;
   };
 
@@ -337,7 +362,10 @@ export function useWorkshop({
         periodKey,
         editing: goal,
       });
-      if (goal) {
+      if (prefill?.bigGoalId) payload.big_goal_id = prefill.bigGoalId;
+      if (collect) {
+        collect(payload, type.name, type.icon, needsApproval);
+      } else if (goal) {
         await updateGoal.mutateAsync({ id: goal.id, data: payload });
         showToast({ message: 'Goal updated!', severity: 'success' });
       } else {
@@ -370,13 +398,25 @@ export function useWorkshop({
     else goTo(entry);
   };
 
+  /**
+   * Escape, or a click outside the dialog. Once something is filled in, neither throws it away:
+   * Escape goes back a step and the click does nothing.
+   */
+  const dismiss = (reason: 'backdropClick' | 'escapeKeyDown') => {
+    if (submitting) return;
+    if (draft === opened.current) onClose();
+    else if (reason === 'escapeKeyDown') back();
+  };
+
   const saveLabel = isEdit
     ? 'Save changes'
-    : needsApproval
-      ? 'Create and send for approval'
-      : 'Create goal';
+    : collect
+      ? 'Add goal'
+      : needsApproval
+        ? 'Create and send for approval'
+        : 'Create goal';
   /** A plain month goal is saved from the amount step; anything longer is scheduled and reviewed */
-  const toSchedule = shown === 'amount' && draft.when.kind !== 'month';
+  const toSchedule = shown === 'amount' && !isOneMonth(draft.when.kind);
   const openSchedule = () => {
     if (validate()) goTo('schedule');
   };
@@ -433,6 +473,7 @@ export function useWorkshop({
     secondary,
     backCloses,
     back,
+    dismiss,
     goTo,
     pickType,
     pickProposed,

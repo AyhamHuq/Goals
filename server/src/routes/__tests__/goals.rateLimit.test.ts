@@ -44,5 +44,6 @@ describe('rate limiting on writing goals', () => {
     expect((await read()).status).not.toBe(429);
     expect((await read()).status).toBe(429);
     expect((await request(app).get('/api/seasons')).status).toBe(429);
+    expect((await request(app).get('/api/big-goals')).status).toBe(429);
   });
 });

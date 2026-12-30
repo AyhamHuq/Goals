@@ -117,6 +117,8 @@ export interface Goal {
   /** null = steady */
   schedule: GoalSchedule | null;
   season_id: string | null;
+  /** The big goal this is a smaller goal of */
+  big_goal_id?: string | null;
   title: string;
   target_value: number;
   unit: string;
@@ -141,6 +143,27 @@ export interface ProgressEntry {
   updated_at: string;
 }
 
+/** Something a member works toward that is not logged itself; its smaller goals are ordinary goals. */
+export interface BigGoal {
+  id: string;
+  user_id: string;
+  title: string;
+  note: string | null;
+  /** "By when", YYYY-MM-DD */
+  target_date: string | null;
+  /** YYYY-MM-DD; null while it is not achieved */
+  achieved_on: string | null;
+  /** How many smaller goals it has (for someone else's: the active ones) */
+  goal_count: number;
+  /** The last day any of them runs; null without any */
+  goals_end_on?: string | null;
+}
+
+/** GET /api/big-goals/:id: with its smaller goals as they stand on the day asked for. */
+export interface BigGoalDetail extends BigGoal {
+  goals: GoalWithProgress[];
+}
+
 export interface GoalWithProgress {
   id: string;
   user_id: string;
@@ -154,12 +177,16 @@ export interface GoalWithProgress {
   schedule: GoalSchedule | null;
   /** The season the goal runs over, if any */
   season: Pick<Season, 'id' | 'name'> | null;
+  /** The big goal this is a smaller goal of */
+  big_goal: { id: string; title: string } | null;
   /**
    * The goal's share of the month being viewed; null for a goal that is exactly one calendar month
    * (its own figures are the month's). Anything about a month (Month so far, History, averages)
    * uses `month.percentage` when there is one. See monthProgress in utils/goalPlan.ts.
    */
   month: MonthProgress | null;
+  /** When the goal was made: a month's goals can be set ahead of it */
+  created_at?: string | null;
   title: string;
   category: { id: string; name: string; units: CategoryUnit[] } | null;
   target_value: number;
@@ -217,6 +244,8 @@ export interface PersonalDashboardResponse {
   upcoming: GoalWithProgress[];
   /** Goals that ended earlier in the viewed month, latest first; empty in History */
   ended: GoalWithProgress[];
+  /** Longer goals that ended last month, in the week up to the viewed day; no part of this month */
+  just_ended?: GoalWithProgress[];
   active_challenge: ActiveChallengeInfo | null;
 }
 

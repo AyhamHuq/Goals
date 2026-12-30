@@ -361,3 +361,20 @@ describe('GoalCard with a schedule', () => {
     expect(screen.getByText('First part, day 41 of 90')).toBeInTheDocument();
   });
 });
+
+describe('GoalCard of a smaller goal', () => {
+  const category = { id: 'c1', name: 'Running', units: [] };
+
+  it('names its big goal, cut short when long', () => {
+    const { unmount } = renderCard(makeGoal({ category, big_goal: { id: 'b1', title: 'Sub-20 5K' } }));
+    expect(screen.getByText('Running · Sub-20 5K')).toBeInTheDocument();
+    unmount();
+    renderCard(makeGoal({ category, big_goal: { id: 'b1', title: 'Run a sub-20 5K before the summer' } }));
+    expect(screen.getByText('Running · Run a sub-20 5K before…')).toBeInTheDocument();
+  });
+
+  it("leaves it out on the big goal's own page", () => {
+    renderCard(makeGoal({ category, big_goal: { id: 'b1', title: 'Sub-20 5K' } }), { hideBigGoal: true });
+    expect(screen.getByText('Running')).toBeInTheDocument();
+  });
+});

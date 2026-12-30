@@ -6,8 +6,8 @@ import { usePeriodContext } from '../../context/PeriodContext';
 import { useUserContext } from '../../context/UserContext';
 import { GoalWithProgress, UserGoalSummary } from '../../types';
 import { formatPercentage, getMonthlyLabel } from '../../utils/frequency';
-import { PACE_LABEL, currentPart, isResting, paceColor, paceStatus, partPct } from '../../utils/pace';
-import { monthStats } from '../../utils/goalMonth';
+import { PACE_LABEL, isResting, paceColor, paceStatus } from '../../utils/pace';
+import { monthPercentage, monthStats } from '../../utils/goalMonth';
 import { CARD_SX, COLORS, FONTS } from '../../theme/tokens';
 import BottomSheet from '../shared/BottomSheet';
 import { Figure, InitialAvatar, PaceBar, SegmentedControl } from '../shared/ui';
@@ -25,17 +25,29 @@ interface OpenGoal {
 
 const goalTitle = (goal: GoalWithProgress) => goal.title || getMonthlyLabel(goal);
 
-/** The bar of a goal: how far through the part it is in, for one that changes direction. */
-function barPct(goal: GoalWithProgress, day: string): number {
-  const part = currentPart(goal, day);
-  return part ? partPct(part, goal.current_value) : goal.percentage;
+/** The bar of a goal: its share of the month, like the average beside it. */
+const barPct = (goal: GoalWithProgress): number => monthPercentage(goal) ?? goal.percentage;
+
+/** Its pace, or once it is over whether it got there. */
+function barColor(goal: GoalWithProgress, day: string): string {
+  if (goal.end_date >= day) return paceColor(goal, day);
+  return barPct(goal) >= 100 ? COLORS.pace.on : COLORS.faint;
+}
+
+/** "Layla: 1 of 2 goals on pace, 1 ended" */
+function barsLabel(name: string, running: number, onPace: number, ended: number): string {
+  const parts = [];
+  if (running > 0) parts.push(`${onPace} of ${running} goals on pace`);
+  if (ended > 0) parts.push(`${ended} ended`);
+  return `${name}: ${parts.join(', ')}`;
 }
 
 /** One goal as a labelled bar; opens the goal. */
 function GoalRow({ goal, day, onOpen }: { goal: GoalWithProgress; day: string; onOpen: () => void }) {
   const status = paceStatus(goal, day);
   const resting = isResting(goal, day);
-  const color = paceColor(goal, day);
+  const over = goal.end_date < day;
+  const color = barColor(goal, day);
   return (
     <ButtonBase
       onClick={onOpen}
@@ -56,11 +68,11 @@ function GoalRow({ goal, day, onOpen }: { goal: GoalWithProgress; day: string; o
         <Box component="span" sx={{ fontWeight: 500, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {goalTitle(goal)}
         </Box>
-        <Box component="span" sx={{ fontWeight: 600, color: resting ? COLORS.muted : color, flexShrink: 0 }}>
-          {resting ? 'Rest day' : status ? PACE_LABEL[status] : formatPercentage(goal.percentage)}
+        <Box component="span" sx={{ fontWeight: 600, color: resting || over ? COLORS.muted : color, flexShrink: 0 }}>
+          {over ? 'Ended' : resting ? 'Rest day' : status ? PACE_LABEL[status] : formatPercentage(goal.percentage)}
         </Box>
       </Box>
-      <PaceBar pct={barPct(goal, day)} color={color} height={6} />
+      <PaceBar pct={barPct(goal)} color={color} height={6} />
     </ButtonBase>
   );
 }
@@ -72,9 +84,6 @@ function personStatus(goals: GoalWithProgress[], isToday: boolean) {
     color: logged ? COLORS.pace.on : COLORS.muted,
   };
 }
-
-/** Someone whose goals have all ended did have some this month. */
-const noGoalsText = (ended: GoalWithProgress[]) => (ended.length > 0 ? 'No goals running' : 'No goals this month');
 
 function PeopleList({
   users,
@@ -100,12 +109,14 @@ function PeopleList({
           const status = personStatus(goals, isToday);
           const onCount = goals.filter((g) => isResting(g, day) || paceStatus(g, day) === 'on').length;
           const open = expanded === user.id;
+          // Goals that ended this month count in the average, so they are shown with it
+          const shown = [...goals, ...ended];
           return (
             <Box component="li" key={user.id}>
               <ButtonBase
-                onClick={() => goals.length > 0 && setExpanded(open ? null : user.id)}
-                aria-expanded={goals.length > 0 ? open : undefined}
-                disabled={goals.length === 0}
+                onClick={() => shown.length > 0 && setExpanded(open ? null : user.id)}
+                aria-expanded={shown.length > 0 ? open : undefined}
+                disabled={shown.length === 0}
                 sx={{ width: '100%', display: 'flex', alignItems: 'center', gap: 1.5, px: 2, py: 1.5, textAlign: 'left', fontFamily: FONTS.body }}
               >
                 <InitialAvatar name={user.display_name} color={user.avatar_color} size={40} />
@@ -114,25 +125,25 @@ function PeopleList({
                     <Box component="span" sx={{ fontSize: 15, fontWeight: 600, color: COLORS.ink }}>{name}</Box>
                     <Box component="span" sx={{ fontSize: 12, fontWeight: 600, color: status.color }}>{status.text}</Box>
                   </Box>
-                  {goals.length > 0 ? (
-                    <Box component="span" role="img" aria-label={`${user.display_name}: ${onCount} of ${goals.length} goals on pace`} sx={{ display: 'flex', gap: 0.5 }}>
-                      {goals.map((g) => (
+                  {shown.length > 0 ? (
+                    <Box component="span" role="img" aria-label={barsLabel(user.display_name, goals.length, onCount, ended.length)} sx={{ display: 'flex', gap: 0.5 }}>
+                      {shown.map((g) => (
                         <Box component="span" key={g.id} sx={{ flex: 1 }}>
-                          <PaceBar pct={barPct(g, day)} color={paceColor(g, day)} height={6} />
+                          <PaceBar pct={barPct(g)} color={barColor(g, day)} height={6} />
                         </Box>
                       ))}
                     </Box>
                   ) : (
-                    <Box component="span" sx={{ fontSize: 12, color: COLORS.muted }}>{noGoalsText(ended)}</Box>
+                    <Box component="span" sx={{ fontSize: 12, color: COLORS.muted }}>No goals this month</Box>
                   )}
                 </Box>
                 <Figure size={18} sx={{ width: 48, textAlign: 'right', color: COLORS.ink }}>
-                  {monthStats([...goals, ...ended]).avg}%
+                  {monthStats(shown).avg}%
                 </Figure>
               </ButtonBase>
               <Collapse in={open} unmountOnExit>
                 <Box sx={{ px: 2, pb: 1.5, pl: 9, display: 'flex', flexDirection: 'column', gap: 1 }}>
-                  {goals.map((g) => (
+                  {shown.map((g) => (
                     <GoalRow key={g.id} goal={g} day={day} onOpen={() => onOpenGoal({ goal: g, ownerName: user.display_name })} />
                   ))}
                 </Box>
@@ -142,7 +153,7 @@ function PeopleList({
         })}
       </Box>
       <Typography sx={{ mx: 0.5, fontSize: 12, color: COLORS.muted }}>
-        Each bar is one goal. Tap a person to see their goals, then a goal to cheer them on.
+        Each bar is one goal this month. Tap a person to see their goals, then a goal to cheer them on.
       </Typography>
     </>
   );
@@ -167,6 +178,7 @@ function PeopleGrid({
       {users.map(({ user, goals, ended }) => {
         const isMe = user.id === currentUserId;
         const status = personStatus(goals, isToday);
+        const shown = [...goals, ...ended];
         return (
           <Box
             component="article"
@@ -183,16 +195,16 @@ function PeopleGrid({
                   {status.text}
                 </Typography>
               </Box>
-              <Figure size={22}>{monthStats([...goals, ...ended]).avg}%</Figure>
+              <Figure size={22}>{monthStats(shown).avg}%</Figure>
             </Box>
-            {goals.length > 0 ? (
+            {shown.length > 0 ? (
               <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
-                {goals.map((g) => (
+                {shown.map((g) => (
                   <GoalRow key={g.id} goal={g} day={day} onOpen={() => onOpenGoal({ goal: g, ownerName: user.display_name })} />
                 ))}
               </Box>
             ) : (
-              <Typography sx={{ fontSize: 13, color: COLORS.muted }}>{noGoalsText(ended)}</Typography>
+              <Typography sx={{ fontSize: 13, color: COLORS.muted }}>No goals this month</Typography>
             )}
           </Box>
         );

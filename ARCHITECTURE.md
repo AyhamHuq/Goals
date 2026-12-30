@@ -89,6 +89,20 @@ CREATE TABLE seasons (
 CREATE UNIQUE INDEX seasons_name_idx ON seasons (group_id, lower(name));
 CREATE INDEX seasons_group_dates_idx ON seasons (group_id, start_date);
 
+-- 020: what a member works toward that is not logged itself; smaller goals point at it. Nothing about
+-- pace, averages, streaks or reminders reads this table
+CREATE TABLE big_goals (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title       VARCHAR(120) NOT NULL,  -- not blank
+    note        VARCHAR(300),
+    target_date DATE,                   -- "by when"
+    achieved_on DATE,                   -- set by the owner; NULL while open
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX idx_big_goals_user ON big_goals (user_id, created_at);
+
 CREATE TABLE IF NOT EXISTS goals (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id         UUID NOT NULL REFERENCES users(id),
@@ -98,6 +112,7 @@ CREATE TABLE IF NOT EXISTS goals (
     end_date        DATE NOT NULL,      -- 019: inclusive, not before start_date
     schedule        JSONB,              -- 019: how the work is spread (GoalSchedule); NULL = steady
     season_id       UUID REFERENCES seasons(id) ON DELETE SET NULL,  -- 019
+    big_goal_id     UUID REFERENCES big_goals(id) ON DELETE SET NULL,  -- 020: always the same owner's (checked by the API)
     title           VARCHAR(255) NOT NULL,
     target_value    NUMERIC(10,2) NOT NULL,
     unit            VARCHAR(50) NOT NULL,
@@ -113,6 +128,7 @@ CREATE INDEX IF NOT EXISTS idx_goals_user_period ON goals(user_id, period_key);
 CREATE INDEX IF NOT EXISTS idx_goals_category ON goals(category_id);
 CREATE INDEX idx_goals_user_dates ON goals (user_id, end_date, start_date);                -- 019
 CREATE INDEX idx_goals_season ON goals (season_id) WHERE season_id IS NOT NULL;            -- 019
+CREATE INDEX idx_goals_big_goal ON goals (big_goal_id) WHERE big_goal_id IS NOT NULL;      -- 020
 -- 019: trigger goals_fill_dates (BEFORE INSERT OR UPDATE OF start_date, end_date) fills missing dates
 -- with the month in period_key and sets period_key from start_date, so code that only knows
 -- period_key (the previous release after a rollback) keeps working
@@ -350,7 +366,7 @@ To add a migration: create the next numbered file (for example `016_add_somethin
 | `POST /api/groups`, `GET /api/groups/lookup/:code`, `POST/DELETE /api/groups/join` | session required, profile not required (`requireSession`) |
 | `GET /api/groups/current` | member (`requireMember`) |
 | `GET /api/groups/requests`, `POST /api/groups/requests/:id/approve\|reject`, `POST /api/groups/invite-code/regenerate`, `PATCH /api/groups/members/:id/role` | group admin (`requireGroupAdmin`) |
-| `/api/users`, `/api/goals`, `/api/seasons`, `/api/progress`, `/api/dashboard`, `/api/history`, `/api/daily-completions`, `/api/likes`, the rest of `/api/push` | member (`requireMember`) |
+| `/api/users`, `/api/goals`, `/api/big-goals`, `/api/seasons`, `/api/progress`, `/api/dashboard`, `/api/history`, `/api/daily-completions`, `/api/likes`, the rest of `/api/push` | member (`requireMember`) |
 | `POST /api/categories`, `POST /api/categories/:id/units` | member (`requireMember`); an admin's proposal is approved on the spot |
 | `GET /api/categories/requests`, `POST /api/categories/:id/approve\|reject`, `POST /api/categories/units/:unitId/approve\|reject`, `PATCH /api/categories/:id` | group admin (`requireGroupAdmin`) |
 | `/api/manage/*` | group admin (`requireGroupAdmin`); always the caller's own group, ids of other groups answer 404 |
@@ -472,6 +488,7 @@ GET /api/goals/recent-pace?category_id=<uuid>
 POST /api/goals
 Body: { category_id, title, target_value, unit, frequency_type, start_value?, schedule? } plus exactly one of
       period_key (YYYY-MM: that whole month) | start_date + end_date | season_id (the season's dates)
+      big_goal_id? makes it a smaller goal of one of my big goals (400 { error: 'Unknown big goal' } otherwise)
       Dates: real days, end on or after start, at most 5 years long, from 2000 to 2100
       (user_id and goal_type are ignored: the goal is mine, and goal_type comes from the type;
        start_value is required when the type is a measurement type)
@@ -482,7 +499,8 @@ Body: { category_id, title, target_value, unit, frequency_type, start_value?, sc
 → 400 for a schedule that does not fit the goal (see [Schedules](#schedules))
 
 PUT /api/goals/:id
-Body: { title?, target_value?, unit?, frequency_type?, start_value?, category_id?, start_date?, end_date?, season_id?, schedule? }
+Body: { title?, target_value?, unit?, frequency_type?, start_value?, category_id?, start_date?, end_date?, season_id?, schedule?, big_goal_id? }
+  big_goal_id: one of my big goals, or null to take the goal off it (the goal itself stays)
 → Goal  (404 unless it is my goal)
   Either date alone is checked against the stored other one. season_id puts the goal on a season and copies its
   dates; null takes it off and keeps them; changing a date by hand takes it off too. A season and dates → 400.
@@ -512,6 +530,37 @@ Body: { goals: [{ from_goal_id: uuid, target_value: number > 0 }] }   (1 to 50 g
 A **one-month goal** runs from the 1st to the last day of one month and is on no season; only these are carried over and copied, and the copies have no season. Their schedule keeps only the slider and the days of the week.
 
 Carry-over is the bulk version of copy-from-previous with a target per goal. It runs in one transaction (all or none) and starts with `SELECT … FROM users WHERE id = me FOR UPDATE`, so two quick taps run one after the other and the second is refused with 409 instead of creating duplicates; the check is "any one-month goal of that type this month" (a longer goal does not block; the goals of one request may share a type, they are only checked against what existed before it). The new goals are created `active` with no approval round-trip: the type and unit must already be `approved` (the same test as copy-from-previous), the unit is stored in the type's spelling and `goal_type` comes from the type. A measurement goal starts at last month's latest reading (`start_value`; the old start value when nothing was logged).
+
+A goal copied or carried over into a new month keeps its `big_goal_id` unless that big goal is achieved.
+
+### Big goals
+
+```
+GET /api/big-goals?user_id=<uuid>
+→ BigGoal[]  (oldest first; user_id defaults to me, must be in my group else 404)
+  BigGoal: { id, user_id, title, note, target_date, achieved_on, goal_count, goals_end_on, created_at, updated_at }
+  goal_count: its smaller goals; for someone else's, the active ones
+  goals_end_on: the last day any of those runs, null without any
+
+GET /api/big-goals/:id?day=<YYYY-MM-DD>          (day defaults to today on the group's clock)
+→ BigGoal & { goals: GoalWithProgress[] }   every smaller goal (running, upcoming and ended) as of that day,
+  in the dashboard's shape; only active ones for someone else's. 404 unless it is in my group.
+
+POST /api/big-goals
+Body: { title (1-120), note? (≤300), target_date?, goals?: [the body of POST /api/goals] (≤10) }
+→ 201 BigGoal   The big goal and its smaller goals are saved together or not at all, each smaller goal
+  checked and created exactly as by POST /api/goals.
+→ 400 validation, or the smaller goal's own error · 409 I already have 20 big goals that are not achieved
+
+PUT /api/big-goals/:id        { title?, note?, target_date?, achieved_on? }
+  achieved_on: a day up to today on my own clock; null undoes it
+→ 200 BigGoal · 400 · 404 unless mine · 409 undoing would pass the limit of 20
+
+DELETE /api/big-goals/:id
+→ 204  (404 unless mine; its smaller goals stay, with big_goal_id null)
+```
+
+Writes are limited to 60 a minute per member. Dashboard goals carry `big_goal: { id, title } | null`.
 
 ### Progress
 
@@ -587,6 +636,7 @@ GET /api/dashboard/group/compare?category_id=<uuid>&period_key=<YYYY-MM>|season_
 | Personal dashboard `goals`, group dashboard, `goalFacts`, `familyFinishes`, the progress hook | running on the viewed day (dashboards: clamped into the requested month) |
 | Personal dashboard `upcoming` | starting after that day, soonest first |
 | Personal dashboard `ended` | ending in the requested month before that day, latest first (rejected ones left out) |
+| Personal dashboard `just_ended` | longer and season goals that ended before the requested month, in the 7 days up to that day (rejected ones left out) |
 | Group dashboard `ended`, per member | the same, active ones only |
 | History, `GET /api/goals`, `groupGoalProgress` (Insights, challenge standings), compare, `goals_this_month`, `countGoalsInPeriod`, goals.csv | overlapping the month (or the export range's months) |
 | Carry-over, copy-from-previous, month-end notice, "last month's goals" | one-month goals only |
@@ -606,7 +656,7 @@ GET /api/history?user_id=<uuid>
 GET /api/history/:period_key?user_id=<uuid>
 → PersonalDashboardResponse  (same shape as personal dashboard, active goals only, read-only intent; same user_id rules)
    goals = every goal that overlaps the month, paced on the month's last day (today for the current month) and
-   counting entries up to that day, which is also selected_day; upcoming and ended are empty
+   counting entries up to that day, which is also selected_day; upcoming, ended and just_ended are empty
 ```
 
 ### Push Notifications
@@ -783,6 +833,7 @@ GET  /api/manage/exports/:id/download        → text/csv for one file, applicat
   "last_logged_on": "2026-04-02",
   "upcoming": [],
   "ended": [],
+  "just_ended": [],
   "goals": [
     {
       "id": "uuid",
@@ -792,6 +843,7 @@ GET  /api/manage/exports/:id/download        → text/csv for one file, applicat
       "end_date": "2026-04-30",
       "schedule": null,
       "season": null,
+      "big_goal": null,
       "month": null,
       "category": {
         "id": "uuid", "name": "Reading",
@@ -819,7 +871,7 @@ GET  /api/manage/exports/:id/download        → text/csv for one file, applicat
 
 `last_logged_on` is the last day the member logged progress or closed out a day, in any month (`GREATEST(MAX(progress_entries.logged_for), MAX(daily_completions.completed_date))`, the same rule as Manage group's `days_since_log`), or `null` if never. It does not depend on `period_key` or `reference_date`; the client's Welcome back screen reads it (see [Welcome back and New month screens](#welcome-back-and-new-month-screens-client)).
 
-`upcoming` and `ended` hold goals in the same shape as `goals`. `percentage`, `expected_value` and `on_track` are about the whole goal. `season` is `{ id, name }` or `null`. `month` is the goal's share of the requested month, `{ planned, done, percentage }`, and `null` for a goal that is exactly one calendar month (see [Goal dates and pace](#goal-dates-and-pace)).
+`upcoming`, `ended` and `just_ended` hold goals in the same shape as `goals`. `just_ended` is what ended with last month: Today keeps it for a week, but it has no part in this month's average. `created_at` is when the goal was made. `percentage`, `expected_value` and `on_track` are about the whole goal. `season` is `{ id, name }` or `null`. `month` is the goal's share of the requested month, `{ planned, done, percentage }`, and `null` for a goal that is exactly one calendar month (see [Goal dates and pace](#goal-dates-and-pace)).
 
 Approval fields of a goal (see [Goal types & approval](#goal-types--approval)):
 - `status`: `active`, `pending` (waiting for an admin; shows on Today, cannot be logged) or `rejected` ("Not approved").
@@ -829,7 +881,7 @@ Approval fields of a goal (see [Goal types & approval](#goal-types--approval)):
 - A measurement goal with `start_value: null` (its type was switched to a measurement type during review) reports `percentage: 0`, `expected_value: null` and `on_track: null` until the owner sets a start value.
 
 ### GroupDashboardResponse
-Every member of my group with their goals for the period, each active goal running on the viewed day in the same shape as `PersonalDashboardResponse.goals` (pending and rejected goals are left out; including `expected_value`, `on_track`, `day_entry_count` for the reference day). `ended` holds the ones that ended earlier in the month: they are not listed, but still count in the member's average, so it matches Today and Insights. The Family screen's "People" view computes averages, "logged today" and pace colours from these. Its "By goal type" view is a race and reads `GET /api/dashboard/group/compare` instead (next section): the member picks a goal type (only types with at least two people this month) and a display unit (rated units only), and sees each person's progress from day 1 to the viewed day in that unit, a headline rank ("You are 2nd, 36 pages behind Layla") and a per-day pace over the last 7 days. It compares amounts, never each person's percentage of their own target. Members whose goal unit has no rate to the main unit are listed as not ranked.
+Every member of my group with their goals for the period, each active goal running on the viewed day in the same shape as `PersonalDashboardResponse.goals` (pending and rejected goals are left out; including `expected_value`, `on_track`, `day_entry_count` for the reference day). `ended` holds the ones that ended earlier in the month: they count in the member's average, so it matches Today and Insights, and the People view shows them as "Ended" with a bar of their own. The Family screen's "People" view computes averages, "logged today" and pace colours from these. Its "By goal type" view is a race and reads `GET /api/dashboard/group/compare` instead (next section): the member picks a goal type (only types with at least two people this month) and a display unit (rated units only), and sees each person's progress from day 1 to the viewed day in that unit, a headline rank ("You are 2nd, 36 pages behind Layla") and a per-day pace over the last 7 days. It compares amounts, never each person's percentage of their own target. Members whose goal unit has no rate to the main unit are listed as not ranked.
 ```json
 {
   "users": [
@@ -909,7 +961,8 @@ Re-claiming a profile deliberately replaces its `auth_user_id`; it doubles as th
 | `POST`/`PUT`/`DELETE /api/manage/seasons` | 60 per minute, shared with the other limited admin routes |
 | `PUT /api/progress/:id` | 60 per minute (editing a logged entry) |
 | `POST`/`PUT`/`DELETE /api/goals`, copy and carry-over | 60 per minute, shared |
-| `GET /api/goals/recent-pace`, `GET /api/seasons` | 300 per minute, shared |
+| `POST`/`PUT`/`DELETE /api/big-goals` | 60 per minute, shared |
+| `GET /api/goals/recent-pace`, `GET /api/seasons`, `GET /api/big-goals` | 300 per minute, shared |
 
 Over the limit the API answers `429 { error }` with draft-7 `RateLimit` headers. The limiters are skipped under `NODE_ENV=test` except in their own tests.
 
@@ -989,7 +1042,7 @@ Requests whose login got a profile some other way (e.g. a claim link) are hidden
 - `components/groups/OnboardingScreen.tsx`: choose **Create a group** or **Join with an invite code** (code, then the looked-up group name, then your display name, then send); hint "Already part of a group on Family Goals? Use the claim link your admin sent you."; Sign out. Takes `initialCode` to open on the join step.
 - `components/groups/PendingApprovalScreen.tsx`: "Waiting for <group> to approve you"; refetches `['me']` on window focus / visibility and every 10 s; Cancel request; Sign out.
 - `components/groups/JoinPage.tsx` (route `/join/:code`, lazy): signed out → an invite landing ("Join <group> on Family Goals" and its member count from `GET /api/groups/lookup/:code`) with **Create account** / **I already have an account**, which open `AuthScreen` in that mode (code kept in `sessionStorage` via `utils/pendingInvite.ts`, Google returns to `/join/<code>`); signed in without a profile → onboarding on the join step; request already sent → the waiting screen; already a member → a friendly "you're already in a group" message. `Home` also pre-fills the join step from the remembered code.
-- **New goal flow** (`components/goals/GoalFormDialog.tsx`, also the edit form; state and pure logic in `components/goals/workshop/`). Three steps, held in one typed draft that `draftToPayload` turns into the request. **What**: a grid of the group's types with their units ("Latest reading · " before measurement types) and a dashed **Propose a type** card, which opens the propose form. **How much, and by when**: type row with Change; **When** tiles (**This month**, preselected, the month being viewed; **Several months** with **Starts** chips (today, or this month's 1st in its first week, and the next 1st, which is preselected after the 20th) and **Ends** chips for the two month ends after that start, the half year and the year; **My own dates**, up to 5 years); **How often** (Total / Daily / Weekly); the target ("Target for <Month>", "Target by Mar 31", "per day", "per week"); unit chips and **+ New unit** (typed as "1 <new> = n <existing unit>"). Latest-reading types show **Starting at** and **Target by <last day>** with a direction hint, and no How often. Under the target: my recent pace against what this needs a day (`GET /api/goals/recent-pace`; for readings, the change per week), and a note when I already have a goal of the type in those dates (from `GET /api/goals` for up to 12 of the months). **This month** is saved from this step (`period_key`); anything else goes on to **Check your plan** (name, a row per choice that goes back to it, "Where you should be" from `plannedBy`) and is sent as `start_date` / `end_date`. Editing opens on the review, sends dates only when they changed, and says how many entries fall outside shortened dates (they keep counting). Phone: full screen with a progress bar; desktop: one dialog (max 920px) with a step rail showing what is chosen. Members see an amber notice and **Create and send for approval** when the type or unit is new. Submit: `POST /api/categories` (new type) or `POST /api/categories/:id/units` (new unit) first, then `POST /api/goals` or `PUT /api/goals/:id` (a retry does not propose twice); edit mode lists approved types and units only. Rates are stored as `to_base` relative to the main unit (`utils/unitRates.ts`; the pure draft model is `components/goals/typeDraft.ts`).
+- **New goal flow** (`components/goals/GoalFormDialog.tsx`, also the edit form; state and pure logic in `components/goals/workshop/`). Three steps, held in one typed draft that `draftToPayload` turns into the request. **What**: a grid of the group's types with their units ("Latest reading · " before measurement types) and a dashed **Propose a type** card, which opens the propose form. **How much, and by when**: type row with Change; **When** tiles (**This month**, preselected, the month being viewed; the next month by its name, while the current one is viewed; **Several months** with **Starts** chips (today, or this month's 1st in its first week, and the next 1st, which is preselected after the 20th) and **Ends** chips for the two month ends after that start, the half year and the year; **My own dates**, up to 5 years); **How often** (Total / Daily / Weekly); the target ("Target for <Month>", "Target by Mar 31", "per day", "per week"); unit chips and **+ New unit** (typed as "1 <new> = n <existing unit>"). Latest-reading types show **Starting at** and **Target by <last day>** with a direction hint, and no How often. Under the target: my recent pace against what this needs a day (`GET /api/goals/recent-pace`; for readings, the change per week), and a note when I already have a goal of the type in those dates (from `GET /api/goals` for up to 12 of the months). A whole month, this one or the next, is saved from this step (`period_key`); anything else goes on to **Check your plan** (name, a row per choice that goes back to it, "Where you should be" from `plannedBy`) and is sent as `start_date` / `end_date`. Editing opens on the review, sends dates only when they changed, and says how many entries fall outside shortened dates (they keep counting); dates that **Several months** offers open there again. Dates off that were filled in without **Add** are added on the way to the next step. Once something is filled in, Escape goes back a step and a click outside does nothing. Phone: full screen with a progress bar; desktop: one dialog (max 920px) with a step rail showing what is chosen. Members see an amber notice and **Create and send for approval** when the type or unit is new. Submit: `POST /api/categories` (new type) or `POST /api/categories/:id/units` (new unit) first, then `POST /api/goals` or `PUT /api/goals/:id` (a retry does not propose twice); edit mode lists approved types and units only. Rates are stored as `to_base` relative to the main unit (`utils/unitRates.ts`; the pure draft model is `components/goals/typeDraft.ts`).
 - **Staying current.** `PeriodProvider` re-checks the date on focus, visibility change and every minute, so an app left open past midnight moves a person who was on today to the new today (a day they picked is left alone). `usePersonalDashboard` refetches every 10 s (`PENDING_POLL_MS`) while any goal is `pending`, so an admin's decision appears without reopening the app; nothing is pushed.
 - **Waiting and not-approved goals.** Dashboard goals carry `status` (`active` | `pending` | `rejected`), `status_reason` (`new_type` | `new_unit`), `status_note`, `status_decided_by`, `status_decided_at`. `GoalCard` shows a *waiting* card (dashed amber border, **Waiting** pill, striped empty track, "An admin is reviewing X. You can log once it's approved.", Log disabled with a lock) or a *not approved* card (rose pill, the admin's note quoted with "Omar, admin · today"; on phones **Move to a type** and **Delete goal**). **Move to a type** (`MoveSuggestionCard`) suggests the same type's main unit (when only the unit was refused) with **Use this**, or **Another type…**; both open the edit form (`moveTo` / `startAtPick`) and send `PUT /api/goals/:id`. On desktop the not-approved goal shows `MoveGoalPanel` in the detail slot (radio, **New target**, **Move and keep goal**, **Delete goal**). Delete reuses `DeleteGoalDialog`. `MonthSummary` and its averages count active goals only; `GoalDetail` hides logging and Edit for non-active goals.
 - **Goal types in Manage group** (admins only; `hooks/useCategories.ts`: `useGoalTypeRequests` with key `['goal-type-requests']`, `useProposeGoalType`, `useProposeUnit`, `useUpdateGoalType`, approve / reject mutations that invalidate `['categories']`, `['goal-type-requests']`, `['dashboard']` and `['goals']`). The panel's **Members** and **Goal types** tabs carry the waiting counts (`/members/types`). `components/goalTypes/GoalTypesTab.tsx`: on desktop the waiting list (type and unit requests, oldest first), a review panel (`RequestReviewBody`: icon, name, **How it's tracked**, units with rates and "was n", **+ Add unit**, the "Similar type" box only when the server lists similar types, "Note to <name> (optional)", **Don't approve** / **Approve**, **Approve with changes** once edited) and the **Approved types** table (Type, Tracked as, Units with rates, Goals this month, **Edit** → `GoalTypeEditor` in a `BottomSheet`; names and used units can't change, the tracking kind is fixed). On phones the waiting list links to `GoalTypeReviewPage` (route `/members/types/:kind/:id`: "Goal type requests · i of N", back to the group, proposer line, editor, **Next request** card, sticky actions; it moves on to the next request after a decision). The sidebar **Manage group** badge counts join requests plus goal type and unit requests. Non-admins get no goal type UI apart from the New goal flow.
@@ -1066,6 +1119,8 @@ A schedule changes the plan like this: the slider slides each day's weight from 
 - `quickAmounts`: the preset chips in the log sheet (half, one and two days of pace, or of what a schedule plans for the day; ± a small step for measurement goals).
 - **Rest days** (`isResting`): a day the schedule leaves free has no pace status or delta and a neutral bar, the card and the Family page say "Rest day" with the next working day, and "On pace with X of Y" counts the goal as on pace. Logging stays open.
 - **Turning points** (`currentPart`): the card heads for the end of the part the day is in ("/ 150 lbs", "until Mar 31"), with the bar and tick measured within it; the goal page lists the parts and the chart marks each turning point.
+
+**Big goals in the app** (`components/bigGoals/`). "A big goal" sits above the types on the workshop's first step: name, why, by when, then **Just keep it in sight** or **Split it into smaller goals**. Suggestions come from plain keyword rules on the title (`constants/goalBreakdowns.ts`: running, Quran, reading, weight); they use the group's own types where one matches and otherwise propose one first (`POST /api/categories`, so a member's goals on it wait for an admin), and never fill in where a reading starts. Smaller goals run from today to the by-when date, or for three months. Today lists big goals (one achieved before today moves under "Achieved"), and `?big=<id>` opens a big goal's page: its smaller goals with their usual cards, how many are on pace, and **Mark as achieved**. Nothing adds the smaller goals up.
 
 ## Streak Tracking
 
@@ -1304,15 +1359,15 @@ POST /api/notifications/unsubscribe?token=<token>   (no session; RFC 8058 one-cl
 
 Two screens can come before Today (`PersonalDashboard` renders them in place of the goal list; `hooks/useTodayScreens.ts` decides). Neither blocks the app: both are dismissible and are skipped on a visit that came from a `?log=` notification deep link (for the rest of that visit, since the log sheet strips the param), while the URL has `?goal=`, when the day on screen is not today, and on anyone's profile but the signed-in member's own.
 
-- **Welcome back** (`components/dashboard/WelcomeBack.tsx`, rules in `utils/welcomeBack.ts`). Shown when: the dashboard's `last_logged_on` is 3 or more calendar days before today (`LAPSE_DAYS`; someone who never logged has no lapse), the member has a running goal with at least one day left. Dismissal ("Keep my plan, go to Today") is remembered in `localStorage` (try/catch, plus in memory) under `goals.welcomeBack.dismissed.<userId>` and keyed by the `last_logged_on` it was dismissed for, so it stays gone for that lapse and returns for the next one. Content: "Welcome back, <name>." and "Life happens. Here's a fresh plan for the N days left in <Month>", (without the day count when a goal is not one month long), then a row per running goal: the old daily amount struck through (the goal's target over all of its days) and the new one (`projectFinish().requiredPerDay`: what is left over the days left, rounded up). A goal needing more than **1.3 times** its original daily pace (`STRETCH_RATIO`) is a *stretch*: it offers "Lower to N <unit>?" (`PUT /api/goals/:id { target_value }`), where N is what the original pace reaches by the goal's end from here (`done + original pace × days left`, rounded to `friendlyStep`; only for `total` accumulation goals, and only when N is above what is done and below the old target). Daily goals say "Fresh start today"; a finished goal says "Already done". **Log N unit** opens `ProgressLogDialog` with `initialAmount` for the goal furthest behind its original pace (half a day of pace, `quickAmounts()[0]`; a day of a daily goal; no amount for a measurement goal).
-- **New month** (`components/dashboard/NewMonth.tsx`, rules in `utils/newMonth.ts`). Shown on day 1 to 7 of the month when this month has no one-month goals for the member and last month (`GET /api/history/<last month>`) had active ones. Longer and season goals play no part here (`isCarryable`, `utils/goalMonth.ts`): they are never offered, and having one does not hide the screen. Dismissal is remembered per month under `goals.newMonth.dismissed.<userId>` ("Not now"). Once it has shown it stays until dismissed or done, so adding a goal through "Add a new goal" does not make the rest of the list disappear; goals of a type that already has one this month are left out. Content: "2 of 3 November goals done" (`percentage >= 100` counts as done) with a one-line summary, then "Carry over from <Month>" with a suggested target per goal: a hit goal steps up about 10% (rounded to `friendlyStep`, at least one step; a small whole number moves by 1), a missed goal steps down to about what was achieved (rounded down, never below half of the old target, always below it), a daily goal stays the same, a measurement goal continues by the same distance from its last reading when hit and keeps its target when missed. Each row has a tick and Edit (inline target). "Start <Month> with N goals" sends `POST /api/goals/carry-over`; a 409 means the goals are already there and the screen refreshes. "<names> have set theirs." lists only members with a one-month goal this month (from `GET /api/dashboard/group`), never anyone who has not.
+- **Welcome back** (`components/dashboard/WelcomeBack.tsx`, rules in `utils/welcomeBack.ts`). Shown when: the dashboard's `last_logged_on` is 3 or more calendar days before today (`LAPSE_DAYS`; someone who never logged has no lapse), and a running goal with at least one day left went two or more of its planned days without a log since (`needsFreshPlan`; rest days and days before the goal started are not missed). Dismissal ("Keep my plan, go to Today") is remembered in `localStorage` (try/catch, plus in memory) under `goals.welcomeBack.dismissed.<userId>` and keyed by the `last_logged_on` it was dismissed for, so it stays gone for that lapse and returns for the next one. Content: "Welcome back, <name>." and "Life happens. Here's a fresh plan for the N days left in <Month>", (without the day count when a goal is not one month long), then a row per running goal: the old daily amount struck through (the goal's target over all of its days) and the new one (`projectFinish().requiredPerDay`: what is left over the days left, rounded up). With rest days both are per planned day. A goal needing more than **1.3 times** its original daily pace (`STRETCH_RATIO`) is a *stretch*: it offers "Lower to N <unit>?" (`PUT /api/goals/:id { target_value }`), where N is what the original pace reaches by the goal's end from here (`done + original pace × planned days left`, rounded to `friendlyStep`; only for `total` accumulation goals, and only when N is above what is done and below the old target). Daily goals say "Fresh start today"; a finished goal says "Already done". **Log N unit** opens `ProgressLogDialog` with `initialAmount` for the goal furthest behind its original pace (half a day of pace, `quickAmounts()[0]`; a day of a daily goal; no amount for a measurement goal).
+- **New month** (`components/dashboard/NewMonth.tsx`, rules in `utils/newMonth.ts`). Shown on day 1 to 7 of the month when this month has no one-month goals for the member and last month (`GET /api/history/<last month>`) had active ones. Longer and season goals play no part here (`isCarryable`, `utils/goalMonth.ts`): they are never offered, and having one does not hide the screen; a type one already covers starts unticked, with "Already covered by …". A goal set for this month before it began (`created_at`) does not hide the screen either. Dismissal is remembered per month under `goals.newMonth.dismissed.<userId>` ("Not now"). Once it has shown it stays until dismissed or done, so adding a goal through "Add a new goal" does not make the rest of the list disappear; goals of a type that already has one this month are left out. Content: "2 of 3 November goals done" (`percentage >= 100` counts as done) with a one-line summary, then "Carry over from <Month>" with a suggested target per goal: a hit goal steps up about 10% (rounded to `friendlyStep`, at least one step; a small whole number moves by 1), a missed goal steps down to about what was achieved (rounded down, never below half of the old target, always below it), a daily goal stays the same, a measurement goal continues by the same distance from its last reading when hit and keeps its target when missed. Each row has a tick and Edit (inline target). "Start <Month> with N goals" sends `POST /api/goals/carry-over`; a 409 means the goals are already there and the screen refreshes. "<names> have set theirs." lists only members with a one-month goal this month (from `GET /api/dashboard/group`), never anyone who has not.
 - "Today" for both screens is the browser's date, as everywhere else in the client; `last_logged_on` is the group-clock date the server stored, so the two agree when the browser is in the group's time zone.
 
 ### Goals that are not one month (client)
 
-Every screen works from a goal's `start_date`, `end_date` and `utils/goalPlan.ts`. A goal that is exactly one calendar month (`isMonthGoal`) reads as it always has, including the "/month" labels; any other reads "600 pages by Mar 31".
+Every screen works from a goal's `start_date`, `end_date` and `utils/goalPlan.ts`. A goal that is exactly one calendar month (`isMonthGoal`) reads as it always has, including the "/month" labels; any other reads "600 pages by Mar 31", or "10 pages a day until Mar 9" for a daily or weekly goal.
 
-- **Today.** A card adds "day 41 of 90" and the viewed month's share (`goal.month`). `upcoming` and `ended` are quiet lists under the goals (`components/dashboard/GoalLists.tsx`), and `?goal=<id>` opens a goal from any of the three.
+- **Today.** A card adds "day 41 of 90" and the viewed month's share (`goal.month`). `upcoming` and `ended` are quiet lists under the goals (`components/dashboard/GoalLists.tsx`), and `?goal=<id>` opens a goal from any of the three. `just_ended` joins the last list, which is then called "Recently ended".
 - **Logging** is offered only for a day inside the goal's dates and not in the future (`canLogOn`); the server's `outside_goal_dates` is shown as a sentence.
 - **Anything about a month** (Month so far, History, Family averages) uses `monthPercentage` and leaves out goals with nothing planned that month (`monthStats`).
 - **Goal detail** runs over the goal's dates. `PaceChart` draws `planCurve` (a straight line for a steady one-month goal) with at most about 180 points a line, so a five-year goal stays light; `MonthByMonth` shows done against planned per month and links its owner to the schedule.

@@ -12,7 +12,10 @@ import { BareGoal, ScheduleDraft, newScheduleDraft, savedSchedule } from './sche
 
 export type Selection = { kind: 'none' } | { kind: 'existing'; id: string } | { kind: 'proposed' };
 
-export type WhenKind = 'month' | 'months' | 'season' | 'own';
+export type WhenKind = 'month' | 'next' | 'months' | 'season' | 'own';
+
+/** One whole calendar month: this one or the next. */
+export const isOneMonth = (kind: WhenKind) => kind === 'month' || kind === 'next';
 
 /** A season as chosen: its dates are the goal's. */
 export interface ChosenSeason {
@@ -54,6 +57,13 @@ export function startChoices(today: string): string[] {
   return [now, iso(startOfMonth(addMonths(parseISO(today), 1)))];
 }
 
+/** The kind of dates a goal has: "Several months" when that is where they could have been picked. */
+function kindOf({ start_date, end_date, season_id }: Goal): WhenKind {
+  if (season_id) return 'season';
+  if (isMonthGoal({ start_date, end_date })) return 'month';
+  return endChoices(start_date).includes(end_date) ? 'months' : 'own';
+}
+
 export function newDraft(today: string, goal?: Goal): GoalDraft {
   const end = goal?.end_date ?? monthEndOf(today);
   const [now, next] = startChoices(today);
@@ -62,7 +72,7 @@ export function newDraft(today: string, goal?: Goal): GoalDraft {
     selection: goal?.category_id ? { kind: 'existing', id: goal.category_id } : { kind: 'none' },
     proposal: emptyDraft(),
     when: {
-      kind: goal?.season_id ? 'season' : !goal || isMonthGoal({ start_date: start, end_date: end }) ? 'month' : 'own',
+      kind: goal ? kindOf(goal) : 'month',
       start,
       end,
       monthsStart: goal?.start_date ?? (Number(today.slice(8)) > NEARLY_OVER ? next : now),
@@ -87,7 +97,10 @@ export function newDraft(today: string, goal?: Goal): GoalDraft {
 export function draftRange(draft: GoalDraft, periodKey: string): { start: string; end: string } {
   const { kind, start, end, monthsStart, season } = draft.when;
   if (kind === 'season' && season) return { start: season.start, end: season.end };
-  if (kind === 'month') return { start: `${periodKey}-01`, end: monthEndOf(`${periodKey}-01`) };
+  if (isOneMonth(kind)) {
+    const first = iso(addMonths(parseISO(`${periodKey}-01`), kind === 'next' ? 1 : 0));
+    return { start: first, end: monthEndOf(first) };
+  }
   return { start: kind === 'months' ? monthsStart : start, end };
 }
 
@@ -212,8 +225,8 @@ export function draftToPayload(draft: GoalDraft, context: PayloadContext): Creat
     if (start === editing.start_date && end === editing.end_date) dates = {};
     // Off its season, also when it keeps the same days
     if (editing.season_id) dates.season_id = null;
-  } else if (draft.when.kind === 'month') {
-    dates = { period_key: periodKey };
+  } else if (isOneMonth(draft.when.kind)) {
+    dates = { period_key: start.slice(0, 7) };
   }
   const plan = draftGoal(draft, goalType, periodKey);
   const schedule = plan ? savedSchedule(draft.schedule, plan) : null;

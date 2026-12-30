@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Box, Slider, Typography } from '@mui/material';
 import type { RecentPace } from '../../../../api/goals';
 import { CARD_SX, COLORS, FONTS, WAITING } from '../../../../theme/tokens';
@@ -38,13 +38,19 @@ export default function ScheduleStep({
   unit: string;
   toBase: number | null;
   average: RecentPace | undefined;
-  error: string | null;
+  /** A new object each time "Next" is refused */
+  error: { text: string } | null;
   desktop: boolean;
   onChange: (patch: Partial<ScheduleDraft>) => void;
 }) {
   const reading = goal.goal_type === 'measurement';
   const slides = reading || goal.frequency_type === 'total';
   const words = scheduleWords(goal, unit);
+  const errorRef = useRef<HTMLElement>(null);
+  // It sits under everything: on a phone "Next" would seem to do nothing
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView?.({ block: 'center' });
+  }, [error]);
   const note = averageNote(goal, unit, average, toBase);
 
   return (
@@ -64,7 +70,7 @@ export default function ScheduleStep({
             </Typography>
             <Typography sx={{ fontSize: 14, color: COLORS.muted }}>{words.line}</Typography>
           </Box>
-          <ScheduleCurve goal={goal} />
+          <ScheduleCurve goal={goal} typed={slides && !reading ? draft.months : null} />
         </Box>
         {slides && (
           <Box sx={{ px: 1.75 }}>
@@ -105,8 +111,8 @@ export default function ScheduleStep({
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
         <Advanced goal={goal} draft={draft} unit={unit} onChange={onChange} desktop={desktop} />
         {error && (
-          <Typography role="alert" sx={{ fontSize: 13, fontWeight: 600, color: COLORS.danger }}>
-            {error}
+          <Typography ref={errorRef} role="alert" sx={{ fontSize: 13, fontWeight: 600, color: COLORS.danger }}>
+            {error.text}
           </Typography>
         )}
       </Box>

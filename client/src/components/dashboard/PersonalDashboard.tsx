@@ -17,6 +17,7 @@ import WeekStrip from './WeekStrip';
 import { MonthSummaryCard, MonthSummaryTiles } from './MonthSummary';
 import GoalDetail from '../progress/GoalDetail';
 import DeepLinkLog from './DeepLinkLog';
+import BigGoalsStrip from '../bigGoals/BigGoalsStrip';
 import { ComingUp, EndedThisMonth } from './GoalLists';
 import DeleteGoalDialog from '../goals/DeleteGoalDialog';
 import { MoveGoalPanel, MoveSuggestionCard } from '../goals/MoveGoal';
@@ -94,7 +95,9 @@ export default function PersonalDashboard() {
   const { data: seasons } = useSeasons();
   const season = runningSeason(seasons ?? [], selectedDay);
   const upcoming = data?.upcoming ?? [];
-  const ended = data?.ended ?? [];
+  // A long goal to the 31st is still worth seeing on the 1st
+  const justEnded = data?.just_ended ?? [];
+  const ended = [...(data?.ended ?? []), ...justEnded];
   const today = format(new Date(), 'yyyy-MM-dd');
   const day = parseISO(selectedDay);
   const weekday = format(day, 'EEEE');
@@ -167,6 +170,7 @@ export default function PersonalDashboard() {
         day={selectedDay}
         lastMonthGoals={newMonth.lastMonthGoals}
         candidates={newMonth.candidates}
+        covered={newMonth.covered}
         onAddGoal={shell.openNewGoal}
         onDismiss={leaveNewMonth}
         onDone={welcomeBack.dismiss}
@@ -214,7 +218,7 @@ export default function PersonalDashboard() {
       </Typography>
       {isCurrentPeriod && (
         <Button variant="contained" startIcon={<PlusIcon size={16} />} onClick={shell.openNewGoal} sx={{ mt: 1 }}>
-          {hasOtherGoals ? 'New goal' : 'Create your first goal'}
+          {hasOtherGoals || data?.last_logged_on ? 'New goal' : 'Create your first goal'}
         </Button>
       )}
     </Box>
@@ -250,10 +254,12 @@ export default function PersonalDashboard() {
               {!isDesktop && goal.status === 'rejected' && movingId === goal.id && <MoveSuggestionCard goal={goal} />}
             </React.Fragment>
           ))}
-          <Typography sx={{ mx: 0.5, mt: 0.5, fontSize: 12, color: COLORS.muted, display: 'flex', alignItems: 'center', gap: 1 }}>
-            <Box component="span" sx={{ display: 'inline-block', width: 2, height: 14, bgcolor: COLORS.ink, borderRadius: 1 }} />
-            The tick marks where you should be by {isToday ? 'today' : format(day, 'MMM d')}.
-          </Typography>
+          {goals.some(isActive) && (
+            <Typography sx={{ mx: 0.5, mt: 0.5, fontSize: 12, color: COLORS.muted, display: 'flex', alignItems: 'center', gap: 1 }}>
+              <Box component="span" sx={{ display: 'inline-block', width: 2, height: 14, bgcolor: COLORS.ink, borderRadius: 1 }} />
+              The tick marks where you should be by {isToday ? 'today' : format(day, 'MMM d')}.
+            </Typography>
+          )}
         </>
       )}
     </Box>
@@ -268,7 +274,7 @@ export default function PersonalDashboard() {
   const otherGoals = (
     <>
       <ComingUp goals={upcoming} {...listProps} />
-      <EndedThisMonth goals={ended} {...listProps} />
+      <EndedThisMonth goals={ended} title={justEnded.length > 0 ? 'Recently ended' : undefined} {...listProps} />
     </>
   );
 
@@ -313,15 +319,16 @@ export default function PersonalDashboard() {
             {goalList}
             {otherGoals}
           </Box>
-          {detailGoal && data && (
-            <Box sx={{ flex: '2 1 360px', minWidth: 0 }}>
-              {detailGoal.status === 'rejected' ? (
+          <Box sx={{ flex: '2 1 360px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3, '&:empty': { display: 'none' } }}>
+            <BigGoalsStrip userId={selectedUser?.id} />
+            {detailGoal &&
+              data &&
+              (detailGoal.status === 'rejected' ? (
                 <MoveGoalPanel key={detailGoal.id} goal={detailGoal} />
               ) : (
                 <GoalDetail goal={detailGoal} variant="panel" selectedDay={selectedDay} />
-              )}
-            </Box>
-          )}
+              ))}
+          </Box>
         </Box>
       </Box>
     );
@@ -365,6 +372,7 @@ export default function PersonalDashboard() {
 
       {weekStrip}
       {data && hasActiveGoals && <MonthSummaryCard data={data} season={season} />}
+      <BigGoalsStrip userId={selectedUser?.id} />
       {goalList}
       {otherGoals}
 

@@ -4,38 +4,35 @@ import { COLORS } from '../../../../theme/tokens';
 import { CloseIcon } from '../../../shell/icons';
 import { DashedButton, Field, FieldError, TextInput } from '../../fields';
 import { datesLabel } from '../draft';
+import { DateRange, ScheduleDraft, addDaysOff } from './scheduleDraft';
 
 /** The server takes this many ranges. */
 const MAX_DAYS_OFF = 20;
 
-type Range = { from: string; to: string };
-
 /** Ranges of days with nothing planned: listed, removable, and one more from two dates. */
 export default function DaysOff({
   daysOff,
+  adding,
   start,
   end,
   hint,
   onChange,
 }: {
-  daysOff: Range[];
+  daysOff: DateRange[];
+  /** The one being filled in: kept with the draft, so going on without "Add" does not lose it */
+  adding: DateRange | null;
   start: string;
   end: string;
   hint: string;
-  onChange: (daysOff: Range[]) => void;
+  onChange: (patch: Partial<Pick<ScheduleDraft, 'daysOff' | 'addingOff'>>) => void;
 }) {
-  const [adding, setAdding] = useState<Range | null>(null);
+  const setAdding = (addingOff: DateRange | null) => onChange({ addingOff });
   const [error, setError] = useState<string>();
 
   const add = () => {
-    if (!adding) return;
-    const range = { from: adding.from, to: adding.to || adding.from };
-    if (!range.from) return setError('Choose the first day off.');
-    if (range.to < range.from) return setError('The last day is before the first.');
-    if (range.from < start || range.to > end) return setError("Dates off must be inside the goal's dates.");
-    if (daysOff.some((o) => range.from <= o.to && range.to >= o.from)) return setError('Some of those days are already off.');
-    onChange([...daysOff, range].sort((a, b) => a.from.localeCompare(b.from)));
-    setAdding(null);
+    const added = addDaysOff({ daysOff, addingOff: adding }, { start_date: start, end_date: end });
+    if ('problem' in added) return setError(added.problem);
+    onChange({ daysOff: added.daysOff, addingOff: null });
     setError(undefined);
   };
 
@@ -55,7 +52,7 @@ export default function DaysOff({
             sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', border: `1px solid ${COLORS.control}`, borderRadius: '14px', pl: 1.75, pr: 0.5, py: 0.5, fontSize: 14 }}
           >
             <span>{label}</span>
-            <IconButton aria-label={`Remove ${label}`} onClick={() => onChange(daysOff.filter((d) => d !== o))} sx={{ width: 44, height: 44 }}>
+            <IconButton aria-label={`Remove ${label}`} onClick={() => onChange({ daysOff: daysOff.filter((d) => d !== o) })} sx={{ width: 44, height: 44 }}>
               <CloseIcon size={18} />
             </IconButton>
           </Box>

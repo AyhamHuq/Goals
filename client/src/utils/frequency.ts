@@ -2,6 +2,7 @@ import { CategoryUnit, GoalWithProgress } from '../types';
 import { convertibleUnits, convertUnit } from '../constants/unitConversions';
 import { isMonthGoal, planTotal } from './goalPlan';
 import { formatShortDate } from './dates';
+import { amountText } from './units';
 
 export function getFrequencyLabel(
   frequencyType: string,
@@ -144,13 +145,18 @@ export function getMonthlyDisplay(goal: GoalWithProgress): MonthlyDisplay {
 
 /**
  * Short heading label for a goal without a title.
- * Examples: "~100 lectures/month", "600 pages by Mar 31", "Target: 150 lbs"
+ * Examples: "~100 lectures/month", "600 pages by Mar 31", "10 pages a day until Mar 9",
+ * "Target: 150 lbs"
  */
 export function getMonthlyLabel(goal: GoalWithProgress): string {
   const oneMonth = isMonthGoal(goal);
   const by = oneMonth ? '' : ` by ${formatShortDate(goal.end_date)}`;
   if (goal.goal_type === 'measurement') {
     return `Target: ${goal.target_value} ${goal.unit}${by}`;
+  }
+  if (!oneMonth && goal.frequency_type !== 'total') {
+    const per = goal.frequency_type === 'daily' ? 'a day' : 'a week';
+    return `${amountText(goal.target_value, goal.unit)} ${per} until ${formatShortDate(goal.end_date)}`;
   }
   const { target, unit, isApprox } = getMonthlyDisplay(goal);
   return `${isApprox ? '~' : ''}${fmtValue(target)} ${unit}${oneMonth ? '/month' : by}`;

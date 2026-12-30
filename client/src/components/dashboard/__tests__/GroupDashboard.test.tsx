@@ -6,8 +6,8 @@ import { makeGoal } from '../../../test/makeGoal';
 import type { UserGoalSummary } from '../../../types';
 
 const users: UserGoalSummary[] = [
-  { user: { id: 'me', display_name: 'Me', avatar_color: '#111' }, goals: [makeGoal({ id: 'g1', title: 'Read', period_key: '2026-12', percentage: 40, current_value: 40, on_track: false })], ended: [makeGoal({ id: 'g0', title: 'Swim', period_key: '2026-12', percentage: 100 })] },
-  { user: { id: 'layla', display_name: 'Layla', avatar_color: '#222' }, goals: [], ended: [] },
+  { user: { id: 'me', display_name: 'Me', avatar_color: '#111' }, goals: [makeGoal({ id: 'g1', title: 'Read', period_key: '2026-12', percentage: 40, current_value: 40, on_track: false })], ended: [makeGoal({ id: 'g0', title: 'Swim', start_date: '2026-11-20', end_date: '2026-12-05', percentage: 100 })] },
+  { user: { id: 'layla', display_name: 'Layla', avatar_color: '#222' }, goals: [makeGoal({ id: 'g2', title: 'Khatm', start_date: '2026-10-01', end_date: '2027-03-31', percentage: 50, month: { planned: 100, done: 25, percentage: 25 } })], ended: [] },
 ];
 
 vi.mock('../../../hooks/useDashboard', () => ({
@@ -38,11 +38,19 @@ describe('GroupDashboard', () => {
     expect(screen.queryByText(/^race:/)).not.toBeInTheDocument();
   });
 
-  it('counts a goal that ended this month in the average, without listing it', () => {
+  it('shows a goal that ended this month too, as it counts in the average', async () => {
     render(<GroupDashboard />);
     expect(screen.getByText('70%')).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: 'Me: 0 of 1 goals on pace' })).toBeInTheDocument();
-    expect(screen.queryByText('Swim')).not.toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Me: 0 of 1 goals on pace, 1 ended' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /^M?\s*Me/ }));
+    expect(screen.getByRole('button', { name: /^Swim\s*Ended/ })).toBeInTheDocument();
+  });
+
+  it("draws a longer goal's bar by its share of the month, like the average beside it", () => {
+    render(<GroupDashboard />);
+    expect(screen.getByText('25%')).toBeInTheDocument();
+    const bars = screen.getByRole('img', { name: /^Layla:/ });
+    expect(bars.querySelector('span > div > div')).toHaveStyle({ width: '25%' });
   });
 
   it('shows the goal type race under "By goal type"', async () => {

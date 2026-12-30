@@ -24,6 +24,8 @@ interface NewMonthProps {
   lastMonthGoals: GoalWithProgress[];
   /** The ones that can be carried over (no goal of that type in this month yet) */
   candidates: GoalWithProgress[];
+  /** Candidate id -> the longer goal of its type already running: left out unless ticked */
+  covered?: Record<string, string>;
   onAddGoal: () => void;
   onDismiss: () => void;
   /** The carry-over went through */
@@ -34,6 +36,8 @@ interface RowEdit {
   included?: boolean;
   target?: number;
 }
+
+const NONE: Record<string, string> = {};
 
 const HINT_COLOR = { up: COLORS.pace.on, down: COLORS.pace.close, same: COLORS.muted } as const;
 
@@ -55,6 +59,7 @@ export default function NewMonth({
   day,
   lastMonthGoals,
   candidates,
+  covered = NONE,
   onAddGoal,
   onDismiss,
   onDone,
@@ -76,15 +81,17 @@ export default function NewMonth({
         const suggestion = suggestCarryOver(goal, lastMonth);
         const edit = edits[goal.id] ?? {};
         const target = edit.target ?? suggestion.target;
+        const edited = edit.target !== undefined && edit.target !== suggestion.target;
+        const included = edit.included ?? !covered[goal.id];
         return {
           goal,
           target,
-          included: edit.included ?? true,
-          hint: edit.target !== undefined && edit.target !== suggestion.target ? 'Your target' : suggestion.hint,
-          kind: edit.target !== undefined && edit.target !== suggestion.target ? ('same' as const) : suggestion.kind,
+          included,
+          hint: !included && covered[goal.id] ? `Already covered by “${covered[goal.id]}”` : edited ? 'Your target' : suggestion.hint,
+          kind: edited || !included ? ('same' as const) : suggestion.kind,
         };
       }),
-    [candidates, edits, lastMonth],
+    [candidates, covered, edits, lastMonth],
   );
   const picked = rows.filter((r) => r.included);
 
@@ -186,7 +193,7 @@ export default function NewMonth({
                 >
                   {row.included && <CheckIcon size={14} />}
                 </ButtonBase>
-                <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px', opacity: row.included ? 1 : 0.55 }}>
+                <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px', '& > :not([data-hint])': { opacity: row.included ? 1 : 0.55 } }}>
                   <Typography component="span" sx={{ fontSize: 15, fontWeight: 600, color: COLORS.ink }}>
                     {name}
                   </Typography>
@@ -215,7 +222,7 @@ export default function NewMonth({
                       <Typography component="span" sx={{ fontSize: 13, color: COLORS.ink }}>
                         {getFrequencyLabel(row.goal.frequency_type, row.target, row.goal.unit)}
                       </Typography>
-                      <Typography component="span" sx={{ fontSize: 12, color: HINT_COLOR[row.kind] }}>
+                      <Typography component="span" data-hint sx={{ fontSize: 12, color: HINT_COLOR[row.kind] }}>
                         {row.hint}
                       </Typography>
                     </>

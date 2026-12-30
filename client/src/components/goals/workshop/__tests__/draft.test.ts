@@ -71,7 +71,28 @@ describe('newDraft', () => {
   });
 });
 
+describe('the kind an edited goal opens as', () => {
+  const kind = (over: Partial<Goal>) => newDraft('2027-02-10', goal(over)).when.kind;
+
+  it('is several months when it could have been picked there', () => {
+    expect(kind({})).toBe('months');
+    expect(kind({ start_date: '2027-02-10', end_date: '2027-06-30' })).toBe('months');
+  });
+
+  it('is its own dates otherwise, one month when it is one', () => {
+    expect(kind({ end_date: '2027-03-15' })).toBe('own');
+    expect(kind({ end_date: '2027-04-30' })).toBe('own');
+    expect(kind({ end_date: '2027-01-31' })).toBe('month');
+  });
+});
+
 describe('draftRange', () => {
+  it('is the month after the viewed one for next month', () => {
+    const next = newDraft('2026-12-29');
+    next.when.kind = 'next';
+    expect(draftRange(next, '2026-12')).toEqual({ start: '2027-01-01', end: '2027-01-31' });
+  });
+
   const draft = newDraft('2027-01-15');
 
   it('is the viewed month for "this month"', () => {
@@ -109,10 +130,10 @@ describe('newDraft for a goal', () => {
   });
 
   it('reads other dates as own dates', () => {
-    expect(newDraft('2027-01-15', goal()).when).toMatchObject({
+    expect(newDraft('2027-01-15', goal({ end_date: '2027-03-15' })).when).toMatchObject({
       kind: 'own',
       start: '2027-01-01',
-      end: '2027-03-31',
+      end: '2027-03-15',
     });
   });
 });

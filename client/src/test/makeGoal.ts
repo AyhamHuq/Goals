@@ -21,6 +21,7 @@ export function makeGoal(overrides: Partial<GoalWithProgress> = {}): GoalWithPro
     end_date: monthEnd(month),
     schedule: null,
     season: null,
+    big_goal: null,
     month: null,
     title: 'Read 300 pages',
     category: null,

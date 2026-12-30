@@ -31,6 +31,8 @@ interface GoalCardProps {
   onMove?: (goalId: string) => void;
   /** Phone, not-approved goals: "Delete goal" */
   onDelete?: (goalId: string) => void;
+  /** On a big goal's own page, where naming it on every card says nothing */
+  hideBigGoal?: boolean;
 }
 
 /** The disabled "Log" pill of a goal that cannot be logged until an admin approves it. */
@@ -84,6 +86,12 @@ function valueParts(goal: GoalWithProgress, day: string): { value: string; targe
   };
 }
 
+const BIG_GOAL_CHARS = 24;
+
+/** A big goal's name, short enough for the line above a title. */
+const shortName = (name: string) =>
+  name.length > BIG_GOAL_CHARS ? `${name.slice(0, BIG_GOAL_CHARS - 1).trimEnd()}…` : name;
+
 const PARTS = ['First', 'Second', 'Third', 'Last'];
 
 /** "First part, day 41 of 90", for a goal that changes direction. */
@@ -96,10 +104,13 @@ function partText(goal: GoalWithProgress, day: string): string | null {
 }
 
 /**
- * "Quran", plus until when the part a goal is in runs ("Weight · until Mar 31"), the season, or for a
- * longer goal where in it the day is: "Quran · day 41 of 90".
+ * "Quran", plus the big goal it belongs to ("Running · Sub-20 5K"), until when the part it is in runs
+ * ("Weight · until Mar 31"), its season, or for a longer goal where in it the day is ("day 41 of 90").
  */
-function eyebrow(goal: GoalWithProgress, day: string): string {
+function eyebrow(goal: GoalWithProgress, day: string, hideBigGoal: boolean): string {
+  if (goal.big_goal && !hideBigGoal) {
+    return [goal.category?.name, shortName(goal.big_goal.title)].filter(Boolean).join(' · ');
+  }
   const part = currentPart(goal, day);
   if (isMonthGoal(goal) && !part && !goal.season) return goal.category?.name ?? '';
   const where = part
@@ -118,6 +129,7 @@ function ActiveGoalCard({
   isToday = true,
   selected = false,
   variant = 'mobile',
+  hideBigGoal = false,
 }: GoalCardProps) {
   const desktop = variant === 'desktop';
   const color = paceColor(goal, day);
@@ -134,7 +146,7 @@ function ActiveGoalCard({
       Rest day
     </Pill>
   );
-  const above = eyebrow(goal, day);
+  const above = eyebrow(goal, day, hideBigGoal);
   const title = goal.title || getMonthlyLabel(goal);
   const { value, target } = valueParts(goal, day);
 

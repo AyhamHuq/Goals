@@ -470,7 +470,7 @@ GET /api/goals/recent-pace?category_id=<uuid>
 → 400 bad category_id · 404 not a type of my group
 
 POST /api/goals
-Body: { category_id, title, target_value, unit, frequency_type, start_value? } plus exactly one of
+Body: { category_id, title, target_value, unit, frequency_type, start_value?, schedule? } plus exactly one of
       period_key (YYYY-MM: that whole month) | start_date + end_date | season_id (the season's dates)
       Dates: real days, end on or after start, at most 5 years long, from 2000 to 2100
       (user_id and goal_type are ignored: the goal is mine, and goal_type comes from the type;
@@ -479,13 +479,16 @@ Body: { category_id, title, target_value, unit, frequency_type, start_value? } p
 → 400 { error: 'Unknown category' } (not a type of my group, rejected, or someone else's pending one)
 → 400 { error: 'Unknown unit for this goal type' } · 400 start_value missing
 → 400 { error: 'Unknown season' } (not a season of my group) · 400 for dates that break the rules above
+→ 400 for a schedule that does not fit the goal (see [Schedules](#schedules))
 
 PUT /api/goals/:id
-Body: { title?, target_value?, unit?, frequency_type?, start_value?, category_id?, start_date?, end_date?, season_id? }
+Body: { title?, target_value?, unit?, frequency_type?, start_value?, category_id?, start_date?, end_date?, season_id?, schedule? }
 → Goal  (404 unless it is my goal)
   Either date alone is checked against the stored other one. season_id puts the goal on a season and copies its
   dates; null takes it off and keeps them; changing a date by hand takes it off too. A season and dates → 400.
   Entries logged before a date change keep counting.
+  schedule replaces the stored one (null = steady) and is checked against the goal as it will be (400 otherwise);
+  without it, a change of dates, target, frequency or type trims the stored one (see [Schedules](#schedules)).
   Changing category_id or unit moves the goal: the new pair must be APPROVED (400 otherwise), the goal takes the
   type's goal_type and becomes 'active'. This is "Move to a type" for a refused goal: send { category_id, unit, target_value }
   (+ start_value when the new type is a measurement type and the goal has none). Sending the same type and unit changes nothing.
@@ -506,7 +509,7 @@ Body: { goals: [{ from_goal_id: uuid, target_value: number > 0 }] }   (1 to 50 g
 → 400 { error: "A goal's type or unit is no longer approved" }   also for a goal that was not active, or archived
 → 409 { error: 'You already have a Reading goal this month' }   I already have a goal of that type this month
 ```
-A **one-month goal** runs from the 1st to the last day of one month and is on no season; only these are carried over and copied, and the copies have no season and no schedule.
+A **one-month goal** runs from the 1st to the last day of one month and is on no season; only these are carried over and copied, and the copies have no season. Their schedule keeps only the slider and the days of the week.
 
 Carry-over is the bulk version of copy-from-previous with a target per goal. It runs in one transaction (all or none) and starts with `SELECT … FROM users WHERE id = me FOR UPDATE`, so two quick taps run one after the other and the second is refused with 409 instead of creating duplicates; the check is "any one-month goal of that type this month" (a longer goal does not block; the goals of one request may share a type, they are only checked against what existed before it). The new goals are created `active` with no approval round-trip: the type and unit must already be `approved` (the same test as copy-from-previous), the unit is stored in the type's spelling and `goal_type` comes from the type. A measurement goal starts at last month's latest reading (`start_value`; the old start value when nothing was logged).
 
@@ -1025,6 +1028,34 @@ onTrack    = the phase counts down ? current <= expected : current >= expected
 
 A reading that moved the wrong way is no progress: a goal from 158 down to 150 reads 0% at 160 (it used to read 25%). Zero targets, a reading goal without a start value and a target equal to the start all give 0% and, for readings, no pace. `dayOfGoal` is clamped into the goal's dates, so a day before reads as the first day and a day after as the last.
 
+### Schedules
+
+`goals.schedule` (JSONB, null = steady) is how a goal's work is spread over its dates:
+
+```typescript
+{
+  front_load: number,                            // the slider, 0 (steady) to 1 (aggressive: most of the work early)
+  weekdays: number[] | null,                     // days to work on, 0 = Sunday; null = every day
+  month_amounts: Record<'YYYY-MM', number> | null,  // an amount per month; replaces the slider
+  days_off: { from: string; to: string }[],      // inclusive; up to 20
+  phases: { until: string; reading: number }[],  // turning points before the target; up to 3
+}
+```
+
+Each kind of goal takes only some of it:
+
+| Goal | `front_load` | `weekdays` | `month_amounts` | `days_off` | `phases` |
+|---|---|---|---|---|---|
+| total | yes | yes | yes | yes, the work moves to other days | no |
+| daily or weekly | no | yes | no | yes, those days are skipped | no |
+| latest reading | yes | no | no | yes, the plan holds still | yes |
+
+The rules are in `goalSchedule.ts`, kept byte for byte identical in `server/src/services/` and `client/src/utils/` so the workshop refuses what the API would (`services/scheduleRules.ts` adds the zod shape). Dates off lie inside the goal's dates, in order and not overlapping. Month amounts name only months the goal runs in, are not negative, add up to the target (within 0.01) and are 0 in a month with no working day. Turning points are in date order strictly inside the dates, each reading above zero and different from the one before it, and the last different from the target. At least one day is left to work on, in each part for a reading goal. All seven weekdays are stored as `null`, and a schedule that changes nothing as `null`.
+
+A schedule changes the plan like this: the slider slides each day's weight from `1 + front_load` to `1 - front_load` (within each part, for a reading goal); a rest day or a date off weighs 0; month amounts give each month its share, spread over that month's working days; turning points split a reading goal's path into parts.
+
+**When the goal changes** without a new schedule, only what no longer fits is dropped: dates off are clipped to the new dates, turning points outside them or no longer a change are removed, month amounts go altogether when the months or the target change, and anything the new kind does not take goes. A season that moves keeps the schedule, and `goalPlan.ts` skips what falls outside. Carry-over and copy-from-previous keep `front_load` and `weekdays` only.
+
 **One month of a longer goal** (`monthShare`, `monthProgress`): anything about a month counts only that month's share. A running total's share is what the plan puts in the month, and `done` what was logged in it; a reading goal's is the movement planned in the month against the movement made, starting from the last reading before the month. `percentage` is `null` when nothing was planned in the month, and such goals are left out of averages. A goal already complete has done its share of every month left.
 
 **How the client shows pace** (`client/src/utils/pace.ts`, unit-tested):
@@ -1032,7 +1063,9 @@ A reading that moved the wrong way is no progress: a goal from 158 down to 150 r
 - `paceTickPct`: where the dark "you should be here today" tick sits on each bar (`expected / monthly target`, or the expected share of the change for measurement goals).
 - `paceDeltaText`: "12 pages ahead of pace" / "0.4 lbs behind pace", in the same unit the card shows (`goalFigures`: the goal's own unit when its category's units (`goal.category.units`) convert to each other, otherwise the readable scaling such as minutes → hours).
 - `projectFinish`: the finish date at the average daily rate so far ("Finishes around Nov 28"), or the per-day amount still needed. `progressSeries` builds the goal detail chart line from the goal's entries.
-- `quickAmounts`: the preset chips in the log sheet (half, one and two days of pace; ± a small step for measurement goals).
+- `quickAmounts`: the preset chips in the log sheet (half, one and two days of pace, or of what a schedule plans for the day; ± a small step for measurement goals).
+- **Rest days** (`isResting`): a day the schedule leaves free has no pace status or delta and a neutral bar, the card and the Family page say "Rest day" with the next working day, and "On pace with X of Y" counts the goal as on pace. Logging stays open.
+- **Turning points** (`currentPart`): the card heads for the end of the part the day is in ("/ 150 lbs", "until Mar 31"), with the bar and tick measured within it; the goal page lists the parts and the chart marks each turning point.
 
 ## Streak Tracking
 
@@ -1103,7 +1136,7 @@ event hook (log, like, nudge...) ┴→ facts → composer(kind, facts) → Mess
 All of these are pure except `facts.ts` and `usualHour.ts`, which read the database. Amounts are in the goal's own unit: `progress_entries.value` is already stored in it (`logged_unit` and `logged_value` only remember what the member typed), so there is nothing to convert.
 
 - **`pace.ts`** (`PaceGoal` = the plan fields plus `day`, `current`, `expected`, `onTrack`; `buildPaceGoal`): `paceStatus`, `paceDeltaText`, `goalFigures`, `projectFinish` and `quickAmounts` are ports of `client/src/utils/pace.ts`, working over the goal's own dates and, for a reading goal, the current phase; `__tests__/pace.test.ts` carries over the client's test cases so the two cannot drift. The server-only helpers are `paceDelta` (ahead positive, in the goal's unit and direction), `neededToday` (the gap to pace rounded up, 0 when on pace), `requiredPerDay` (what is left over the working days left, today included) and `toMainUnit(value, unit, units)` (value times the unit's `to_base`, or `null` when the unit has no rate; unlike `convertUnit` it never passes a value through, which the group compare endpoint relies on to leave unrated goals out).
-- **`facts.ts`**: `goalFacts(userId, localDate)` returns a `GoalFacts` for each active, unarchived goal running on that day (`oneMonthOnly` keeps the one-month ones), with `percentage`, `paceDelta`, `neededToday`, `daysLeft`, `requiredPerDay` and `paceGapPct` (points of the whole target behind pace, comparable across goal types). `pickFocusGoal(facts)` returns the goal furthest behind relative to its target among goals with `neededToday > 0`, or `null` when everything is on pace; a daily goal with nothing logged yet today counts as needing today's target. `streakFacts(userId, date)` wraps `getUserStreak`. `loggedToday(userId, localDate, timeZone)` is true for any entry created on that date on the member's clock, or a close-out. `familyFinishes(groupId, localDate, excludeUserId)` lists the members whose goal crossed 100% with an entry on `localDate`; callers only ever say who finished.
+- **`facts.ts`**: `goalFacts(userId, localDate, { memberDay? })` returns a `GoalFacts` for each active, unarchived goal running on that day (`oneMonthOnly` keeps the one-month ones), with `percentage`, `paceDelta`, `neededToday`, `daysLeft`, `requiredPerDay` and `paceGapPct` (points of the whole target behind pace, comparable across goal types). `pickFocusGoal(facts)` returns the goal furthest behind relative to its target among goals with `neededToday > 0`, or `null` when everything is on pace; a daily goal with nothing logged yet today counts as needing today's target. A goal on a rest day (`restDay`, by `memberDay`, the member's own date) is never picked, so a member whose goals are all resting gets no pace check-in; streaks are unaffected. A scheduled goal's suggested amounts use what the plan asks of the day (`plannedToday`). `streakFacts(userId, date)` wraps `getUserStreak`. `loggedToday(userId, localDate, timeZone)` is true for any entry created on that date on the member's clock, or a close-out. `familyFinishes(groupId, localDate, excludeUserId)` lists the members whose goal crossed 100% with an entry on `localDate`; callers only ever say who finished.
 - **`usualHour.ts`**: `computeUsualLogHours(now)` takes each member's most common `created_at` hour over the last 28 days on their own clock (`users.timezone`, else `APP_TIMEZONE`), needs 5 entries, breaks ties toward the earlier hour, and writes `users.usual_log_hour` (NULL below 5 entries). `computeUsualLogHours` does everyone in one pass; the nightly trigger uses a per-member version of the same rule (`usualLogHourFor`).
 - **`composer.ts`**: `compose(kind, input)` returns `{ title, body, url, tag?, actions? }` and the trigger adds the dedupe key, category and channel. Numbers are whole when whole and one decimal otherwise, units agree with the number ("1 page", "12 pages"), and a goal is named by its category ("Reading"), else its title. A message names the month only for a one-month goal and the season for a goal on one ("behind for Ramadan 2027"); for other dates it names no period. The email kinds (`lapse_d7`, `lapse_d14`, `planning_email`, `weekly_recap`) are composed by the email templates, not here.
 
@@ -1111,7 +1144,7 @@ All of these are pure except `facts.ts` and `usualHour.ts`, which read the datab
 |---|---|---|
 | `pace_checkin` | `{ goal, localDate, localHour, snoozeHour? }`: actions "Log 12 pages" and "Remind me at 9" (no snooze from 8 PM); url `/?log=<goalId>&amount=<n>` | Reading: 12 pages keeps you on pace |
 | `streak_at_risk` | `{ streak, quick? }`: one log of anything keeps it | Your 14-day streak closes at midnight |
-| `milestone` | `{ goal, threshold: 50 \| 80 \| 100 }` | 80 of 100 miles. Running, nicely done |
+| `milestone` | `{ goal, threshold: 50 \| 80 \| 100 }` or `{ goal, turn, localDate }`; a daily or weekly goal is quoted by its whole target | 80 of 100 miles. Running, nicely done |
 | `finished_early` | `{ goal, localDate, stretchAmount? }`: offers a stretch goal | Running done with 9 days to spare |
 | `family_finishes` | `{ finishers, ownGoal? }`: who finished, never who has not | Layla and Adam finished today |
 | `lapse_d3` | `{ localDate, quick? }`: permission and the smallest log, no counts | Pick up where you left off |
@@ -1166,6 +1199,7 @@ Two planner triggers (`triggers/lapseJourney.ts`, `triggers/planningJourney.ts`,
    - 50 or 80: `milestone`, dedupe `milestone:<goalId>:<50|80>`.
    - 100 with days left in the goal: `finished_early` (offers a stretch goal), dedupe `finished_early:<goalId>`, instead of the 100 milestone. It is in the `planning` category.
    - 100 on the last day of the goal: `milestone`, dedupe `milestone:<goalId>:100`.
+   - A reading goal with turning points sends no 50 or 80. It sends a `milestone` as the reading reaches each turning point while its part is running ("Down to 150. Next: up to 160 by Jul 31."), dedupe `milestone:<goalId>:turn:<n>`.
 3. A correction (0 or negative) never sends. An entry dated in the future adds nothing to today's figure, so it never sends. Because the dedupe key is per goal, logging a threshold away and back sends nothing twice. `sentFor` is the member's local date.
 
 **Family finishes** (`triggers/familyFinishes.ts`): due in the 19:00 hour of the member's clock. It needs `groups.share_finishes_enabled`, then `familyFinishes(groupId, appToday(now), userId)` from `facts.ts`; nobody finished means no message. One push per member per day (`family_finishes:<local date>`, category `family`) naming only who finished, plus the member's own focus goal when one is behind. Never who has not.
@@ -1194,7 +1228,7 @@ A member chooses Push and/or Email per category in My notifications. Their choic
 | Message | Key |
 |---|---|
 | Once a day | `<kind>:<YYYY-MM-DD>`, e.g. `pace_checkin:2026-12-06` (old rows: `reminder_daily:…`, `nudge:…`) |
-| Milestone | `milestone:<goalId>:<50\|80\|100>` |
+| Milestone | `milestone:<goalId>:<50\|80\|100>`, `milestone:<goalId>:turn:<n>` |
 | Finished early | `finished_early:<goalId>` |
 | Family finishes | `family_finishes:<YYYY-MM-DD>` (the once-a-day pattern) |
 | Lapse journey step | `lapse:<first quiet day>:d3\|d7\|d14`, e.g. `lapse:2026-12-08:d3` (first quiet day = last active day + 1, so a new lapse after the next log gets new keys) |
@@ -1281,7 +1315,8 @@ Every screen works from a goal's `start_date`, `end_date` and `utils/goalPlan.ts
 - **Today.** A card adds "day 41 of 90" and the viewed month's share (`goal.month`). `upcoming` and `ended` are quiet lists under the goals (`components/dashboard/GoalLists.tsx`), and `?goal=<id>` opens a goal from any of the three.
 - **Logging** is offered only for a day inside the goal's dates and not in the future (`canLogOn`); the server's `outside_goal_dates` is shown as a sentence.
 - **Anything about a month** (Month so far, History, Family averages) uses `monthPercentage` and leaves out goals with nothing planned that month (`monthStats`).
-- **Goal detail** runs over the goal's dates. `PaceChart` draws `planCurve` (a straight line for a steady one-month goal) with at most about 180 points a line, so a five-year goal stays light; `MonthByMonth` shows done against planned per month.
+- **Goal detail** runs over the goal's dates. `PaceChart` draws `planCurve` (a straight line for a steady one-month goal) with at most about 180 points a line, so a five-year goal stays light; `MonthByMonth` shows done against planned per month and links its owner to the schedule.
+- **The workshop's Schedule step** (`components/goals/workshop/schedule/`) sits between "how much" and the review; a one-month goal reaches it from "Set a schedule first". The slider with its curve, and under Advanced whatever the goal's kind takes.
 
 ### Time zones
 

@@ -9,9 +9,9 @@
  * Amounts are in the goal's own unit (progress_entries.value is stored in it; `logged_value` keeps
  * what the member typed). Everything here is pure: no database, no clock.
  */
-import { dayOfGoal, goalLength, isMonthGoal, isRestDay, paceOf, phaseOn, planTotal } from '../goalPlan';
+import { dayOfGoal, goalLength, isMonthGoal, nextWorkDay, paceOf, phaseOn, plannedOn, planTotal, workDaysBetween } from '../goalPlan';
 import type { PlanGoal } from '../goalPlan';
-import { addDays, daysBetween } from '../appClock';
+import { addDays } from '../appClock';
 import type { CategoryUnit } from '../../types';
 
 export type PaceStatus = 'on' | 'close' | 'behind';
@@ -238,6 +238,8 @@ export function roundUpAmount(x: number): number {
 export function neededToday(goal: PaceGoal): number {
   const delta = paceDelta(goal);
   if (delta === null || delta >= 0) return 0;
+  // A reading this close is shown as right on pace
+  if (goal.goal_type === 'measurement' && round1(-delta) === 0) return 0;
   return roundUpAmount(-delta);
 }
 
@@ -315,11 +317,7 @@ export function requiredPerDay(goal: PaceGoal): number {
   const { remaining, until } = remainingPlan(goal);
   if (remaining <= 0) return 0;
   const from = goal.day > goal.start_date ? goal.day : goal.start_date;
-  let days = 0;
-  for (let i = 0; i <= daysBetween(from, until); i++) {
-    if (!goal.schedule || !isRestDay(goal, addDays(from, i))) days++;
-  }
-  return remaining / Math.max(days, 1);
+  return remaining / Math.max(workDaysBetween(goal, from, until), 1);
 }
 
 /** Rounds an amount to something people would type: steps of 5 from 10, whole numbers from 1, quarters below. */
@@ -327,6 +325,17 @@ export function niceAmount(x: number): number {
   if (x >= 10) return Math.round(x / 5) * 5;
   if (x >= 1) return Math.round(x);
   return Math.max(0.25, Math.round(x * 4) / 4);
+}
+
+/**
+ * What a scheduled goal plans for one day: the goal's day, or the next one worked on when that is a
+ * rest day.
+ */
+function scheduledAmount(goal: PaceGoal): number {
+  const today = plannedOn(goal, goal.day);
+  if (today > 0) return today;
+  const next = nextWorkDay(goal, goal.day);
+  return next ? plannedOn(goal, next) : 0;
 }
 
 /**
@@ -342,12 +351,13 @@ export function quickAmounts(goal: PaceGoal): number[] {
     return [-step, step];
   }
 
-  const perDay =
+  const steady =
     goal.frequency_type === 'daily'
       ? goal.target_value
       : goal.frequency_type === 'weekly'
         ? goal.target_value / 7
         : goal.target_value / goalLength(goal);
+  const perDay = goal.schedule ? scheduledAmount(goal) : steady;
   if (perDay <= 0) return [];
   if (perDay < 1 && Number.isInteger(goal.target_value)) return [1, 2, 3];
 

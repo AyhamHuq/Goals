@@ -6,7 +6,7 @@ import { usePeriodContext } from '../../context/PeriodContext';
 import { useUserContext } from '../../context/UserContext';
 import { GoalWithProgress, UserGoalSummary } from '../../types';
 import { formatPercentage, getMonthlyLabel } from '../../utils/frequency';
-import { PACE_LABEL, paceColor, paceStatus } from '../../utils/pace';
+import { PACE_LABEL, currentPart, isResting, paceColor, paceStatus, partPct } from '../../utils/pace';
 import { monthStats } from '../../utils/goalMonth';
 import { CARD_SX, COLORS, FONTS } from '../../theme/tokens';
 import BottomSheet from '../shared/BottomSheet';
@@ -25,9 +25,16 @@ interface OpenGoal {
 
 const goalTitle = (goal: GoalWithProgress) => goal.title || getMonthlyLabel(goal);
 
+/** The bar of a goal: how far through the part it is in, for one that changes direction. */
+function barPct(goal: GoalWithProgress, day: string): number {
+  const part = currentPart(goal, day);
+  return part ? partPct(part, goal.current_value) : goal.percentage;
+}
+
 /** One goal as a labelled bar; opens the goal. */
 function GoalRow({ goal, day, onOpen }: { goal: GoalWithProgress; day: string; onOpen: () => void }) {
   const status = paceStatus(goal, day);
+  const resting = isResting(goal, day);
   const color = paceColor(goal, day);
   return (
     <ButtonBase
@@ -49,11 +56,11 @@ function GoalRow({ goal, day, onOpen }: { goal: GoalWithProgress; day: string; o
         <Box component="span" sx={{ fontWeight: 500, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {goalTitle(goal)}
         </Box>
-        <Box component="span" sx={{ fontWeight: 600, color, flexShrink: 0 }}>
-          {status ? PACE_LABEL[status] : formatPercentage(goal.percentage)}
+        <Box component="span" sx={{ fontWeight: 600, color: resting ? COLORS.muted : color, flexShrink: 0 }}>
+          {resting ? 'Rest day' : status ? PACE_LABEL[status] : formatPercentage(goal.percentage)}
         </Box>
       </Box>
-      <PaceBar pct={goal.percentage} color={color} height={6} />
+      <PaceBar pct={barPct(goal, day)} color={color} height={6} />
     </ButtonBase>
   );
 }
@@ -91,7 +98,7 @@ function PeopleList({
           const isMe = user.id === currentUserId;
           const name = isMe ? `${user.display_name} (you)` : user.display_name;
           const status = personStatus(goals, isToday);
-          const onCount = goals.filter((g) => paceStatus(g, day) === 'on').length;
+          const onCount = goals.filter((g) => isResting(g, day) || paceStatus(g, day) === 'on').length;
           const open = expanded === user.id;
           return (
             <Box component="li" key={user.id}>
@@ -111,7 +118,7 @@ function PeopleList({
                     <Box component="span" role="img" aria-label={`${user.display_name}: ${onCount} of ${goals.length} goals on pace`} sx={{ display: 'flex', gap: 0.5 }}>
                       {goals.map((g) => (
                         <Box component="span" key={g.id} sx={{ flex: 1 }}>
-                          <PaceBar pct={g.percentage} color={paceColor(g, day)} height={6} />
+                          <PaceBar pct={barPct(g, day)} color={paceColor(g, day)} height={6} />
                         </Box>
                       ))}
                     </Box>

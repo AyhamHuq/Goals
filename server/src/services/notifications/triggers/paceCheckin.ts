@@ -36,7 +36,7 @@ async function backedOffToday(user: PlannerUser): Promise<boolean> {
  * The daily pace check-in: one push at the member's check-in hour naming the goal that most needs
  * attention and the amount that puts it back on pace. Not sent when they already logged today (their
  * clock), when they have gone quiet long enough for the lapse journey to take over, when no goal
- * needs anything today, or on the off days of the back-off.
+ * needs anything today or all of them are resting, or on the off days of the back-off.
  */
 export const paceCheckin: Trigger = {
   name: 'pace_checkin',
@@ -54,7 +54,7 @@ export const paceCheckin: Trigger = {
     if (quiet !== null && quiet >= LAPSE_AFTER_DAYS) return [];
 
     // A member with no goals has no focus goal, so nothing is sent
-    const focus = pickFocusGoal(await goalFacts(user.id, today));
+    const focus = pickFocusGoal(await goalFacts(user.id, today, { memberDay: user.localDate }));
     if (!focus) return [];
 
     if (await backedOffToday(user)) return [];

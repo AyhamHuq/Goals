@@ -72,8 +72,8 @@ describe('pace over the goal dates', () => {
     expect(paceStatus({ ...cutThenBulk, on_track: false }, '2027-02-10')).toBe('behind');
     // Rising in May: the same numbers are a pound ahead
     expect(paceDeltaText(cutThenBulk, '2027-05-10')).toBe('1 lbs ahead of pace');
-    // 3 of the 18 lbs of the path are done
-    expect(paceTickPct(cutThenBulk, '2027-02-10')).toBeCloseTo((3 / 18) * 100, 1);
+    // 3 of the 8 lbs of the part it is in, which is what the card's bar shows
+    expect(paceTickPct(cutThenBulk, '2027-02-10')).toBeCloseTo((3 / 8) * 100, 1);
   });
 
   it('projects to the goal end, not the month end', () => {

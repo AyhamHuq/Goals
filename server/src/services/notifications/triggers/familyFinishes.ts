@@ -30,7 +30,7 @@ export const familyFinishes: Trigger = {
     const finishers = await finishersOn(user.groupId, today, user.id);
     if (finishers.length === 0) return [];
 
-    const ownGoal = pickFocusGoal(await goalFacts(user.id, today));
+    const ownGoal = pickFocusGoal(await goalFacts(user.id, today, { memberDay: user.localDate }));
     const message: Message = {
       kind: 'family_finishes',
       channel: 'push',

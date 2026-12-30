@@ -239,6 +239,20 @@ describe('neededToday', () => {
   });
 });
 
+describe('a scheduled goal', () => {
+  // Mondays only: Nov 2, 9, 16, 23 and 30 of 2026
+  const mondays = { front_load: 0, weekdays: [1], month_amounts: null, days_off: [], phases: [] };
+
+  it('offers quick amounts from the planned amount of the day, the next working one on a rest day', () => {
+    expect(quickAmounts(makeGoal({ schedule: mondays, day: '2026-11-16' }))).toEqual([30, 60, 120]);
+    expect(quickAmounts(makeGoal({ schedule: mondays, day: '2026-11-17' }))).toEqual([30, 60, 120]);
+  });
+
+  it('spreads what is left over the working days left', () => {
+    expect(requiredPerDay(makeGoal({ schedule: mondays, current: 100, day: '2026-11-17' }))).toBe(100);
+  });
+});
+
 describe('requiredPerDay', () => {
   it('spreads what is left over the days left, today included', () => {
     // 118 left, Nov 17 to Nov 30 is 14 days

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Box, Button, CircularProgress, Dialog, IconButton, Typography } from '@mui/material';
+import { Box, Button, ButtonBase, CircularProgress, Dialog, IconButton, Typography } from '@mui/material';
 import { format, parseISO } from 'date-fns';
 import { COLORS, FONTS, WAITING } from '../../theme/tokens';
 import { useIsDesktop } from '../shell/shell';
@@ -8,6 +8,8 @@ import GoalDetailsFields from './GoalDetailsFields';
 import ProposeTypeForm from './ProposeTypeForm';
 import { amountSummary, datesLabel, dayLabel } from './workshop/draft';
 import ReviewStep from './workshop/ReviewStep';
+import ScheduleStep from './workshop/schedule/ScheduleStep';
+import { scheduleWords } from './workshop/schedule/describe';
 import StepHeading from './workshop/StepHeading';
 import { ProgressBar, StepRail } from './workshop/StepProgress';
 import TypeGrid from './workshop/TypeGrid';
@@ -48,15 +50,21 @@ function Notes({ workshop }: { workshop: Workshop }) {
   );
 }
 
+/** "600 pages, January 1 to March 31", with the years when the goal crosses one. */
+function scheduleSubtitle(workshop: Workshop): string {
+  const { type, draft, unit, range } = workshop;
+  const day = range.start.slice(0, 4) === range.end.slice(0, 4) ? 'MMMM d' : 'MMMM d, yyyy';
+  const dates = `${format(parseISO(range.start), day)} to ${format(parseISO(range.end), day)}`;
+  return `${type && amountSummary(type, draft.details, unit)}, ${dates}`;
+}
+
 function StepBody({
   workshop,
   periodKey,
-  goal,
   desktop,
 }: {
   workshop: Workshop;
   periodKey: string;
-  goal: WorkshopProps['goal'];
   desktop: boolean;
 }) {
   const { view, type, draft, range, isEdit, headingRef, seasonName } = workshop;
@@ -104,6 +112,28 @@ function StepBody({
       </>
     );
   }
+  if (view === 'schedule' && workshop.plan) {
+    return (
+      <>
+        <StepHeading
+          ref={headingRef}
+          title="How do you want to get there?"
+          subtitle={desktop ? undefined : scheduleSubtitle(workshop)}
+          desktop={desktop}
+        />
+        <ScheduleStep
+          goal={workshop.plan}
+          draft={draft.schedule}
+          unit={workshop.unit}
+          toBase={workshop.toBase}
+          average={workshop.average}
+          error={workshop.scheduleError}
+          desktop={desktop}
+          onChange={workshop.patchSchedule}
+        />
+      </>
+    );
+  }
   if (view === 'review') {
     return (
       <>
@@ -119,12 +149,13 @@ function StepBody({
           unit={workshop.unit}
           range={range}
           seasonName={seasonName}
-          schedule={goal?.schedule ?? null}
+          plan={workshop.plan}
           note={workshop.outsideNote}
           approvalText={workshop.approvalText}
           onTitle={(title) => workshop.patchDetails({ title })}
           onChangeWhat={() => workshop.goTo('what')}
           onChangeAmount={() => workshop.goTo('amount')}
+          onChangeSchedule={() => workshop.goTo('schedule')}
         />
       </>
     );
@@ -175,7 +206,7 @@ export default function GoalFormDialog(props: WorkshopProps) {
   const { open, onClose, goal, periodKey } = props;
   const isDesktop = useIsDesktop();
   const workshop = useWorkshop(props);
-  const { view, type, draft, range, submitting, primary, backCloses, back } = workshop;
+  const { view, type, draft, range, plan, submitting, primary, secondary, backCloses, back } = workshop;
   const title = goal ? 'Edit goal' : 'New goal';
   const step = view === 'propose' ? 'what' : view;
 
@@ -196,7 +227,16 @@ export default function GoalFormDialog(props: WorkshopProps) {
       {primary.label}
     </Button>
   );
-  const body = <StepBody workshop={workshop} periodKey={periodKey} goal={goal} desktop={isDesktop} />;
+  const link = secondary && (
+    <ButtonBase
+      onClick={secondary.onClick}
+      disabled={submitting}
+      sx={{ minHeight: 44, px: 2, borderRadius: '22px', fontSize: 14, fontWeight: 600, fontFamily: FONTS.body, '&.Mui-focusVisible': { outline: `2px solid ${COLORS.ink}` } }}
+    >
+      {secondary.label}
+    </ButtonBase>
+  );
+  const body = <StepBody workshop={workshop} periodKey={periodKey} desktop={isDesktop} />;
 
   // ── Phone: a full-screen flow ──────────────────────────────────────────────
   if (!isDesktop) {
@@ -259,6 +299,7 @@ export default function GoalFormDialog(props: WorkshopProps) {
           <Box sx={{ flexShrink: 0, px: 2.5, pt: 1, pb: 'calc(28px + env(safe-area-inset-bottom, 0px))' }}>
             <Box sx={{ maxWidth: 520, mx: 'auto' }}>
               {cta}
+              {link && <Box sx={{ display: 'flex', justifyContent: 'center', mt: 0.5, mb: -1.5 }}>{link}</Box>}
               {errorAlert}
             </Box>
           </Box>
@@ -317,13 +358,15 @@ export default function GoalFormDialog(props: WorkshopProps) {
           summaries={{
             what: [type?.name ?? null],
             amount: [amount, amount && range.end ? datesLabel(range.start, range.end) : null],
+            schedule: [workshop.reached > 1 && plan ? scheduleWords(plan, workshop.unit).name : null],
           }}
         />
         <Box
           data-testid="new-goal-body"
           sx={{ flex: 1, minWidth: 0, minHeight: 0, overflowY: 'auto', p: 3, boxSizing: 'border-box' }}
         >
-          <Box sx={{ maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 2.25 }}>
+          {/* The schedule sits its curve and Advanced side by side */}
+          <Box sx={{ maxWidth: view === 'schedule' ? 'none' : 560, display: 'flex', flexDirection: 'column', gap: 2.25 }}>
             {body}
             {errorAlert}
           </Box>
@@ -342,6 +385,7 @@ export default function GoalFormDialog(props: WorkshopProps) {
           flexWrap: 'wrap',
         }}
       >
+        {link}
         <Button variant="outlined" size="large" onClick={back} disabled={submitting}>
           {backCloses ? 'Cancel' : 'Back'}
         </Button>

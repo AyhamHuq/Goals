@@ -193,6 +193,17 @@ export function isRestDay(goal: PlanGoal, day: string): boolean {
   return !workDays(goal, dayNumber(goal.start_date), dayNumber(goal.end_date))[i];
 }
 
+/** How many days from `from` to `to`, both included, are worked on. Days outside the goal are not counted. */
+export function workDaysBetween(goal: PlanGoal, from: string, to: string): number {
+  const first = dayNumber(goal.start_date);
+  const work = workDays(goal, first, dayNumber(goal.end_date));
+  let count = 0;
+  for (let i = Math.max(dayNumber(from) - first, 0); i <= Math.min(dayNumber(to) - first, work.length - 1); i++) {
+    if (work[i]) count++;
+  }
+  return count;
+}
+
 /** The first working day after `day`, or null when none is left. */
 export function nextWorkDay(goal: PlanGoal, day: string): string | null {
   const first = dayNumber(goal.start_date);

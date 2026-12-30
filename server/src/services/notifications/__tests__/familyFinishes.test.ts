@@ -128,7 +128,7 @@ describe('familyFinishes trigger', () => {
       mockGoalFacts.mockResolvedValue([reading()]);
       const [msg] = await familyFinishes.build(userAt(NY_EVENING, 'America/New_York'), NY_EVENING);
       expect(msg.body).toBe("Your Reading goal is up next, whenever you're ready.");
-      expect(mockGoalFacts).toHaveBeenCalledWith('u1', '2026-12-06');
+      expect(mockGoalFacts).toHaveBeenCalledWith('u1', '2026-12-06', { memberDay: '2026-12-06' });
     });
 
     it('keeps the body about the family day when the member has nothing behind', async () => {

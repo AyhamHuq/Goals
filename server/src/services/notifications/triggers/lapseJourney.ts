@@ -54,7 +54,7 @@ export const lapseJourney: Trigger = {
     if (!step) return [];
 
     const dedupeKey = `lapse:${addDays(lastActive, 1)}:${step}`;
-    const goals = await goalFacts(user.id, today);
+    const goals = await goalFacts(user.id, today, { memberDay: user.localDate });
     const quick = smallStepFor(goals, pickFocusGoal(goals));
 
     if (step === 'd3') {

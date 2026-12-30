@@ -106,7 +106,7 @@ describe('POST /api/goals/carry-over', () => {
     const insert = mockQuery.mock.calls.find((c) => INSERT_SQL.test(c[0]))!;
     expect(insert[0]).not.toMatch(/status/); // active by default: no approval round-trip
     expect(insert[1]).toEqual([
-      ME_ID, CAT_READING, '2026-12', 'Read pages', 330, 'Pages', 'total', 'accumulation', null,
+      ME_ID, CAT_READING, '2026-12', 'Read pages', 330, 'Pages', 'total', 'accumulation', null, null,
     ]);
   });
 

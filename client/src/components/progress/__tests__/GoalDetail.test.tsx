@@ -38,7 +38,8 @@ vi.mock('../../../context/UserContext', () => ({
 }));
 vi.mock('../../Toast', () => ({ useToast: () => ({ showToast: vi.fn() }) }));
 vi.mock('../../goals/GoalFormDialog', () => ({
-  default: ({ open }: { open: boolean }) => (open ? <div data-testid="goal-form" /> : null),
+  default: ({ open, startAtSchedule }: { open: boolean; startAtSchedule?: boolean }) =>
+    open ? <div data-testid="goal-form">{startAtSchedule ? 'schedule' : 'review'}</div> : null,
 }));
 vi.mock('../ProgressLogDialog', () => ({
   default: ({ open }: { open: boolean }) => (open ? <div data-testid="log-sheet" /> : null),
@@ -303,4 +304,73 @@ describe('GoalDetail for a longer goal', () => {
     expect(points.length).toBeLessThanOrEqual(182);
     expect(screen.getAllByTestId('month-line').length).toBeLessThanOrEqual(12);
   });
+});
+
+describe('GoalDetail with a schedule', () => {
+  const long = { start_date: '2027-01-01', end_date: '2027-03-31', period_key: '2027-01', target_value: 600 };
+  const phased = makeGoal({
+    start_date: '2027-01-01',
+    end_date: '2027-07-31',
+    period_key: '2027-01',
+    goal_type: 'measurement',
+    unit: 'lbs',
+    start_value: 158,
+    target_value: 160,
+    current_value: 153.6,
+    expected_value: 154,
+    percentage: 24,
+    on_track: true,
+    schedule: { front_load: 0, weekdays: null, month_amounts: null, days_off: [], phases: [{ until: '2027-03-31', reading: 150 }] },
+  });
+
+  it('opens the schedule from the month by month card', async () => {
+    renderDetail({ goal: makeGoal(long), selectedDay: '2027-02-10' });
+    await userEvent.click(screen.getByRole('button', { name: 'Schedule' }));
+    expect(screen.getByTestId('goal-form')).toHaveTextContent('schedule');
+  });
+
+  it('offers no schedule on someone else\'s goal', () => {
+    renderDetail({ goal: makeGoal(long), selectedDay: '2027-02-10', readOnly: true, variant: 'sheet' });
+    expect(screen.queryByRole('button', { name: 'Schedule' })).not.toBeInTheDocument();
+  });
+
+  it('follows a goal that changes direction part by part', () => {
+    renderDetail({ goal: phased, selectedDay: '2027-02-14' });
+    expect(screen.getByText('Lower is better until Mar 31')).toBeInTheDocument();
+    expect(screen.getByText('0.6 lbs a week')).toBeInTheDocument();
+    expect(screen.getAllByTestId('turning-point')).toHaveLength(1);
+    const parts = within(screen.getByRole('list', { name: 'Parts of this goal' })).getAllByRole('listitem');
+    expect(parts[0]).toHaveTextContent('Down to 150 by Mar 313.6 lbs to go');
+    expect(parts[0]).toHaveAttribute('aria-current', 'step');
+    expect(parts[1]).toHaveTextContent('Up to 160 by Jul 31Starts April 1');
+    expect(screen.queryByText('Month by month')).not.toBeInTheDocument();
+  });
+
+  it('says it is a rest day instead of ahead or behind', () => {
+    // Mondays only; 2027-02-10 is a Wednesday
+    const goal = makeGoal({ ...long, on_track: false, schedule: { front_load: 0, weekdays: [1], month_amounts: null, days_off: [], phases: [] } });
+    renderDetail({ goal, selectedDay: '2027-02-10' });
+    expect(screen.getByText('Rest day')).toBeInTheDocument();
+    expect(screen.queryByText(/behind/)).not.toBeInTheDocument();
+  });
+});
+
+it('keeps the turning point on the line of a long plan, and reads the scale in short numbers', () => {
+  const goal = makeGoal({
+    start_date: '2026-11-16',
+    end_date: '2027-07-31',
+    goal_type: 'measurement',
+    unit: 'lbs',
+    start_value: 158,
+    target_value: 160,
+    current_value: 154.6,
+    expected_value: 155,
+    percentage: 19,
+    schedule: { front_load: 0, weekdays: null, month_amounts: null, days_off: [], phases: [{ until: '2027-03-31', reading: 150 }] },
+  });
+  const { container } = renderDetail({ goal, selectedDay: '2026-12-29' });
+  const mark = screen.getByTestId('turning-point');
+  const at = `${Number(mark.getAttribute('cx')).toFixed(1)},${Number(mark.getAttribute('cy')).toFixed(1)}`;
+  expect(screen.getByTestId('plan-line').getAttribute('points')).toContain(at);
+  expect([...container.querySelectorAll('svg text')].map((t) => t.textContent)).toEqual(['150', '155', '160']);
 });

@@ -2,13 +2,13 @@ import React from 'react';
 import { Box, ButtonBase, Typography } from '@mui/material';
 import { format, parseISO } from 'date-fns';
 import { CARD_SX, COLORS, FONTS } from '../../../theme/tokens';
-import { GoalSchedule, PlanGoal, goalLength, plannedBy } from '../../../utils/goalPlan';
+import { PlanGoal, goalLength, plannedBy } from '../../../utils/goalPlan';
 import { unitFor } from '../../../utils/units';
-import { parsePositive } from '../../../utils/unitRates';
 import { ApprovalNotice } from '../GoalDetailsFields';
 import { Field, TextInput } from '../fields';
 import type { DetailsState, SelectedType } from '../goalFormState';
 import { amountSummary, datesLabel, monthsIn } from './draft';
+import { reviewDetail, scheduleWords } from './schedule/describe';
 
 const MAX_CHECKPOINTS = 6;
 
@@ -81,42 +81,31 @@ export default function ReviewStep({
   unit,
   range,
   seasonName,
-  schedule,
+  plan,
   note,
   approvalText,
   onTitle,
   onChangeWhat,
   onChangeAmount,
+  onChangeSchedule,
 }: {
   type: SelectedType;
   details: DetailsState;
   unit: string;
   range: { start: string; end: string };
   seasonName: string | null;
-  schedule: GoalSchedule | null;
+  /** The goal with its schedule; null until the amounts are filled in */
+  plan: PlanGoal | null;
   /** About entries left outside changed dates */
   note: string | null;
   approvalText: string | null;
   onTitle: (title: string) => void;
   onChangeWhat: () => void;
   onChangeAmount: () => void;
+  onChangeSchedule: () => void;
 }) {
-  const target = parsePositive(details.target);
-  const measurement = type.goal_type === 'measurement';
-  const start = parsePositive(details.start);
+  const words = plan ? scheduleWords(plan, unit) : null;
   const days = goalLength({ start_date: range.start, end_date: range.end });
-  const plan: PlanGoal | null =
-    target === null || (measurement && start === null)
-      ? null
-      : {
-          start_date: range.start,
-          end_date: range.end,
-          frequency_type: measurement ? 'total' : details.frequency,
-          goal_type: type.goal_type,
-          target_value: target,
-          start_value: measurement ? start : null,
-          schedule,
-        };
   const points = checkpoints(range.start, range.end);
   const twoYears = range.start.slice(0, 4) !== range.end.slice(0, 4);
 
@@ -143,6 +132,9 @@ export default function ReviewStep({
           detail={[seasonName, days === 1 ? '1 day' : `${days} days`].filter(Boolean).join(' · ')}
           onClick={onChangeAmount}
         />
+        {plan && words && (
+          <Row label="Schedule" value={words.name} detail={reviewDetail(plan, unit)} onClick={onChangeSchedule} />
+        )}
       </Box>
 
       {plan && points.length > 1 && (

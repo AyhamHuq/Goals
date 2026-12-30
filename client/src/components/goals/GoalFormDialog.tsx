@@ -59,7 +59,7 @@ function StepBody({
   goal: WorkshopProps['goal'];
   desktop: boolean;
 }) {
-  const { view, type, draft, range, isEdit, headingRef } = workshop;
+  const { view, type, draft, range, isEdit, headingRef, seasonName } = workshop;
 
   if (view === 'propose') {
     return (
@@ -118,6 +118,7 @@ function StepBody({
           details={draft.details}
           unit={workshop.unit}
           range={range}
+          seasonName={seasonName}
           schedule={goal?.schedule ?? null}
           note={workshop.outsideNote}
           approvalText={workshop.approvalText}
@@ -146,11 +147,18 @@ function StepBody({
             draft={draft}
             periodKey={periodKey}
             today={workshop.today}
+            seasons={workshop.seasons}
             onChange={workshop.patchWhen}
             error={workshop.errors.dates}
           />
         }
-        totalLabel={month ? `Target for ${format(parseISO(range.start), 'MMMM')}` : `Target by ${endLabel}`}
+        totalLabel={
+          month
+            ? `Target for ${format(parseISO(range.start), 'MMMM')}`
+            : seasonName
+              ? `Target for ${seasonName}`
+              : `Target by ${endLabel}`
+        }
         endLabel={endLabel}
         notes={<Notes workshop={workshop} />}
         showName={month}

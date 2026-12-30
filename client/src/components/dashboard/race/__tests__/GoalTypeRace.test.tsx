@@ -6,6 +6,8 @@ import { vi, describe, it, expect, beforeEach } from 'vitest';
 import type { CategoryUnit, GoalWithProgress, GroupCompareResponse, UserGoalSummary } from '../../../../types';
 
 const getGroupCompare = vi.fn();
+const getSeasons = vi.fn();
+vi.mock('../../../../api/seasons', () => ({ getSeasons: () => getSeasons() }));
 const period = { periodKey: '2026-12', selectedDay: '2026-12-10', isToday: true };
 
 vi.mock('../../../../api/dashboard', () => ({
@@ -67,6 +69,7 @@ function quranResponse(overrides: Partial<GroupCompareResponse> = {}): GroupComp
   return {
     category: { id: 'quran', name: 'Quran', units: quranUnits },
     period_key: '2026-12',
+    season: null,
     start_date: '2026-12-01',
     end_date: '2026-12-10',
     days: 10,
@@ -81,11 +84,11 @@ function quranResponse(overrides: Partial<GroupCompareResponse> = {}): GroupComp
   };
 }
 
-function renderRace(props: { users?: UserGoalSummary[] } = {}) {
+function renderRace(props: { users?: UserGoalSummary[]; onSeason?: (eyebrow: string | null) => void } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const ui = (u: UserGoalSummary[]) => (
     <QueryClientProvider client={queryClient}>
-      <GoalTypeRace users={u} currentUserId="me" />
+      <GoalTypeRace users={u} currentUserId="me" onSeason={props.onSeason} />
     </QueryClientProvider>
   );
   const result = render(ui(props.users ?? users));
@@ -98,6 +101,8 @@ const unitButton = () => screen.getByRole('button', { name: /^Show in/ });
 beforeEach(() => {
   getGroupCompare.mockReset();
   getGroupCompare.mockResolvedValue(quranResponse());
+  getSeasons.mockReset();
+  getSeasons.mockResolvedValue([]);
   Object.assign(period, { periodKey: '2026-12', selectedDay: '2026-12-10', isToday: true });
 });
 
@@ -378,5 +383,72 @@ describe('GoalTypeRace', () => {
       rerenderWith(users.map((u) => ({ ...u, goals: u.goals.filter((g) => g.category?.id !== 'fit') })));
       await waitFor(() => expect(typeButton()).toHaveTextContent('Quran'));
     });
+  });
+});
+
+describe('GoalTypeRace over a season', () => {
+  const ramadan = { id: 'r', name: 'Ramadan 2027', start_date: '2027-02-08', end_date: '2027-03-08', goal_count: 0, people: [] };
+  const summer = { ...ramadan, id: 's', name: 'Summer break', start_date: '2027-06-20', end_date: '2027-08-31' };
+  const response = () =>
+    quranResponse({
+      period_key: null,
+      season: { id: 'r', name: 'Ramadan 2027' },
+      start_date: '2027-02-08',
+      end_date: '2027-02-17',
+    });
+  const overButton = () => screen.findByRole('button', { name: /^Over/ });
+
+  beforeEach(() => {
+    Object.assign(period, { periodKey: '2027-02', selectedDay: '2027-02-17', isToday: true });
+    getSeasons.mockResolvedValue([ramadan, summer]);
+    getGroupCompare.mockResolvedValue(response());
+  });
+
+  it('opens on the season that is running, and says what it counts', async () => {
+    const onSeason = vi.fn();
+    renderRace({ onSeason });
+
+    expect(await screen.findByText('Counts every Quran log since Feb 8, whichever goal it was for.', { exact: false })).toBeInTheDocument();
+    expect(screen.getByText('Pages since Feb 8, running total')).toBeInTheDocument();
+    expect(await overButton()).toHaveTextContent('Ramadan');
+    expect(getGroupCompare).toHaveBeenCalledWith('quran', { seasonId: 'r' }, '2027-02-17');
+    expect(getGroupCompare).toHaveBeenCalledTimes(1);
+    expect(onSeason).toHaveBeenLastCalledWith('Ramadan · day 10 of 29');
+  });
+
+  it('offers the month and the seasons that have started, and switches to the month', async () => {
+    renderRace();
+    await userEvent.click(await overButton());
+    const sheet = screen.getByRole('dialog', { name: 'Over' });
+    expect(within(sheet).getByRole('button', { name: /Ramadan 2027/ })).toBeInTheDocument();
+    expect(within(sheet).queryByRole('button', { name: /Summer break/ })).not.toBeInTheDocument();
+    getGroupCompare.mockResolvedValue(quranResponse());
+
+    await userEvent.click(within(sheet).getByRole('button', { name: /^February/ }));
+
+    await waitFor(() => expect(getGroupCompare).toHaveBeenCalledWith('quran', '2027-02', '2027-02-17'));
+    expect(await screen.findByText('Pages this month, running total')).toBeInTheDocument();
+  });
+
+  it('shows the month once a season is over, with the past one still to pick', async () => {
+    Object.assign(period, { periodKey: '2027-04', selectedDay: '2027-04-02' });
+    getGroupCompare.mockResolvedValue(quranResponse());
+    renderRace();
+    expect(await overButton()).toHaveTextContent('April');
+    expect(getGroupCompare).toHaveBeenCalledWith('quran', '2027-04', '2027-04-02');
+
+    getGroupCompare.mockResolvedValue({ ...response(), end_date: '2027-03-08' });
+    await userEvent.click(await overButton());
+    await userEvent.click(screen.getByRole('button', { name: /Ramadan 2027/ }));
+
+    await waitFor(() => expect(getGroupCompare).toHaveBeenCalledWith('quran', { seasonId: 'r' }, '2027-04-02'));
+  });
+
+  it('has no Over button before any season has started', async () => {
+    Object.assign(period, { periodKey: '2027-01', selectedDay: '2027-01-05' });
+    getGroupCompare.mockResolvedValue(quranResponse());
+    renderRace();
+    await screen.findByText('Pages this month, running total');
+    expect(screen.queryByRole('button', { name: /^Over/ })).not.toBeInTheDocument();
   });
 });

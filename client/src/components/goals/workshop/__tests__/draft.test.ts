@@ -117,6 +117,26 @@ describe('newDraft for a goal', () => {
   });
 });
 
+describe('leaving a season', () => {
+  const onSeason = () => goal({ season_id: 's1', start_date: '2027-02-08', end_date: '2027-03-08' });
+  const payload = (when: Partial<ReturnType<typeof newDraft>['when']>) => {
+    const editing = onSeason();
+    const draft = newDraft('2027-02-10', editing);
+    return draftToPayload({ ...draft, when: { ...draft.when, ...when } }, { ...context, editing });
+  };
+
+  it('says so when the goal keeps the dates as its own', () => {
+    const data = payload({ kind: 'own' });
+    expect(data).toMatchObject({ season_id: null });
+    expect(data).not.toHaveProperty('start_date');
+  });
+
+  it('sends new dates with it, and nothing while it stays', () => {
+    expect(payload({ kind: 'own', end: '2027-03-20' })).toMatchObject({ season_id: null, start_date: '2027-02-08', end_date: '2027-03-20' });
+    expect(payload({ kind: 'season' })).not.toHaveProperty('season_id');
+  });
+});
+
 describe('monthsIn', () => {
   it('lists the months a range touches, across a year', () => {
     expect(monthsIn('2026-12-15', '2027-02-01')).toEqual(['2026-12', '2027-01', '2027-02']);

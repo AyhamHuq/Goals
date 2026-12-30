@@ -9,6 +9,7 @@ import type { GoalWithProgress, PersonalDashboardResponse } from '../../../types
 vi.mock('../../../hooks/useCategories', () => ({ useCategories: () => ({ data: [] }) }));
 const dashboardQuery = vi.fn();
 const carryOver = vi.fn();
+vi.mock('../../../hooks/useSeasons', () => ({ useSeasons: () => ({ data: [] }) }));
 vi.mock('../../../hooks/useDashboard', () => ({
   usePersonalDashboard: () => dashboardQuery(),
   useGroupDashboard: () => ({ data: { users: [] } }),

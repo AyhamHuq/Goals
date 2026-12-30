@@ -60,6 +60,13 @@ export interface Season {
   end_date: string;
 }
 
+/** A season as the API lists it, with who uses it (active goals only). */
+export interface SeasonSummary extends Season {
+  goal_count: number;
+  /** The first five people with a goal on it */
+  people: { id: string; display_name: string; avatar_color: string }[];
+}
+
 export interface Goal {
   id: string;
   user_id: string;

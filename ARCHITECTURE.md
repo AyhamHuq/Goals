@@ -350,7 +350,7 @@ To add a migration: create the next numbered file (for example `016_add_somethin
 | `POST /api/groups`, `GET /api/groups/lookup/:code`, `POST/DELETE /api/groups/join` | session required, profile not required (`requireSession`) |
 | `GET /api/groups/current` | member (`requireMember`) |
 | `GET /api/groups/requests`, `POST /api/groups/requests/:id/approve\|reject`, `POST /api/groups/invite-code/regenerate`, `PATCH /api/groups/members/:id/role` | group admin (`requireGroupAdmin`) |
-| `/api/users`, `/api/goals`, `/api/progress`, `/api/dashboard`, `/api/history`, `/api/daily-completions`, `/api/likes`, the rest of `/api/push` | member (`requireMember`) |
+| `/api/users`, `/api/goals`, `/api/seasons`, `/api/progress`, `/api/dashboard`, `/api/history`, `/api/daily-completions`, `/api/likes`, the rest of `/api/push` | member (`requireMember`) |
 | `POST /api/categories`, `POST /api/categories/:id/units` | member (`requireMember`); an admin's proposal is approved on the spot |
 | `GET /api/categories/requests`, `POST /api/categories/:id/approve\|reject`, `POST /api/categories/units/:unitId/approve\|reject`, `PATCH /api/categories/:id` | group admin (`requireGroupAdmin`) |
 | `/api/manage/*` | group admin (`requireGroupAdmin`); always the caller's own group, ids of other groups answer 404 |
@@ -539,6 +539,24 @@ DELETE /api/progress/:id
 → 204  (404 unless the entry is on my goal)
 ```
 
+### Seasons
+
+A season is a named stretch of days the group shares (Ramadan, a school break). Goals on it take its dates.
+
+```
+GET    /api/seasons               → { seasons: [{ id, name, start_date, end_date, goal_count, people }] }
+                                    (any member; soonest first, past ones included. goal_count and people, at most
+                                    five { id, display_name, avatar_color }, count active goals only)
+POST   /api/manage/seasons        body { name (1-60, trimmed), start_date, end_date } → 201 the season
+PUT    /api/manage/seasons/:id    same body → { season, moved }
+DELETE /api/manage/seasons/:id    → 204
+   400  not a real date, end before start, or more than 366 days
+   404  not a season of my group
+   409  the name is taken (ignoring case), or the group already has 20 seasons
+```
+
+`PUT` gives every goal on the season the new dates in the same transaction. Their schedules stay (whatever falls outside the dates is ignored) and so do their entries. `moved` counts the active ones; goals waiting for approval move too. `DELETE` leaves goals with the dates they have. The "Add Ramadan" dates are worked out in the browser (`client/src/utils/seasons.ts`) from `Intl`'s Umm al-Qura calendar (`en-u-ca-islamic-umalqura`); the server only stores what the admin saves.
+
 ### Dashboard
 
 ```
@@ -549,11 +567,12 @@ GET /api/dashboard/personal?user_id=<uuid>&period_key=<YYYY-MM>
 GET /api/dashboard/group?period_key=<YYYY-MM>&reference_date=<YYYY-MM-DD>
 → GroupDashboardResponse  (always my group; a group_id param is ignored; active goals only)
 
-GET /api/dashboard/group/compare?category_id=<uuid>&period_key=<YYYY-MM>&reference_date=<YYYY-MM-DD>
+GET /api/dashboard/group/compare?category_id=<uuid>&period_key=<YYYY-MM>|season_id=<uuid>&reference_date=<YYYY-MM-DD>
 → GroupCompareResponse  (the Family "By goal type" race: everyone's progress in one goal type, in its main unit;
                          always my group; reference_date optional, default today on the group clock)
-   400  missing or malformed category_id / period_key / reference_date
-   404  the category is not in my group, or is not approved (a type under review is hidden from the Family view)
+   400  missing or malformed category_id / period_key / reference_date, or both period_key and season_id
+   404  the season is not my group's; the category is not in my group, or is not approved (a type under review is
+        hidden from the Family view)
 ```
 
 `period_key` must be a real month (400 otherwise), here and on every other endpoint that takes one.
@@ -569,7 +588,9 @@ GET /api/dashboard/group/compare?category_id=<uuid>&period_key=<YYYY-MM>&referen
 | History, `GET /api/goals`, `groupGoalProgress` (Insights, challenge standings), compare, `goals_this_month`, `countGoalsInPeriod`, goals.csv | overlapping the month (or the export range's months) |
 | Carry-over, copy-from-previous, month-end notice, "last month's goals" | one-month goals only |
 
-The window runs from the 1st of `period_key` to the viewed day: `reference_date` (or today) clamped into the month, so a past month covers all of it. A month that has not started has `days: 0`, empty `daily` arrays and `end_date` = `start_date` (the other dashboards pin such a month to day 1; a race over no days has nothing to draw). Every active, unarchived goal that overlaps the month counts, with the entries logged inside the month (goals waiting for approval are private to their owner). `progress_entries.value` is stored in each goal's own unit, so every goal converts with `value * to_base` of its unit (names match case-insensitively); the service (`services/compareService.ts`) reads goals and entries for the whole group in one query.
+The window runs from the 1st of `period_key` to the viewed day: `reference_date` (or today) clamped into the month, so a past month covers all of it. A month that has not started has `days: 0`, empty `daily` arrays and `end_date` = `start_date` (the other dashboards pin such a month to day 1; a race over no days has nothing to draw). Every active, unarchived goal that overlaps the month counts, with the entries logged inside the month (goals waiting for approval are private to their owner).
+
+With `season_id` the window is the season's dates (same clamp), and it counts **everything logged in that type between them, whichever goal it was logged to**, including goals whose dates have since moved off it. A person's readings are then one series across their goals, so two goals running side by side do not count the same change twice: it starts from the last reading before the season on a goal that runs into it, else from the first goal's start value. `progress_entries.value` is stored in each goal's own unit, so every goal converts with `value * to_base` of its unit (names match case-insensitively); the service (`services/compareService.ts`) reads goals and entries for the whole group in one query.
 
 ### History
 
@@ -745,7 +766,7 @@ GET  /api/manage/exports/:id/download        → text/csv for one file, applicat
 **Reminders** (`services/reminderService.ts`, `services/notifications/triggers/`). The reminders are planner triggers on each member's own clock, see [Daily check-in triggers](#daily-check-in-triggers): the daily reminder is the pace check-in (members with `push_reminders_enabled`, at their check-in hour, who have not logged today) and the close-out nudge is streak at risk (groups with `closeout_reminder_enabled`, at `closeout_hour`, streak of 3 or more). Both go through `deliver()`, which claims the `notification_log` row first so overlapping runs never send twice. `runHourly` only moves ended challenges to judging at 00:00. New profiles (`createGroup`, approving a join request) copy `groups.reminder_default_enabled` and `reminder_default_hour`; linking an existing profile leaves its settings alone. Members set their own hour with `PATCH /api/users/:id/preferences { reminder_hour }`.
 **Export** (`services/exportService.ts`). Four CSVs: activity log, goals, weekly summary (per member per Monday-week: entries, days logged, days closed out) and challenges (with leader changes). CSVs start with a UTF-8 BOM and prefix text a spreadsheet would run as a formula (`= + - @`, tab, CR) with an apostrophe. `group_exports` stores only the settings (files, label, pinned dates), so a re-download covers the same days; several files come back as one zip (`fflate`). "Month" is the last full month.
 
-**Client** (`components/manage/`). `sections.ts` is the one list of sections that drives the desktop tab row (`ManageTabs`, amber count chips), the phone hub (`ManageHub`: "Needs you", "<Month> at a glance", the section list) and the routes: `/members` (phone admin: the hub; desktop admin: redirects to `/members/insights`; anyone else: `MembersReadOnly`), `/members/:section` (`insights`, `people`, `types`, `challenges`, `reminders`, `export`; non-admins and unknown sections go back to `/members`; the old `?tab=types` redirects) and `/members/types/:kind/:id` (the phone goal type review, unchanged). `hooks/useManage.ts` + `api/manage.ts`: every query key starts with `['manage', …]` and `useInvalidateGroup` refreshes it; `useManageCounts` (join requests + goal types and units + a challenge needing the admin) feeds the side nav badge, the profile sheet's **Manage group** card, the tab chips and the hub. **View** on a member opens `MemberGoalsSheet` (their goals this month, read-only). `NotificationSettings` is **My notifications** (opened from the "My reminders" entry in the side nav and profile sheet): smart timing, quiet hours, the daily limit, what to send and where, and **This phone**. See "Personalized notifications" for its parts. A **Reminders** switch pauses check-ins without touching **This phone**, so turning reminders off does not unsubscribe the device from nudges, challenges and join requests. **Manage group → Reminders** (`reminders/RemindersSection.tsx`) shows the last 7 days of check-ins, the defaults for new members and the group switches next to the member list.
+**Client** (`components/manage/`). `sections.ts` is the one list of sections that drives the desktop tab row (`ManageTabs`, amber count chips), the phone hub (`ManageHub`: "Needs you", "<Month> at a glance", the section list) and the routes: `/members` (phone admin: the hub; desktop admin: redirects to `/members/insights`; anyone else: `MembersReadOnly`), `/members/:section` (`insights`, `people`, `types`, `seasons`, `challenges`, `reminders`, `export`; non-admins and unknown sections go back to `/members`; the old `?tab=types` redirects) and `/members/types/:kind/:id` (the phone goal type review, unchanged). `hooks/useManage.ts` + `api/manage.ts`: every query key starts with `['manage', …]` and `useInvalidateGroup` refreshes it; `useManageCounts` (join requests + goal types and units + a challenge needing the admin) feeds the side nav badge, the profile sheet's **Manage group** card, the tab chips and the hub. **View** on a member opens `MemberGoalsSheet` (their goals this month, read-only). `NotificationSettings` is **My notifications** (opened from the "My reminders" entry in the side nav and profile sheet): smart timing, quiet hours, the daily limit, what to send and where, and **This phone**. See "Personalized notifications" for its parts. A **Reminders** switch pauses check-ins without touching **This phone**, so turning reminders off does not unsubscribe the device from nudges, challenges and join requests. **Manage group → Reminders** (`reminders/RemindersSection.tsx`) shows the last 7 days of check-ins, the defaults for new members and the group switches next to the member list.
 
 ## API Response Shapes
 
@@ -819,6 +840,8 @@ Every member of my group with their goals for the period, each active goal runni
 ```
 
 ### GroupCompareResponse
+`season` is `{ id, name }` over a season (then `period_key` is `null`), else `null`.
+
 One goal type, everyone's progress in its main unit, for the Family race view. `members` holds only people with at least one goal whose unit converts (even when they logged nothing yet), ordered by `total` descending, then profile `sort_order`. `daily[i]` is the main-unit progress on day `i + 1` of the month. `daily.length === days`, and amounts are rounded to two decimal places. `unconverted` has one entry per goal left out because its unit has no rate to the main unit (or is not one of the type's approved units); those goals add nothing to anyone's total.
 
 For running-total goals, each day contributes the sum of its entries. For latest-reading goals, each person's line starts at zero at their goal's starting reading, or for a goal that began before the month at its last reading before the month. Each day with a log uses the latest reading that day and contributes the signed change from the previous reading. Change in the direction the goal was headed that day (its phase) is positive, so a cut followed by a bulk counts both. A day without a reading, or a goal without a starting reading or with a target equal to its starting reading, contributes zero. The race ranks the net change and uses the same daily changes for the last-seven-days pace.
@@ -830,6 +853,7 @@ For running-total goals, each day contributes the sum of its entries. For latest
                { "id": "uuid", "name": "books", "to_base": null, "is_main": false, "sort_order": 1 } ]
   },
   "period_key": "2026-12",
+  "season": null,
   "start_date": "2026-12-01",
   "end_date": "2026-12-10",
   "days": 10,
@@ -879,9 +903,10 @@ Re-claiming a profile deliberately replaces its `auth_user_id`; it doubles as th
 | `GET`/`PATCH /api/manage/settings`, `GET /api/manage/notifications/stats` | 60 per minute, shared (admin panel) |
 | `GET`/`PATCH /api/notifications/preferences`, `POST /api/notifications/:nid/opened`, `POST /api/notifications/:nid/snooze` | 60 per minute, shared |
 | `POST /api/notifications/test` | 10 per 15 minutes (each one buzzes my phones) |
+| `POST`/`PUT`/`DELETE /api/manage/seasons` | 60 per minute, shared with the other limited admin routes |
 | `PUT /api/progress/:id` | 60 per minute (editing a logged entry) |
 | `POST`/`PUT`/`DELETE /api/goals`, copy and carry-over | 60 per minute, shared |
-| `GET /api/goals/recent-pace` | 300 per minute |
+| `GET /api/goals/recent-pace`, `GET /api/seasons` | 300 per minute, shared |
 
 Over the limit the API answers `429 { error }` with draft-7 `RateLimit` headers. The limiters are skipped under `NODE_ENV=test` except in their own tests.
 

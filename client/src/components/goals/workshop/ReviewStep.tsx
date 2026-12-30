@@ -80,6 +80,7 @@ export default function ReviewStep({
   details,
   unit,
   range,
+  seasonName,
   schedule,
   note,
   approvalText,
@@ -91,6 +92,7 @@ export default function ReviewStep({
   details: DetailsState;
   unit: string;
   range: { start: string; end: string };
+  seasonName: string | null;
   schedule: GoalSchedule | null;
   /** About entries left outside changed dates */
   note: string | null;
@@ -138,7 +140,7 @@ export default function ReviewStep({
         <Row
           label="When"
           value={datesLabel(range.start, range.end)}
-          detail={days === 1 ? '1 day' : `${days} days`}
+          detail={[seasonName, days === 1 ? '1 day' : `${days} days`].filter(Boolean).join(' · ')}
           onClick={onChangeAmount}
         />
       </Box>

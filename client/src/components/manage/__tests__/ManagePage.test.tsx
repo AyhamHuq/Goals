@@ -186,6 +186,7 @@ describe('the phone hub', () => {
       '/members/challenges',
       '/members/people',
       '/members/types',
+      '/members/seasons',
       '/members/reminders',
       '/members/export',
     ]);
@@ -236,7 +237,7 @@ describe('on desktop', () => {
     const tabs = await screen.findByRole('navigation', { name: 'Manage group sections' });
     // Members and Goal types each carry a "1" chip (one join request, one proposed type)
     expect(within(tabs).getAllByRole('link').map((a) => a.textContent)).toEqual([
-      'Insights', 'Members1', 'Goal types1', 'Challenges', 'Reminders', 'Export',
+      'Insights', 'Members1', 'Goal types1', 'Seasons', 'Challenges', 'Reminders', 'Export',
     ]);
     expect(await screen.findByRole('heading', { name: 'The Smiths' })).toBeInTheDocument();
   });

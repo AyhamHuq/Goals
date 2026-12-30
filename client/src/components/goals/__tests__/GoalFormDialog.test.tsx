@@ -16,6 +16,8 @@ const showToast = vi.fn();
 const getGoals = vi.fn();
 const getRecentPace = vi.fn();
 const getProgress = vi.fn();
+const getSeasons = vi.fn();
+vi.mock('../../../api/seasons', () => ({ getSeasons: () => getSeasons() }));
 
 vi.mock('../../shell/shell', () => ({ useIsDesktop: () => h.desktop, useShell: () => ({}) }));
 vi.mock('../../../context/UserContext', () => ({
@@ -118,6 +120,8 @@ beforeEach(() => {
   getGoals.mockResolvedValue([]);
   getRecentPace.mockResolvedValue({ days: 28, per_day: null, unit: 'pages' });
   getProgress.mockResolvedValue([]);
+  getSeasons.mockReset();
+  getSeasons.mockResolvedValue([]);
 });
 
 describe('New goal on a phone: an approved type and unit', () => {
@@ -847,5 +851,99 @@ describe('A goal longer than a month', () => {
     expect(screen.getByRole('heading', { name: 'How much, and by when?' })).toHaveFocus();
     await userEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(screen.getByRole('heading', { name: 'What are you working toward?' })).toHaveFocus();
+  });
+});
+
+describe('A goal on a season', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2027, 0, 1, 12));
+    getSeasons.mockResolvedValue([
+      { id: 's-old', name: 'Ramadan 2026', start_date: '2026-02-18', end_date: '2026-03-19' },
+      { id: 's-ram', name: 'Ramadan 2027', start_date: '2027-02-08', end_date: '2027-03-08' },
+    ]);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const january = { periodKey: '2027-01' };
+  const tile = () => screen.findByRole('radio', { name: /^Ramadan/ });
+
+  it('offers coming seasons by name, and creates the goal on the one picked', async () => {
+    renderForm(january);
+    await pickType('Quran');
+    expect(await tile()).toHaveTextContent('RamadanFeb 8 to Mar 8');
+    expect(screen.queryByText(/Your admin set these dates/)).not.toBeInTheDocument();
+
+    await userEvent.click(await tile());
+
+    expect(
+      screen.getByText('Your admin set these dates. If Ramadan moves by a day, this goal moves with it.'),
+    ).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Target for Ramadan'), '600');
+    await userEvent.click(screen.getByRole('button', { name: 'Next: check your plan' }));
+    expect(screen.getByRole('button', { name: /^When\s*Feb 8 to Mar 8\s*Ramadan · 29 days/ })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Create goal' }));
+
+    await waitFor(() => expect(createGoal).toHaveBeenCalled());
+    expect(createGoal).toHaveBeenCalledWith({
+      user_id: 'u1',
+      category_id: 'c-quran',
+      season_id: 's-ram',
+      title: '',
+      target_value: 600,
+      unit: 'pages',
+      frequency_type: 'total',
+      goal_type: 'accumulation',
+    });
+  });
+
+  const onSeason: Goal = {
+    id: 'g1',
+    user_id: 'u1',
+    category_id: 'c-quran',
+    period_key: '2027-02',
+    start_date: '2027-02-08',
+    end_date: '2027-03-08',
+    schedule: null,
+    season_id: 's-ram',
+    title: 'Khatm',
+    target_value: 600,
+    unit: 'pages',
+    frequency_type: 'total',
+    goal_type: 'accumulation',
+    start_value: null,
+    status: 'active',
+    is_archived: false,
+    created_at: '',
+    updated_at: '',
+  };
+
+  it('keeps an edited goal on its season without sending dates', async () => {
+    renderForm({ ...january, goal: onSeason });
+    await userEvent.click(await screen.findByRole('button', { name: /^How much/ }));
+    expect(await tile()).toHaveAttribute('aria-checked', 'true');
+    await userEvent.click(screen.getByRole('button', { name: 'Next: check your plan' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => expect(updateGoal).toHaveBeenCalled());
+    const data = updateGoal.mock.calls[0][1];
+    expect(data).not.toHaveProperty('start_date');
+    expect(data).not.toHaveProperty('season_id');
+  });
+
+  it('takes it off the season when the dates are changed by hand', async () => {
+    renderForm({ ...january, goal: onSeason });
+    await userEvent.click(await screen.findByRole('button', { name: /^How much/ }));
+    await userEvent.click(screen.getByRole('radio', { name: /^My own dates/ }));
+    fireEvent.change(screen.getByLabelText('Ends'), { target: { value: '2027-03-09' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Next: check your plan' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => expect(updateGoal).toHaveBeenCalled());
+    const data = updateGoal.mock.calls[0][1];
+    expect(data).toMatchObject({ start_date: '2027-02-08', end_date: '2027-03-09' });
+    expect(data).toMatchObject({ season_id: null });
   });
 });

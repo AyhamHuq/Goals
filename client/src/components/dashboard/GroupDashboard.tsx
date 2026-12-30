@@ -200,6 +200,8 @@ export default function GroupDashboard() {
   const isDesktop = useIsDesktop();
   const [view, setView] = useState<View>('people');
   const [openGoal, setOpenGoal] = useState<OpenGoal | null>(null);
+  // Set by the race while it is over a season
+  const [seasonEyebrow, setSeasonEyebrow] = useState<string | null>(null);
   const currentUserId = selectedUser?.id ?? '';
 
   const { data, isLoading, isError } = useGroupDashboard(selectedUser?.group_id, periodKey, selectedDay);
@@ -237,7 +239,7 @@ export default function GroupDashboard() {
   } else if (!users.some((u) => u.goals.length + u.ended.length > 0)) {
     content = <Typography sx={{ py: 4, textAlign: 'center', color: COLORS.muted }}>No one has set goals for this month yet.</Typography>;
   } else if (view === 'type') {
-    content = <GoalTypeRace users={users} currentUserId={currentUserId} />;
+    content = <GoalTypeRace users={users} currentUserId={currentUserId} onSeason={setSeasonEyebrow} />;
   } else if (isDesktop) {
     content = <PeopleGrid users={users} currentUserId={currentUserId} day={selectedDay} isToday={isToday} onOpenGoal={setOpenGoal} />;
   } else {
@@ -249,7 +251,7 @@ export default function GroupDashboard() {
       <Box component="header" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 2 }}>
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
           <Typography component="span" sx={{ fontSize: isDesktop ? 14 : 13, fontWeight: 600, color: COLORS.muted }}>
-            {format(monthStart, 'MMMM')} · day {dayNum} of {daysInMonth}
+            {seasonEyebrow ?? `${format(monthStart, 'MMMM')} · day ${dayNum} of ${daysInMonth}`}
           </Typography>
           <Typography component="h1" variant="h4" sx={{ fontSize: isDesktop ? 34 : undefined }}>
             Family

@@ -4,6 +4,8 @@ import { format, parseISO } from 'date-fns';
 import { COLORS, FONTS } from '../../../theme/tokens';
 import { Field, FieldError, TextInput } from '../fields';
 import { formatShortDate } from '../../../utils/dates';
+import type { Season } from '../../../types';
+import { comingSeasons, seasonBaseName, seasonShortName } from '../../../utils/seasons';
 import { WhenState, datesLabel, draftRange, endChoices, ownDates, GoalDraft } from './draft';
 
 const FOCUS = { '&.Mui-focusVisible': { outline: `2px solid ${COLORS.ink}`, outlineOffset: 2 } };
@@ -58,14 +60,17 @@ function DateChips({
   );
 }
 
-/** "When": this month, several months (with its end dates) or my own dates. */
+/** "When": this month, several months (with its end dates), a season or my own dates. */
 export default function WhenFields({
   draft,
   periodKey,
   today,
   onChange,
   error,
+  seasons,
 }: {
+  /** Every season of the group */
+  seasons: Season[];
   draft: GoalDraft;
   periodKey: string;
   today: string;
@@ -75,8 +80,13 @@ export default function WhenFields({
   const { when } = draft;
   const month = draftRange({ ...draft, when: { ...when, kind: 'month' } }, periodKey);
   const ends = endChoices(when.monthsStart);
+  const chosen = seasons.find((s) => s.id === when.season?.id);
+  const coming = comingSeasons(seasons, today);
+  // A goal being edited can be on a season that has ended
+  const offered = chosen && !coming.includes(chosen) ? [...coming, chosen] : coming;
   const tiles = [
     {
+      key: 'month',
       kind: 'month' as const,
       // A past month being viewed is named, not called "this month"
       name: periodKey === today.slice(0, 7) ? 'This month' : format(parseISO(month.start), 'MMMM'),
@@ -84,12 +94,22 @@ export default function WhenFields({
       pick: () => onChange({ kind: 'month' }),
     },
     {
+      key: 'months',
       kind: 'months' as const,
       name: 'Several months',
       sub: 'Until a month ends',
       pick: () => onChange({ kind: 'months', end: ends.includes(when.end) ? when.end : ends[0] }),
     },
+    ...offered.map((s) => ({
+      key: s.id,
+      kind: 'season' as const,
+      name: seasonShortName(s, offered),
+      sub: datesLabel(s.start_date, s.end_date),
+      pick: () =>
+        onChange({ kind: 'season', season: { id: s.id, start: s.start_date, end: s.end_date } }),
+    })),
     {
+      key: 'own',
       kind: 'own' as const,
       name: 'My own dates',
       sub: 'Any start and end',
@@ -110,10 +130,10 @@ export default function WhenFields({
           sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1 }}
         >
           {tiles.map((t) => {
-            const checked = when.kind === t.kind;
+            const checked = when.kind === t.kind && (t.kind !== 'season' || when.season?.id === t.key);
             return (
               <ButtonBase
-                key={t.kind}
+                key={t.key}
                 role="radio"
                 aria-checked={checked}
                 onClick={t.pick}
@@ -146,6 +166,12 @@ export default function WhenFields({
           })}
         </Box>
       </Box>
+
+      {when.kind === 'season' && chosen && (
+        <Box component="span" sx={{ fontSize: 13, color: COLORS.muted, lineHeight: 1.45 }}>
+          Your admin set these dates. If {seasonBaseName(chosen.name)} moves by a day, this goal moves with it.
+        </Box>
+      )}
 
       {when.kind === 'months' && (
         <>

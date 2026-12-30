@@ -144,8 +144,9 @@ export function footnote(
   unit: CategoryUnit,
   mainUnit: string,
   unconverted: { name: string; unit: string }[],
+  lead = 'Every entry is converted, whatever unit it was logged in.',
 ): string {
-  const parts = ['Every entry is converted, whatever unit it was logged in.'];
+  const parts = [lead];
   if (!unit.is_main && unit.name !== mainUnit) {
     const rate = rateText(unit, mainUnit);
     if (rate) parts.push(`${rate}.`);

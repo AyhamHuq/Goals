@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Box, ButtonBase, Skeleton, Typography } from '@mui/material';
 import { format, parseISO } from 'date-fns';
 import { useGroupCompare } from '../../../hooks/useDashboard';
+import { useSeasons } from '../../../hooks/useSeasons';
 import { usePeriodContext } from '../../../context/PeriodContext';
 import { useUserContext } from '../../../context/UserContext';
-import type { CategoryUnit, GroupCompareResponse, UserGoalSummary } from '../../../types';
+import type { CategoryUnit, GroupCompareResponse, SeasonSummary, UserGoalSummary } from '../../../types';
 import { CARD_SX, COLORS, FONTS, RADII } from '../../../theme/tokens';
 import {
   defaultType,
@@ -18,6 +19,9 @@ import {
   typeGroups,
   typeSub,
 } from '../../../utils/race';
+import { formatLongDate, formatShortDate } from '../../../utils/dates';
+import { localToday } from '../../../utils/goalMonth';
+import { runningSeason, seasonDay, seasonShortName } from '../../../utils/seasons';
 import { Figure, PaceBar } from '../../shared/ui';
 import { useIsDesktop } from '../../shell/shell';
 import PickerSheet, { ChevronDownIcon, PickerGroup } from './PickerSheet';
@@ -75,14 +79,13 @@ interface Standing {
 }
 
 function standingsOf(data: GroupCompareResponse, unit: CategoryUnit, currentUserId: string): Standing[] {
-  const endDay = Number(data.end_date.slice(8, 10)) || data.days;
   return data.members.map((m) => {
     const isMe = m.user.id === currentUserId;
     return {
       id: m.user.id,
       name: isMe ? 'You' : m.user.display_name,
       isMe,
-      daily: m.daily.slice(0, endDay).map((v) => toUnit(v, unit)),
+      daily: m.daily.slice(0, data.days).map((v) => toUnit(v, unit)),
     };
   });
 }
@@ -94,7 +97,10 @@ function Race({
   currentUserId,
   isToday,
   isDesktop,
+  span,
 }: {
+  /** Over a season, the days it covers: "since Feb 8", or "from Feb 8 to Mar 8" once ended */
+  span: string | null;
   data: GroupCompareResponse;
   measurement: boolean;
   unit: CategoryUnit;
@@ -108,7 +114,11 @@ function Race({
     unit,
     mainUnit,
     data.unconverted.map((u) => ({ name: u.user.id === currentUserId ? 'You' : u.user.display_name, unit: u.unit })),
+    span ? `Counts every ${data.category.name} log ${span}, whichever goal it was for.` : undefined,
   );
+  const subject = measurement
+    ? `${cap(unit.name)} ${span ? `change ${span}` : 'from starting reading'}`
+    : `${cap(unit.name)} ${span ?? 'this month'}, running total`;
   const paceLabel = `${cap(unit.name)}${measurement ? ' change' : ''} a day, last 7 days`;
 
   if (standings.length === 0) {
@@ -131,7 +141,8 @@ function Race({
   const start = parseISO(data.start_date);
   const end = parseISO(data.end_date);
   const metric = measurement ? 'Change from starting readings for' : 'Running total of';
-  const ariaLabel = `${metric} ${data.category.name} in ${unit.name}, ${format(start, 'MMMM d')} to ${format(end, 'd')}. ${totals
+  const sameMonth = data.start_date.slice(0, 7) === data.end_date.slice(0, 7);
+  const ariaLabel = `${metric} ${data.category.name} in ${unit.name}, ${format(start, 'MMMM d')} to ${format(end, sameMonth ? 'd' : 'MMMM d')}. ${totals
     .map((t) => `${t.name} ${fmt(t.total)}`)
     .join(', ')}.`;
 
@@ -145,7 +156,7 @@ function Race({
       <Box sx={{ ...CARD_SX, p: 2, display: 'flex', flexDirection: 'column', gap: '10px' }}>
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
           <Typography component="span" sx={{ fontSize: 12, fontWeight: 600, color: COLORS.muted }}>
-            {cap(unit.name)} {measurement ? 'from starting reading' : 'this month, running total'}
+            {subject}
           </Typography>
           <Typography component="p" sx={{ m: 0, fontFamily: FONTS.display, fontSize: 18, fontWeight: 600, lineHeight: 1.25, color: COLORS.ink }}>
             {headline(totals, unit.name)}
@@ -182,7 +193,7 @@ function Race({
           ))}
         </Box>
         <Typography sx={{ px: 2, pt: 1, pb: 1.5, fontSize: 12, lineHeight: 1.4, color: COLORS.muted }}>
-          {measurement && 'Positive values show change in your goal?s direction. '}
+          {measurement && 'Positive values show change in your goal’s direction. '}
           {note}
         </Typography>
       </Box>
@@ -191,17 +202,28 @@ function Race({
 }
 
 /**
- * Family, by goal type: the month as a race. Pick a goal type and the unit to show it in, and
- * see everyone's progress and recent pace.
+ * Family, by goal type: the month, or a season, as a race. Pick a goal type and the unit to show
+ * it in, and see everyone's progress and recent pace.
  */
-export default function GoalTypeRace({ users, currentUserId }: { users: UserGoalSummary[]; currentUserId: string }) {
+export default function GoalTypeRace({
+  users,
+  currentUserId,
+  onSeason,
+}: {
+  users: UserGoalSummary[];
+  currentUserId: string;
+  /** What the page says above its title while the race is over a season; null for the month */
+  onSeason?: (eyebrow: string | null) => void;
+}) {
   const { selectedUser } = useUserContext();
   const { periodKey, selectedDay, isToday } = usePeriodContext();
   const isDesktop = useIsDesktop();
 
   const [typeId, setTypeId] = useState<string>();
   const [unitName, setUnitName] = useState<string>();
-  const [sheet, setSheet] = useState<'type' | 'unit' | null>(null);
+  const [sheet, setSheet] = useState<'type' | 'over' | 'unit' | null>(null);
+  /** 'month' or a season's id; unset follows whatever is running on the viewed day */
+  const [overId, setOverId] = useState<string>();
   const [query, setQuery] = useState('');
 
   const allGroups = useMemo(() => typeGroups(users, currentUserId, ''), [users, currentUserId]);
@@ -209,7 +231,27 @@ export default function GoalTypeRace({ users, currentUserId }: { users: UserGoal
   // A type that is gone (a new month, nobody tracks it any more) falls back to the default
   const selected = comparable.find((t) => t.id === typeId) ?? defaultType(allGroups);
 
-  const compare = useGroupCompare(selectedUser?.group_id, selected?.id, periodKey, selectedDay);
+  const { data: seasons, isLoading: seasonsLoading } = useSeasons();
+  // Latest first: the one just gone is the one most looked back on
+  const started: SeasonSummary[] = (seasons ?? []).filter((s) => s.start_date <= selectedDay).reverse();
+  const season =
+    overId === 'month' ? null : (started.find((s) => s.id === overId) ?? runningSeason(started, selectedDay));
+  const seasonName = season ? seasonShortName(season, started) : null;
+  const today = localToday();
+
+  const eyebrow = !season
+    ? null
+    : season.end_date < selectedDay
+      ? `${seasonName} · ended ${formatLongDate(season.end_date)}`
+      : `${seasonName} · day ${seasonDay(season, selectedDay).day} of ${seasonDay(season, selectedDay).length}`;
+  useEffect(() => {
+    onSeason?.(eyebrow);
+    return () => onSeason?.(null);
+  }, [eyebrow, onSeason]);
+
+  // Waiting for the seasons avoids showing the month and then swapping it for one
+  const over = seasonsLoading ? undefined : season ? { seasonId: season.id } : periodKey;
+  const compare = useGroupCompare(selectedUser?.group_id, selected?.id, over, selectedDay);
 
   if (!selected) {
     return (
@@ -252,6 +294,27 @@ export default function GoalTypeRace({ users, currentUserId }: { users: UserGoal
     });
   }
 
+  const monthName = format(parseISO(`${periodKey}-01`), 'MMMM');
+  const overSheetGroups: PickerGroup[] = [
+    {
+      key: 'month',
+      title: 'Month',
+      items: [{ id: 'month', name: monthName, sub: 'The calendar month' }],
+    },
+    {
+      key: 'seasons',
+      title: 'Seasons',
+      items: started.map((s) => ({
+        id: s.id,
+        name: s.name,
+        sub: `${formatShortDate(s.start_date)} to ${formatShortDate(s.end_date)}`,
+      })),
+    },
+  ];
+  const hasSeasons = started.length > 0;
+  // Three buttons do not fit a phone's width, so there the unit takes its own row
+  const unitButton = !hasSeasons || units.length > 1;
+
   let body: React.ReactNode;
   if (compare.isError) {
     body = <Typography sx={{ py: 4, textAlign: 'center', color: COLORS.pace.behind, fontWeight: 600 }}>Could not load the comparison.</Typography>;
@@ -269,22 +332,44 @@ export default function GoalTypeRace({ users, currentUserId }: { users: UserGoal
         measurement={selected.goalType === 'measurement'}
         unit={unit}
         currentUserId={currentUserId}
-        isToday={isToday}
+        isToday={compare.data.season ? isToday && compare.data.end_date === selectedDay : isToday}
         isDesktop={isDesktop}
+        span={
+          season && compare.data.season
+            ? season.end_date < today
+              ? `from ${formatShortDate(season.start_date)} to ${formatShortDate(season.end_date)}`
+              : `since ${formatShortDate(season.start_date)}`
+            : null
+        }
       />
     );
   }
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: isDesktop ? 2 : 1.5 }}>
-      <Box sx={{ display: 'flex', gap: 1 }}>
+      <Box sx={{ display: 'flex', flexWrap: hasSeasons && !isDesktop ? 'wrap' : 'nowrap', gap: 1 }}>
         <PickerButton
           label="Goal type"
           value={selected.name}
           onClick={() => setSheet('type')}
-          sx={isDesktop ? { width: 280 } : { flex: 1, minWidth: 0 }}
+          sx={isDesktop ? { width: 280 } : { flex: hasSeasons ? '1 1 40%' : 1, minWidth: 0 }}
         />
-        <PickerButton label="Show in" value={unit.name} onClick={() => setSheet('unit')} sx={{ width: 128, flexShrink: 0 }} />
+        {hasSeasons && (
+          <PickerButton
+            label="Over"
+            value={seasonName ?? monthName}
+            onClick={() => setSheet('over')}
+            sx={isDesktop ? { width: 200 } : { flex: '1 1 40%', minWidth: 0 }}
+          />
+        )}
+        {unitButton && (
+          <PickerButton
+            label="Show in"
+            value={unit.name}
+            onClick={() => setSheet('unit')}
+            sx={hasSeasons && !isDesktop ? { flex: '1 1 100%' } : { width: 128, flexShrink: 0 }}
+          />
+        )}
       </Box>
 
       {body}
@@ -303,6 +388,18 @@ export default function GoalTypeRace({ users, currentUserId }: { users: UserGoal
         footer={TYPE_FOOTER}
         search={{ value: query, onChange: setQuery, label: 'Search goal types' }}
         emptyText="No goal types match."
+      />
+      <PickerSheet
+        open={sheet === 'over'}
+        onClose={closeSheet}
+        title="Over"
+        groups={overSheetGroups}
+        selectedId={season?.id ?? 'month'}
+        onPick={(id) => {
+          setOverId(id);
+          closeSheet();
+        }}
+        footer="A season counts everything logged between its dates."
       />
       <PickerSheet
         open={sheet === 'unit'}

@@ -6,9 +6,11 @@ import type { PlanRow } from './goalDates';
 import { categoryUnitsJson, parseUnits } from './categoryUnits';
 import { toMainUnit } from './notifications/pace';
 import type { GroupCompareMember, GroupCompareResponse } from './dashboardService';
+import type { Season } from '../types';
 
 /**
- * The Family race compares each member's progress this month in the selected type's main unit.
+ * The Family race compares each member's progress over a month or a season in the selected type's
+ * main unit.
  * Accumulation goals add logged amounts. Measurement goals track change from the starting reading.
  */
 
@@ -25,32 +27,40 @@ interface GoalDayRow extends PlanRow {
   sort_order: number;
   goal_id: string;
   unit: string;
-  /** The last reading before the month, for a reading goal that began before it */
+  /** The last reading before the window, for a reading goal that runs into it from before */
   carried: string | number | null;
+  carried_on: string | null;
+  /** When the day's latest entry was made */
+  logged_at: Date | null;
   /** YYYY-MM-DD, null for a goal with no entries in the window */
   day: string | null;
   amount: string | number;
 }
 
 /**
- * Everyone's progress in `categoryId` for `periodKey`, from the 1st to the viewed day
- * (`referenceDate`, or today on the group's clock) clamped into the month.
+ * Everyone's progress in `categoryId` over `over` (a YYYY-MM month, or a season), from its first
+ * day to the viewed day (`referenceDate`, or today on the group's clock) clamped into it.
  *
- * - A month that has not started has `days: 0` and empty `daily` arrays (the dashboards pin such a
+ * - A window that has not started has `days: 0` and empty `daily` arrays (the dashboards pin such a
  *   month to day 1; a race over zero days has nothing to draw).
- * - Every goal that runs in the month counts, with the entries logged inside the month.
+ * - Every goal that runs in the window counts, with the entries logged inside it. A season counts
+ *   everything logged between its dates, whichever goal it was logged to.
  * - Only active, unarchived goals count. Goals waiting for approval are private to their owner.
  * - `progress_entries.value` is stored in the goal's own unit; each goal converts to the main unit
  *   with its unit's to_base. A goal whose unit has no rate is listed in `unconverted` and adds nothing.
  * - A measurement goal contributes the change between its latest reading each day and its
  *   previous reading: the one before the month for a goal that began earlier, else its start
  *   value. Movement the way the goal was headed on that day (phaseOn) is positive.
+ *   Over a season a person's readings are one series whatever goal they are on, so two goals
+ *   running side by side do not count the same change twice: each reading is compared with the
+ *   one before it, and the first with the last reading before the season (from a goal that runs
+ *   into it), else its own goal's start value.
  * - Answers `not_found` for a category of another group or one that is not approved.
  */
 export async function getGroupCompare(
   groupId: string,
   categoryId: string,
-  periodKey: string,
+  over: string | Season,
   referenceDate?: string,
 ): Promise<GroupCompareResponse | CompareRefusal> {
   const catResult = await pool.query(
@@ -64,33 +74,41 @@ export async function getGroupCompare(
   const measurement = cat.goal_type === 'measurement';
   const units = parseUnits(cat.units);
 
-  const { first: start, last: lastDay } = monthBounds(periodKey);
+  const season = typeof over === 'string' ? null : over;
+  const { first: start, last: lastDay } =
+    typeof over === 'string' ? monthBounds(over) : { first: over.start_date, last: over.end_date };
   const viewed = referenceDate ?? appToday();
   const end = viewed < lastDay ? viewed : lastDay;
   const days = Math.max(daysBetween(start, end) + 1, 0);
 
-  // One query for the whole group. `end` is before `start` for a month that has not begun, so the
+  // One query for the whole group. `end` is before `start` for a window that has not begun, so the
   // window is empty and only the goals come back.
   const dailyValue = measurement
     ? '(ARRAY_AGG(pe.value ORDER BY pe.created_at DESC, pe.id DESC))[1]'
     : 'SUM(pe.value)';
-  const carried = measurement
-    ? `CASE WHEN g.start_date < $3::date THEN (
-         SELECT before.value FROM progress_entries before
-         WHERE before.goal_id = g.id AND before.logged_for < $3::date
-         ORDER BY before.logged_for DESC, before.created_at DESC, before.id DESC LIMIT 1) END`
-    : 'NULL';
+  const lastBefore = (column: string) =>
+    measurement
+      ? `CASE WHEN g.start_date < $3::date AND g.end_date >= $3::date THEN (
+           SELECT before.${column} FROM progress_entries before
+           WHERE before.goal_id = g.id AND before.logged_for < $3::date
+           ORDER BY before.logged_for DESC, before.created_at DESC, before.id DESC LIMIT 1) END`
+      : 'NULL';
+  // A goal that runs in the window shows its owner even before they log. A season also counts
+  // entries on goals whose dates have since moved off it.
+  const inWindow = overlapsSql('$3', '$4');
   const { rows } = await pool.query<GoalDayRow>(
     `SELECT u.id AS user_id, u.display_name, u.avatar_color, u.sort_order,
             g.id AS goal_id, g.unit, g.start_value, g.target_value, g.frequency_type, g.goal_type, g.schedule,
             ${GOAL_DATE_COLUMNS},
-            ${carried} AS carried,
+            ${lastBefore('value')} AS carried,
+            ${lastBefore('logged_for::text')} AS carried_on,
+            MAX(pe.created_at) AS logged_at,
             to_char(pe.logged_for, 'YYYY-MM-DD') AS day,
             COALESCE(${dailyValue}, 0) AS amount
      FROM goals g
      JOIN users u ON u.id = g.user_id
      LEFT JOIN progress_entries pe ON pe.goal_id = g.id AND pe.logged_for BETWEEN $3 AND $5
-     WHERE u.group_id = $1 AND g.category_id = $2 AND ${overlapsSql('$3', '$4')}
+     WHERE u.group_id = $1 AND g.category_id = $2 AND ${season ? `(${inWindow} OR pe.id IS NOT NULL)` : inWindow}
        AND g.status = 'active' AND NOT g.is_archived
      GROUP BY u.id, g.id, pe.logged_for
      ORDER BY u.sort_order, u.created_at, g.created_at, pe.logged_for`,
@@ -105,9 +123,26 @@ export async function getGroupCompare(
   }
   const people = new Map<string, Acc>();
   const rateByGoal = new Map<string, number | null>();
-  const latestByGoal = new Map<string, number>();
+  /** The last reading seen, in the main unit, per goal (per person over a season) */
+  const latestBySeries = new Map<string, number>();
   const unconverted: GroupCompareResponse['unconverted'] = [];
 
+  // Over a season the readings of all of a person's goals are walked in the order they were taken
+  const seriesKey = (row: GoalDayRow) => (season ? row.user_id : row.goal_id);
+  if (season && measurement) {
+    const carriedOn = new Map<string, string>();
+    for (const row of rows) {
+      const rate = toMainUnit(1, row.unit, units);
+      if (rate === null || row.carried_on === null || row.carried_on <= (carriedOn.get(row.user_id) ?? '')) continue;
+      carriedOn.set(row.user_id, row.carried_on);
+      latestBySeries.set(row.user_id, Number(row.carried) * rate);
+    }
+    // Stable, so people stay in their order where nothing was logged
+    rows.sort(
+      (a, b) =>
+        (a.day ?? '').localeCompare(b.day ?? '') || (a.logged_at?.getTime() ?? 0) - (b.logged_at?.getTime() ?? 0),
+    );
+  }
   for (const row of rows) {
     const user: CompareUser = { id: row.user_id, display_name: row.display_name, avatar_color: row.avatar_color };
     if (!rateByGoal.has(row.goal_id)) {
@@ -127,16 +162,16 @@ export async function getGroupCompare(
     if (rate == null || row.day === null) continue;
     const index = daysBetween(start, row.day);
     if (index < 0 || index >= days) continue;
-    const reading = Number(row.amount);
-    let amount = reading;
+    const value = Number(row.amount) * rate;
+    let amount = value;
     if (measurement) {
       if (row.start_value === null) continue;
-      const previous = latestByGoal.get(row.goal_id) ?? Number(row.carried ?? row.start_value);
+      const previous = latestBySeries.get(seriesKey(row)) ?? Number(row.carried ?? row.start_value) * rate;
       // Which way the goal was headed that day: a cut then a bulk counts both
-      amount = (reading - previous) * phaseOn({ ...planGoalOf(row), goal_type: 'measurement' }, row.day)!.direction;
-      latestByGoal.set(row.goal_id, reading);
+      amount = (value - previous) * phaseOn({ ...planGoalOf(row), goal_type: 'measurement' }, row.day)!.direction;
+      latestBySeries.set(seriesKey(row), value);
     }
-    people.get(row.user_id)!.daily[index] += amount * rate;
+    people.get(row.user_id)!.daily[index] += amount;
   }
 
   const members: (GroupCompareMember & { sortOrder: number })[] = [...people.values()].map((p) => {
@@ -153,7 +188,8 @@ export async function getGroupCompare(
 
   return {
     category: { id: cat.id, name: cat.name, units },
-    period_key: periodKey,
+    period_key: typeof over === 'string' ? over : null,
+    season: season && { id: season.id, name: season.name },
     start_date: start,
     end_date: days === 0 ? start : end,
     days,

@@ -219,3 +219,26 @@ describe('ChallengeCard', () => {
     expect(screen.getByText('Ended')).toBeInTheDocument();
   });
 });
+
+describe('Month summary during a season', () => {
+  const season = { id: 's', name: 'Ramadan 2026', start_date: '2026-11-15', end_date: '2026-12-13' };
+
+  it('adds a pill on phones', () => {
+    render(
+      <MemoryRouter>
+        <MonthSummaryCard data={dashboard({ selected_day: '2026-11-17' })} season={season} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('Ramadan, day 3')).toBeInTheDocument();
+  });
+
+  it('adds a tile on desktop', () => {
+    render(
+      <MemoryRouter>
+        <MonthSummaryTiles data={dashboard({ selected_day: '2026-11-17' })} season={season} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('Ramadan')).toBeInTheDocument();
+    expect(screen.getByText('Day 3 of 29')).toBeInTheDocument();
+  });
+});

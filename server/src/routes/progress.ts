@@ -5,6 +5,7 @@ import { validate } from '../middleware/validate';
 import { memberOf } from '../middleware/requireAuth';
 import { goalInMyGroup } from '../services/accessService';
 import { canLogInUnit } from '../services/goalTypeService';
+import { GOAL_DATE_COLUMNS } from '../services/goalDates';
 import { progressEditLimiter } from '../middleware/rateLimit';
 import { metrics } from '../metrics';
 import { logger } from '../logger';
@@ -12,6 +13,15 @@ import { onProgressLogged } from '../services/notifications/progressHook';
 
 const router = Router();
 const log = logger.child({ module: 'progress' });
+
+/** True when `day` is not one of the goal's days: nothing can be logged for it. */
+const outsideGoal = (day: string, goal: { start_date: string; end_date: string }): boolean =>
+  day < goal.start_date || day > goal.end_date;
+
+const OUTSIDE_GOAL_DATES = {
+  error: 'outside_goal_dates',
+  message: "That day is outside this goal's dates",
+} as const;
 
 const createProgressSchema = z.object({
   goal_id: z.guid(),
@@ -66,7 +76,7 @@ router.post(
       const me = memberOf(req);
 
       const { rows: goals } = await pool.query(
-        'SELECT g.status, g.unit, g.category_id FROM goals g WHERE g.id = $1 AND g.user_id = $2',
+        `SELECT g.status, g.unit, g.category_id, ${GOAL_DATE_COLUMNS} FROM goals g WHERE g.id = $1 AND g.user_id = $2`,
         [goal_id, me.id],
       );
       if (goals.length === 0) {
@@ -76,6 +86,10 @@ router.post(
       // A goal waiting for approval (or refused) cannot be logged
       if (goals[0].status !== 'active') {
         res.status(409).json({ error: 'goal_not_active' });
+        return;
+      }
+      if (outsideGoal(logged_for, goals[0])) {
+        res.status(400).json(OUTSIDE_GOAL_DATES);
         return;
       }
       if (logged_unit && !(await canLogInUnit(goals[0].category_id, goals[0].unit, logged_unit))) {
@@ -119,10 +133,11 @@ router.put(
       const fields = req.body as z.infer<typeof updateProgressSchema>;
       const me = memberOf(req);
 
-      // A unit set on an entry must convert to its goal's unit, as when it is first logged
-      if (fields.logged_unit) {
+      // A unit set on an entry must convert to its goal's unit, and a new day must be one of the
+      // goal's, as when it is first logged
+      if (fields.logged_unit || fields.logged_for !== undefined) {
         const { rows: goals } = await pool.query(
-          `SELECT g.unit, g.category_id
+          `SELECT g.unit, g.category_id, ${GOAL_DATE_COLUMNS}, p.logged_for::text AS logged_for
            FROM progress_entries p JOIN goals g ON g.id = p.goal_id
            WHERE p.id = $1 AND g.user_id = $2`,
           [id, me.id],
@@ -131,7 +146,13 @@ router.put(
           res.status(404).json({ error: 'Progress entry not found' });
           return;
         }
-        if (!(await canLogInUnit(goals[0].category_id, goals[0].unit, fields.logged_unit))) {
+        // An entry already outside the goal (its dates moved) can still be corrected where it is
+        const moved = fields.logged_for !== undefined && fields.logged_for !== goals[0].logged_for;
+        if (moved && outsideGoal(fields.logged_for!, goals[0])) {
+          res.status(400).json(OUTSIDE_GOAL_DATES);
+          return;
+        }
+        if (fields.logged_unit && !(await canLogInUnit(goals[0].category_id, goals[0].unit, fields.logged_unit))) {
           res.status(400).json({ error: 'Unit cannot be converted for this goal type' });
           return;
         }

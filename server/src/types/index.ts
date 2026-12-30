@@ -1,3 +1,5 @@
+import type { GoalSchedule } from '../services/goalPlan';
+
 export type FrequencyType = 'total' | 'daily' | 'weekly';
 export type GoalType = 'accumulation' | 'measurement';
 /** Approval state of a goal type or unit (`category_units`, `categories`) */
@@ -49,11 +51,27 @@ export interface CategoryUnit {
   sort_order: number;
 }
 
+/** A named stretch of days a group shares, like Ramadan. Goals on it move when an admin moves it. */
+export interface Season {
+  id: string;
+  name: string;
+  /** YYYY-MM-DD, both inclusive */
+  start_date: string;
+  end_date: string;
+}
+
 export interface Goal {
   id: string;
   user_id: string;
   category_id: string | null;
+  /** The month the goal starts in ('YYYY-MM'). Use the dates below for anything about time. */
   period_key: string;
+  /** YYYY-MM-DD, both inclusive */
+  start_date: string;
+  end_date: string;
+  /** null = steady */
+  schedule: GoalSchedule | null;
+  season_id: string | null;
   title: string;
   target_value: number;
   unit: string;

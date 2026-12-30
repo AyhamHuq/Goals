@@ -1,3 +1,5 @@
+import type { GoalSchedule, MonthProgress } from '../utils/goalPlan';
+
 export type FrequencyType = 'total' | 'daily' | 'weekly';
 export type GoalType = 'accumulation' | 'measurement';
 /** Whether a goal can be logged: waiting on, or refused by, a group admin's review of its type or unit. */
@@ -87,11 +89,27 @@ export interface GoalTypeRequests {
   units: UnitRequest[];
 }
 
+/** A named stretch of days a group shares, like Ramadan. Goals on it move when an admin moves it. */
+export interface Season {
+  id: string;
+  name: string;
+  /** YYYY-MM-DD, both inclusive */
+  start_date: string;
+  end_date: string;
+}
+
 export interface Goal {
   id: string;
   user_id: string;
   category_id: string | null;
+  /** The month the goal starts in ('YYYY-MM'). Use the dates below for anything about time. */
   period_key: string;
+  /** YYYY-MM-DD, both inclusive */
+  start_date: string;
+  end_date: string;
+  /** null = steady */
+  schedule: GoalSchedule | null;
+  season_id: string | null;
   title: string;
   target_value: number;
   unit: string;
@@ -120,7 +138,21 @@ export interface GoalWithProgress {
   id: string;
   user_id: string;
   category_id: string | null;
+  /** The month the goal starts in ('YYYY-MM'). Use the dates below for anything about time. */
   period_key: string;
+  /** YYYY-MM-DD, both inclusive */
+  start_date: string;
+  end_date: string;
+  /** null = steady */
+  schedule: GoalSchedule | null;
+  /** The season the goal runs over, if any */
+  season: Pick<Season, 'id' | 'name'> | null;
+  /**
+   * The goal's share of the month being viewed; null for a goal that is exactly one calendar month
+   * (its own figures are the month's). Anything about a month (Month so far, History, averages)
+   * uses `month.percentage` when there is one. See monthProgress in utils/goalPlan.ts.
+   */
+  month: MonthProgress | null;
   title: string;
   category: { id: string; name: string; units: CategoryUnit[] } | null;
   target_value: number;
@@ -172,13 +204,20 @@ export interface PersonalDashboardResponse {
   selected_day: string;
   /** YYYY-MM-DD: the last day the member logged or closed out, in any month; null if never */
   last_logged_on: string | null;
+  /** Goals running on the viewed day (in History: every goal that ran in the month) */
   goals: GoalWithProgress[];
+  /** Goals that start after the viewed day, soonest first; empty in History */
+  upcoming: GoalWithProgress[];
+  /** Goals that ended earlier in the viewed month, latest first; empty in History */
+  ended: GoalWithProgress[];
   active_challenge: ActiveChallengeInfo | null;
 }
 
 export interface UserGoalSummary {
   user: Pick<User, 'id' | 'display_name' | 'avatar_color'>;
   goals: GoalWithProgress[];
+  /** Goals that ended earlier in the viewed month: they still count in its average */
+  ended: GoalWithProgress[];
 }
 
 export interface GroupDashboardResponse {

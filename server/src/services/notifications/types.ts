@@ -127,7 +127,7 @@ export interface DeliveryResult {
   nid?: string;
 }
 
-/** One goal's standing this month, as the composer needs it (built by facts.ts). */
+/** One goal's standing, as the composer needs it (built by facts.ts). */
 export interface GoalFacts {
   goalId: string;
   title: string;
@@ -135,21 +135,27 @@ export interface GoalFacts {
   frequencyType: FrequencyType;
   goalType: GoalType;
   target: number;
-  /** Progress so far this month, in the goal's unit */
+  /** Progress so far, in the goal's unit */
   done: number;
   percentage: number;
   /** Positive = ahead of pace, negative = behind, in the goal's unit; null when there is no pace */
   paceDelta: number | null;
   /** The amount that puts the goal back on pace today (0 when on pace or ahead) */
   neededToday: number;
-  /** Days left in the month after today */
+  /** Days left in the goal after today */
   daysLeft: number;
+  /** Which day of the goal today is (1 on its first); default: the day of the month */
+  daysElapsed?: number;
+  /** False for a goal whose dates are not exactly one calendar month, so no message names a month */
+  monthGoal?: boolean;
+  /** The season the goal runs over, which messages name instead of a month */
+  seasonName?: string | null;
   /** The category's name ("Reading"), which notifications call the goal; falls back to `title` */
   categoryName?: string | null;
-  /** Per remaining day (today included) to finish the month; 0 once the goal is done */
+  /** Per remaining day (today included) to finish on time; 0 once the goal is done */
   requiredPerDay?: number;
   /**
-   * How far behind pace, in points of the month's target (0 when on pace or ahead). Comparable
+   * How far behind pace, in points of the goal's target (0 when on pace or ahead). Comparable
    * across goal types, so pickFocusGoal can rank them.
    */
   paceGapPct?: number;

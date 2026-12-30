@@ -905,6 +905,116 @@ describe('runMigrations (integration)', () => {
     });
   });
 
+  describe('migration 019 (goal dates and seasons)', () => {
+    const MIGRATION_019 = fs.readFileSync(path.join(__dirname, '..', 'migrations', '019_goal_dates.sql'), 'utf-8');
+
+    /** Runs `fn` in a transaction that is always rolled back, with one member to hang goals on. */
+    async function inScratch(fn: (client: PoolClient, userId: string, groupId: string) => Promise<void>) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const { rows: g } = await client.query("INSERT INTO groups (name) VALUES ('Migration 019') RETURNING id");
+        const { rows: u } = await client.query(
+          "INSERT INTO users (group_id, display_name) VALUES ($1, 'Maryam') RETURNING id",
+          [g[0].id],
+        );
+        await fn(client, u[0].id, g[0].id);
+      } finally {
+        await client.query('ROLLBACK');
+        client.release();
+      }
+    }
+
+    const addGoal = (client: PoolClient, userId: string, periodKey: string, extra: Record<string, unknown> = {}) => {
+      const cols = { user_id: userId, period_key: periodKey, title: 'T', target_value: 1, unit: 'pages', frequency_type: 'total', ...extra };
+      const keys = Object.keys(cols);
+      return client.query(
+        `INSERT INTO goals (${keys.join(', ')}) VALUES (${keys.map((_, i) => `$${i + 1}`).join(', ')})
+         RETURNING id, period_key, start_date::text, end_date::text, season_id`,
+        Object.values(cols),
+      );
+    };
+
+    it('gives every existing goal the dates of its month, even an impossible month', async () => {
+      await inScratch(async (client, userId) => {
+        await client.query(
+          `DROP TABLE seasons CASCADE;
+           DROP TRIGGER goals_fill_dates ON goals;
+           DROP FUNCTION goals_fill_dates();
+           ALTER TABLE goals DROP COLUMN start_date, DROP COLUMN end_date, DROP COLUMN schedule, DROP COLUMN season_id`,
+        );
+        for (const key of ['2026-01', '2026-02', '2028-02', '2026-04', '2026-13', '0000-01']) {
+          await client.query(
+            `INSERT INTO goals (user_id, period_key, title, target_value, unit, frequency_type, created_at)
+             VALUES ($1, $2, $3, 1, 'pages', 'total', '2026-06-15T12:00:00Z')`,
+            [userId, key, key],
+          );
+        }
+        await client.query(MIGRATION_019);
+        const { rows } = await client.query(
+          'SELECT title, period_key, start_date::text, end_date::text FROM goals WHERE user_id = $1 ORDER BY title',
+          [userId],
+        );
+        expect(rows.map((r) => [r.title, r.period_key, r.start_date, r.end_date])).toEqual([
+          ['0000-01', '2026-06', '2026-06-01', '2026-06-30'],
+          ['2026-01', '2026-01', '2026-01-01', '2026-01-31'],
+          ['2026-02', '2026-02', '2026-02-01', '2026-02-28'],
+          ['2026-04', '2026-04', '2026-04-01', '2026-04-30'],
+          ['2026-13', '2026-06', '2026-06-01', '2026-06-30'],
+          ['2028-02', '2028-02', '2028-02-01', '2028-02-29'],
+        ]);
+      });
+    });
+
+    it('fills in dates for an insert that only knows period_key, and keeps dates that are given', async () => {
+      await inScratch(async (client, userId) => {
+        expect((await addGoal(client, userId, '2027-02')).rows[0]).toMatchObject({
+          start_date: '2027-02-01',
+          end_date: '2027-02-28',
+        });
+        const { rows } = await addGoal(client, userId, '2027-01', { start_date: '2027-02-08', end_date: '2027-03-08' });
+        expect(rows[0]).toMatchObject({ period_key: '2027-02', start_date: '2027-02-08', end_date: '2027-03-08' });
+      });
+    });
+
+    it('moves period_key with the start date', async () => {
+      await inScratch(async (client, userId) => {
+        const { rows } = await addGoal(client, userId, '2027-02');
+        const moved = await client.query(
+          "UPDATE goals SET start_date = '2027-01-31', end_date = '2027-03-01' WHERE id = $1 RETURNING period_key",
+          [rows[0].id],
+        );
+        expect(moved.rows[0].period_key).toBe('2027-01');
+      });
+    });
+
+    it('refuses an end before the start', async () => {
+      await inScratch(async (client, userId) => {
+        await expect(
+          addGoal(client, userId, '2027-02', { start_date: '2027-02-08', end_date: '2027-02-07' }),
+        ).rejects.toThrow(/goals_dates_in_order/);
+      });
+    });
+
+    it('leaves a goal its dates when its season is deleted', async () => {
+      await inScratch(async (client, userId, groupId) => {
+        const { rows: s } = await client.query(
+          "INSERT INTO seasons (group_id, name, start_date, end_date) VALUES ($1, 'Ramadan 2027', '2027-02-08', '2027-03-08') RETURNING id",
+          [groupId],
+        );
+        const { rows } = await addGoal(client, userId, '2027-02', {
+          start_date: '2027-02-08', end_date: '2027-03-08', season_id: s[0].id,
+        });
+        await client.query('DELETE FROM seasons WHERE id = $1', [s[0].id]);
+        const { rows: after } = await client.query(
+          'SELECT season_id, start_date::text, end_date::text FROM goals WHERE id = $1',
+          [rows[0].id],
+        );
+        expect(after[0]).toEqual({ season_id: null, start_date: '2027-02-08', end_date: '2027-03-08' });
+      });
+    });
+  });
+
   it('goals table has goal_type column from migration 002', async () => {
     const { rows } = await pool.query<{ column_name: string }>(
       `SELECT column_name FROM information_schema.columns

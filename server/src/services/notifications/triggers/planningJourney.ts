@@ -7,7 +7,7 @@ import { countGoalsInPeriod, monthLabel } from './journeyQueries';
 
 /**
  * The not-setting-goals journey, in the "planning" category. Dates (the month, its end, "the 3rd")
- * are on the group's clock, like the goals' `period_key`; the hour is the member's own.
+ * are on the group's clock, like the goals' dates; the hour is the member's own.
  *
  * Pushes go out at 19:00 member-local (`PUSH_HOUR`), the email at 10:00 (`EMAIL_HOUR`). Each step
  * has a window of days rather than one day, so a member whose evening was missed (server down, a
@@ -22,7 +22,9 @@ import { countGoalsInPeriod, monthLabel } from './journeyQueries';
  *   planning_email  the 7th to the 9th (10:00)                no goals this month, goals last month         email
  *
  * "Days after joining" counts member-local dates from `users.created_at`. A goal waiting for the
- * admin's approval counts as set; an archived or rejected one doesn't. The email needs last
+ * admin's approval counts as set; an archived or rejected one doesn't, and a longer goal running
+ * this month does. The month-end message and "last month's goals" are about one-month goals only:
+ * those are what end with the month and carry over. The email needs last
  * month's goals to say anything ("November: 3 of 4 done"), so a member who never set any gets the
  * joined steps only. When the joined step and `no_goals` are both due on one evening (a member who
  * joined in the last days of last month), only the joined step goes out.
@@ -61,7 +63,7 @@ async function joinedStep(user: PlannerUser, today: string, hasGoals: () => Prom
 async function monthEndStep(user: PlannerUser, today: string): Promise<Message | null> {
   const left = daysBetween(today, monthEnd(today));
   if (left < 1 || left > 3) return null;
-  const goals = await goalFacts(user.id, today);
+  const goals = await goalFacts(user.id, today, { oneMonthOnly: true });
   if (goals.length === 0) return null;
   const onTrack = goals.filter((g) => g.percentage >= 100 || (g.paceDelta !== null && g.paceDelta >= 0)).length;
   return {
@@ -74,7 +76,8 @@ async function monthEndStep(user: PlannerUser, today: string): Promise<Message |
 }
 
 /** What last month's goals looked like at the end of last month (active, unarchived goals). */
-const lastMonthFacts = (userId: string, today: string) => goalFacts(userId, monthEnd(monthStart(today, 1)));
+const lastMonthFacts = (userId: string, today: string) =>
+  goalFacts(userId, monthEnd(monthStart(today, 1)), { oneMonthOnly: true });
 
 async function noGoalsStep(user: PlannerUser, today: string): Promise<Message | null> {
   if (!inWindow(today, 3, 6)) return null;

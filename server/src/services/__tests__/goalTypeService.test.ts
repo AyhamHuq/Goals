@@ -103,7 +103,7 @@ describe('listGoalTypes', () => {
     expect(types[0].goals_this_month).toBe(3);
 
     const [sql, params] = mockQuery.mock.calls[0];
-    expect(params).toEqual([GROUP_ID, '2026-11']);
+    expect(params).toEqual([GROUP_ID, '2026-11-01']);
     expect(sql).toMatch(/c\.status = 'approved'/);
     expect(sql).toMatch(/cu\.status = 'approved'/);
     expect(sql).toMatch(/g\.status = 'active'/);

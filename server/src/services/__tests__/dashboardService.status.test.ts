@@ -30,13 +30,13 @@ describe('goal approval status', () => {
     cat_id: 'cat-1',
     cat_name: 'Swimming',
     cat_units: [],
+    start_date: '2026-04-01',
+    end_date: '2026-04-30',
   };
 
-  /** Answers the goals query with `rows`, and every other query with no rows (current_value 0). */
+  /** Answers the goals query with `rows`, and every other query with no rows (nothing logged). */
   function dashboardOf(rows: Record<string, unknown>[]) {
-    mockQuery.mockResolvedValueOnce({ rows }).mockImplementation(async (sql: string) => ({
-      rows: /SUM\(value\)/.test(sql) ? [{ current_value: '0' }] : [],
-    }));
+    mockQuery.mockResolvedValueOnce({ rows }).mockResolvedValue({ rows: [] });
     return getPersonalDashboard(USER_ID, PERIOD, REF_DATE);
   }
 
@@ -191,6 +191,8 @@ describe('measurement goal without a start_value (type switched to measurement i
     unit: 'cm',
     cat_id: null,
     cat_name: null,
+    start_date: '2026-04-01',
+    end_date: '2026-04-30',
   };
 
   it('personal dashboard shows no progress yet instead of NaN or a false off-track', async () => {
@@ -206,7 +208,7 @@ describe('measurement goal without a start_value (type switched to measurement i
   it('personal dashboard stays neutral even when an entry exists', async () => {
     mockQuery
       .mockResolvedValueOnce({ rows: [row] })
-      .mockResolvedValueOnce({ rows: [{ value: '90.00' }] }) // latest entry
+      .mockResolvedValueOnce({ rows: [{ goal_id: 'goal-m', latest: '90.00' }] }) // values
       .mockResolvedValue({ rows: [] });
     const goal = (await getPersonalDashboard(USER_ID, PERIOD, REF_DATE)).goals[0];
     expect(goal.current_value).toBe(90);
@@ -220,7 +222,7 @@ describe('measurement goal without a start_value (type switched to measurement i
       .mockResolvedValueOnce({
         rows: [{ id: 'user-1', display_name: 'Alice', avatar_color: '#1976d2' }],
       })
-      .mockResolvedValueOnce({ rows: [{ ...row, current_value: null }] })
+      .mockResolvedValueOnce({ rows: [{ ...row, user_id: 'user-1' }] })
       .mockResolvedValue({ rows: [] });
     const goal = (await getGroupDashboard(GROUP_ID, PERIOD, REF_DATE)).users[0].goals[0];
     expect(goal.current_value).toBe(80);

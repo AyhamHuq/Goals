@@ -621,3 +621,28 @@ describe('every composable kind', () => {
     }
   });
 });
+
+describe('goals that are not one month', () => {
+  const behind = { neededToday: 12, paceDelta: -12, daysLeft: 20 };
+  const checkin = (o: Partial<GoalFacts>) =>
+    compose('pace_checkin', { goal: goal({ ...behind, ...o }), localDate: '2026-12-17', localHour: 19 }).body;
+
+  it('names the season instead of the month', () => {
+    expect(checkin({ monthGoal: false, seasonName: 'Ramadan 2027' })).toBe(
+      "You're 12 pages behind for Ramadan 2027. Logging 12 tonight puts you back on pace.",
+    );
+  });
+
+  it('names no period for other dates', () => {
+    expect(checkin({ monthGoal: false })).toBe("You're 12 pages behind. Logging 12 tonight puts you back on pace.");
+    expect(checkin({ monthGoal: false, frequencyType: 'daily', target: 12 })).toBe("Tonight's 12 pages keeps you on track.");
+  });
+
+  it('offers a stretch goal without promising the rest of a month', () => {
+    const body = compose('finished_early', {
+      goal: goal({ monthGoal: false, done: 300, daysElapsed: 60, daysLeft: 30 }),
+      localDate: '2026-12-17',
+    }).body;
+    expect(body).toBe('Nicely done. Want a stretch goal? 150 more pages fits your pace.');
+  });
+});

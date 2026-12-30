@@ -1,4 +1,5 @@
 import { pool } from '../../../db/pool';
+import { monthBounds, overlapsSql } from '../../goalDates';
 import { fmt, smallestLogFor } from '../composer';
 import type { GoalFacts, PlannerUser } from '../types';
 
@@ -16,15 +17,16 @@ export function checkInHour(user: PlannerUser): number {
 }
 
 /**
- * How many goals the member has set for `periodKey` (YYYY-MM): active or waiting for approval,
+ * How many goals of the member run in `periodKey` (YYYY-MM): active or waiting for approval,
  * not archived. A goal a group admin rejected doesn't count (the member still has none).
  */
 export async function countGoalsInPeriod(userId: string, periodKey: string): Promise<number> {
+  const { first, last } = monthBounds(periodKey);
   const { rows } = await pool.query<{ n: string }>(
     `SELECT COUNT(*)::text AS n
-     FROM goals
-     WHERE user_id = $1 AND period_key = $2 AND status <> 'rejected' AND NOT is_archived`,
-    [userId, periodKey],
+     FROM goals g
+     WHERE g.user_id = $1 AND ${overlapsSql('$2', '$3')} AND g.status <> 'rejected' AND NOT g.is_archived`,
+    [userId, first, last],
   );
   return Number(rows[0]?.n ?? 0);
 }

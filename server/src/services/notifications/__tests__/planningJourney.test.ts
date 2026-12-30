@@ -120,7 +120,7 @@ describe('planning_joined: joined with no goals', () => {
       sentFor: '2026-12-03',
       title: 'What do you want to do in December?',
     });
-    expect(mockQuery.mock.calls[0][1]).toEqual(['u1', '2026-12']);
+    expect(mockQuery.mock.calls[0][1]).toEqual(['u1', '2026-12-01', '2026-12-31']);
   });
 
   it('day 3, evening: step 3', async () => {
@@ -235,7 +235,7 @@ describe('planning_month_end: three days before the month ends', () => {
       new Date('2026-11-28T13:30:00Z'),
     );
     expect(m).toMatchObject({ kind: 'planning_month_end', sentFor: '2026-11-28' });
-    expect(mockGoalFacts).toHaveBeenCalledWith('u1', '2026-11-28');
+    expect(mockGoalFacts).toHaveBeenCalledWith('u1', '2026-11-28', { oneMonthOnly: true });
   });
 });
 
@@ -257,7 +257,7 @@ describe('planning_no_goals: the 3rd, no goals yet, goals last month', () => {
     });
     expect(m.body).toContain('Reading 300 pages');
     expect(m.body).toContain('Running 30 miles');
-    expect(mockGoalFacts).toHaveBeenCalledWith('u1', '2026-11-30');
+    expect(mockGoalFacts).toHaveBeenCalledWith('u1', '2026-11-30', { oneMonthOnly: true });
   });
 
   it('falls back to the goal title when there is no category', async () => {
@@ -294,11 +294,11 @@ describe('planning_no_goals: the 3rd, no goals yet, goals last month', () => {
   it('January looks at December, and March at February', async () => {
     lastMonthGoals = nov;
     await buildAt('2027-01-03', 19);
-    expect(mockGoalFacts).toHaveBeenCalledWith('u1', '2026-12-31');
+    expect(mockGoalFacts).toHaveBeenCalledWith('u1', '2026-12-31', { oneMonthOnly: true });
     await buildAt('2027-03-03', 19);
-    expect(mockGoalFacts).toHaveBeenCalledWith('u1', '2027-02-28');
+    expect(mockGoalFacts).toHaveBeenCalledWith('u1', '2027-02-28', { oneMonthOnly: true });
     await buildAt('2028-03-03', 19);
-    expect(mockGoalFacts).toHaveBeenCalledWith('u1', '2028-02-29');
+    expect(mockGoalFacts).toHaveBeenCalledWith('u1', '2028-02-29', { oneMonthOnly: true });
   });
 
   it('a new member in their 3-day nudge gets that one, not both on the same evening', async () => {
@@ -365,7 +365,7 @@ describe('planning_email: the 7th, still no goals', () => {
       monthLabel: 'January',
       lastMonth: { done: 1, total: 2, label: 'December' },
     });
-    expect(mockGoalFacts).toHaveBeenCalledWith('u1', '2026-12-31');
+    expect(mockGoalFacts).toHaveBeenCalledWith('u1', '2026-12-31', { oneMonthOnly: true });
   });
 
   it('the push hour sends the pushes only and the email hour the email only', async () => {

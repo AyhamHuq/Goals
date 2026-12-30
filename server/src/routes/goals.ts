@@ -1,27 +1,66 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { pool } from '../db/pool';
+import { goalWriteLimiter } from '../middleware/rateLimit';
 import { validate } from '../middleware/validate';
 import { memberOf } from '../middleware/requireAuth';
-import { resolveReadableUserId } from '../services/accessService';
+import { resolveReadableUserId, seasonInMyGroup } from '../services/accessService';
+import {
+  GOAL_DATE_COLUMNS,
+  PERIOD_KEY,
+  isIsoDay,
+  monthBounds,
+  oneMonthGoalSql,
+  overlapsSql,
+} from '../services/goalDates';
 import { resolveGoalType } from '../services/goalTypeService';
 import { appToday } from '../services/appClock';
 import { inTransaction } from '../db/transaction';
 
 const router = Router();
 
+const periodKey = z.string().regex(PERIOD_KEY, 'Must be a month written YYYY-MM');
+const goalDay = z
+  .string()
+  .refine(isIsoDay, 'Must be a date written YYYY-MM-DD')
+  .refine((d) => d >= '2000-01-01' && d <= '2100-12-31', 'Must be between 2000 and 2100');
+
+/** Why `start` to `end` cannot be a goal's dates, or null when they can. */
+function datesError(start: string, end: string): string | null {
+  if (end < start) return 'The end date is before the start date';
+  // Text comparison of YYYY-MM-DD: the same day five years on is already too far
+  const fiveYearsOn = `${Number(start.slice(0, 4)) + 5}${start.slice(4)}`;
+  return end >= fiveYearsOn ? 'A goal can run for at most 5 years' : null;
+}
+
 // user_id is accepted (old clients still send it) but ignored: goals are always created for
 // the signed-in member. goal_type is accepted too and ignored: the goal type decides it.
-const createGoalSchema = z.object({
-  user_id: z.string().optional(),
-  category_id: z.guid(),
-  period_key: z.string().regex(/^\d{4}-\d{2}$/),
-  title: z.string().max(255).default(''),
-  target_value: z.number().positive(),
-  unit: z.string().min(1).max(50),
-  frequency_type: z.enum(['total', 'daily', 'weekly']),
-  start_value: z.number().positive().optional(),
-});
+// The goal's dates come from exactly one of: period_key (that month), start_date and end_date, or
+// season_id (the season's dates).
+const createGoalSchema = z
+  .object({
+    user_id: z.string().optional(),
+    category_id: z.guid(),
+    period_key: periodKey.optional(),
+    start_date: goalDay.optional(),
+    end_date: goalDay.optional(),
+    season_id: z.guid().optional(),
+    title: z.string().max(255).default(''),
+    target_value: z.number().positive(),
+    unit: z.string().min(1).max(50),
+    frequency_type: z.enum(['total', 'daily', 'weekly']),
+    start_value: z.number().positive().optional(),
+  })
+  .superRefine((goal, ctx) => {
+    const fail = (message: string) => ctx.addIssue({ code: 'custom', message });
+    const ownDates = goal.start_date !== undefined || goal.end_date !== undefined;
+    const ways = [goal.period_key !== undefined, ownDates, goal.season_id !== undefined].filter(Boolean).length;
+    if (ways !== 1) return fail('Give one of period_key, start_date and end_date, or season_id');
+    if (!ownDates) return;
+    if (!goal.start_date || !goal.end_date) return fail('Give both start_date and end_date');
+    const error = datesError(goal.start_date, goal.end_date);
+    if (error) fail(error);
+  });
 
 const updateGoalSchema = z.object({
   title: z.string().max(255).optional(),
@@ -30,12 +69,16 @@ const updateGoalSchema = z.object({
   frequency_type: z.enum(['total', 'daily', 'weekly']).optional(),
   start_value: z.number().positive().nullable().optional(),
   category_id: z.guid().nullable().optional(),
+  start_date: goalDay.optional(),
+  end_date: goalDay.optional(),
+  /** A season sets the dates; null takes the goal off its season and keeps them */
+  season_id: z.guid().nullable().optional(),
 });
 
 const copyGoalsSchema = z.object({
   user_id: z.string().optional(), // ignored, see createGoalSchema
-  from_period_key: z.string().regex(/^\d{4}-\d{2}$/),
-  to_period_key: z.string().regex(/^\d{4}-\d{2}$/),
+  from_period_key: periodKey,
+  to_period_key: periodKey,
 });
 
 const carryOverSchema = z.object({
@@ -55,13 +98,13 @@ function unknownTypeError(status: 'unknown_category' | 'unknown_unit'): string {
   return status === 'unknown_category' ? 'Unknown category' : 'Unknown unit for this goal type';
 }
 
-// GET /api/goals?user_id=&period_key= — user_id defaults to me; anyone in my group is readable.
-// Goals waiting for approval (or refused) are private to their owner.
+// GET /api/goals?user_id=&period_key= — the goals that run in that month. user_id defaults to me;
+// anyone in my group is readable. Goals waiting for approval (or refused) are private to their owner.
 router.get('/', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { period_key } = req.query;
-    if (!period_key || typeof period_key !== 'string') {
-      res.status(400).json({ error: 'period_key query parameter is required' });
+    if (typeof period_key !== 'string' || !PERIOD_KEY.test(period_key)) {
+      res.status(400).json({ error: 'period_key query parameter must be YYYY-MM' });
       return;
     }
     const me = memberOf(req);
@@ -71,12 +114,12 @@ router.get('/', async (req: Request, res: Response, next: NextFunction): Promise
       return;
     }
     const result = await pool.query(
-      `SELECT g.*, c.name AS category_name, c.icon AS category_icon
+      `SELECT g.*, ${GOAL_DATE_COLUMNS}, c.name AS category_name, c.icon AS category_icon
        FROM goals g
        LEFT JOIN categories c ON g.category_id = c.id
-       WHERE g.user_id = $1 AND g.period_key = $2${userId === me.id ? '' : " AND g.status = 'active'"}
+       WHERE g.user_id = $1 AND ${overlapsSql('$2', '$3')}${userId === me.id ? '' : " AND g.status = 'active'"}
        ORDER BY g.created_at ASC`,
-      [userId, period_key],
+      [userId, monthBounds(period_key).first, monthBounds(period_key).last],
     );
     res.json(result.rows);
   } catch (err) {
@@ -87,23 +130,25 @@ router.get('/', async (req: Request, res: Response, next: NextFunction): Promise
 // POST /api/goals/copy-from-previous — must come BEFORE /:id routes
 router.post(
   '/copy-from-previous',
+  goalWriteLimiter,
   validate(copyGoalsSchema),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { from_period_key, to_period_key } = req.body as z.infer<typeof copyGoalsSchema>;
       const me = memberOf(req);
 
+      // Only one-month goals are copied; a longer one is still running or has its own dates.
       // Only active goals whose type and unit are still approved carry over: a waiting or refused
       // goal has nothing to continue, and a type or unit that was rejected since cannot be used
       const source = await pool.query(
         `SELECT g.* FROM goals g
          JOIN categories c ON c.id = g.category_id AND c.status = 'approved'
-         WHERE g.user_id = $1 AND g.period_key = $2 AND g.is_archived = FALSE AND g.status = 'active'
+         WHERE g.user_id = $1 AND ${oneMonthGoalSql('$2')} AND g.is_archived = FALSE AND g.status = 'active'
            AND EXISTS (SELECT 1 FROM category_units cu
                        WHERE cu.category_id = g.category_id AND lower(cu.name) = lower(g.unit)
                          AND cu.status = 'approved')
          ORDER BY g.created_at ASC`,
-        [me.id, from_period_key],
+        [me.id, monthBounds(from_period_key).first],
       );
 
       const goals = source.rows;
@@ -155,10 +200,12 @@ function previousPeriodKey(today: string): string {
 // POST /api/goals/carry-over — the "New month" screen: last month's goals become this month's, each
 // with the target the member chose. Only my own goals from the month before the current one, and
 // only those whose type and unit are still approved, so there is nothing to approve again. All or
-// none; refused (409) when I already have a goal of that type this month, which also makes a
-// double tap harmless.
+// none; refused (409) when I already have a goal of that type for this month, which also makes a
+// double tap harmless. Only one-month goals count on both sides: a longer goal is neither carried
+// over nor in the way.
 router.post(
   '/carry-over',
+  goalWriteLimiter,
   validate(carryOverSchema),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
@@ -181,8 +228,8 @@ router.post(
            LEFT JOIN categories c ON c.id = g.category_id AND c.group_id = $3
            LEFT JOIN category_units cu ON cu.category_id = c.id AND lower(cu.name) = lower(g.unit)
                                       AND cu.status = 'approved'
-           WHERE g.id = ANY($1::uuid[]) AND g.user_id = $2 AND g.period_key = $4`,
-          [picks.map((p) => p.from_goal_id), me.id, me.group_id, lastPeriod],
+           WHERE g.id = ANY($1::uuid[]) AND g.user_id = $2 AND ${oneMonthGoalSql('$4')}`,
+          [picks.map((p) => p.from_goal_id), me.id, me.group_id, `${lastPeriod}-01`],
         );
         const byId = new Map(sources.map((s) => [s.id as string, s]));
         if (picks.some((p) => !byId.has(p.from_goal_id))) {
@@ -195,9 +242,9 @@ router.post(
         const categoryIds = [...new Set(sources.map((s) => s.category_id as string))];
         const { rows: existing } = await client.query(
           `SELECT DISTINCT c.name FROM goals g JOIN categories c ON c.id = g.category_id
-           WHERE g.user_id = $1 AND g.period_key = $2 AND g.category_id = ANY($3::uuid[])
+           WHERE g.user_id = $1 AND ${oneMonthGoalSql('$2')} AND g.category_id = ANY($3::uuid[])
            ORDER BY c.name`,
-          [me.id, thisPeriod, categoryIds],
+          [me.id, `${thisPeriod}-01`, categoryIds],
         );
         if (existing.length > 0) {
           throw new CarryOverRefusal(409, `You already have a ${existing[0].name} goal this month`);
@@ -219,9 +266,9 @@ router.post(
             startValue = parseFloat(from);
           }
           const { rows } = await client.query(
-            `INSERT INTO goals (user_id, category_id, period_key, title, target_value, unit, frequency_type, goal_type, start_value)
+            `INSERT INTO goals AS g (user_id, category_id, period_key, title, target_value, unit, frequency_type, goal_type, start_value)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-             RETURNING *`,
+             RETURNING *, ${GOAL_DATE_COLUMNS}`,
             [
               me.id,
               src.category_id,
@@ -250,15 +297,32 @@ router.post(
   },
 );
 
+/** The first and last day a new goal asks for; null for a season that is not my group's. */
+async function newGoalDates(
+  me: ReturnType<typeof memberOf>,
+  goal: z.infer<typeof createGoalSchema>,
+): Promise<{ start: string; end: string; seasonId: string | null } | null> {
+  if (goal.season_id) {
+    const season = await seasonInMyGroup(me, goal.season_id);
+    return season && { start: season.start_date, end: season.end_date, seasonId: season.id };
+  }
+  if (goal.period_key) {
+    const { first, last } = monthBounds(goal.period_key);
+    return { start: first, end: last, seasonId: null };
+  }
+  return { start: goal.start_date!, end: goal.end_date!, seasonId: null };
+}
+
 // POST /api/goals — the unit must belong to the goal type, which also decides goal_type. A goal on
 // my own pending type or unit is created 'pending': it shows for me, but cannot be logged yet.
 router.post(
   '/',
+  goalWriteLimiter,
   validate(createGoalSchema),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const { category_id, period_key, title, target_value, unit, frequency_type, start_value } =
-        req.body as z.infer<typeof createGoalSchema>;
+      const body = req.body as z.infer<typeof createGoalSchema>;
+      const { category_id, title, target_value, unit, frequency_type, start_value } = body;
       const me = memberOf(req);
 
       const resolved = await resolveGoalType(me, category_id, unit, { allowOwnPending: true });
@@ -271,14 +335,20 @@ router.post(
         return;
       }
 
+      const dates = await newGoalDates(me, body);
+      if (!dates) {
+        res.status(400).json({ error: 'Unknown season' });
+        return;
+      }
+
       const result = await pool.query(
-        `INSERT INTO goals (user_id, category_id, period_key, title, target_value, unit, frequency_type, goal_type, start_value, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-         RETURNING *`,
+        `INSERT INTO goals AS g (user_id, category_id, period_key, title, target_value, unit, frequency_type, goal_type, start_value, status, start_date, end_date, season_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+         RETURNING *, ${GOAL_DATE_COLUMNS}`,
         [
           me.id,
           resolved.category.id,
-          period_key,
+          dates.start.slice(0, 7),
           title,
           target_value,
           resolved.unit,
@@ -286,6 +356,9 @@ router.post(
           resolved.category.goal_type,
           start_value ?? null,
           resolved.goalStatus,
+          dates.start,
+          dates.end,
+          dates.seasonId,
         ],
       );
       res.status(201).json(result.rows[0]);
@@ -300,12 +373,18 @@ router.post(
 // refused goal is "moved to a type").
 router.put(
   '/:id',
+  goalWriteLimiter,
   validate(updateGoalSchema),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { id } = req.params;
       const me = memberOf(req);
       const fields = req.body as z.infer<typeof updateGoalSchema>;
+      const newDates = fields.start_date !== undefined || fields.end_date !== undefined;
+      if (fields.season_id && newDates) {
+        res.status(400).json({ error: 'Give a season or dates, not both' });
+        return;
+      }
 
       const setClauses: string[] = [];
       const values: unknown[] = [];
@@ -358,6 +437,44 @@ router.put(
         }
       }
 
+      // The goal's dates: a season's, or ones set by hand, which take it off its season
+      if (fields.season_id) {
+        const season = await seasonInMyGroup(me, fields.season_id);
+        if (!season) {
+          res.status(400).json({ error: 'Unknown season' });
+          return;
+        }
+        set('season_id', season.id);
+        set('start_date', season.start_date);
+        set('end_date', season.end_date);
+      } else {
+        let detach = fields.season_id === null;
+        if (newDates) {
+          const { rows } = await pool.query(
+            `SELECT ${GOAL_DATE_COLUMNS} FROM goals g WHERE g.id = $1 AND g.user_id = $2`,
+            [id, me.id],
+          );
+          if (rows.length === 0) {
+            res.status(404).json({ error: 'Goal not found' });
+            return;
+          }
+          const start = fields.start_date ?? rows[0].start_date;
+          const end = fields.end_date ?? rows[0].end_date;
+          // Sending the dates a goal already has changes nothing, its season included
+          if (start !== rows[0].start_date || end !== rows[0].end_date) {
+            const error = datesError(start, end);
+            if (error) {
+              res.status(400).json({ error });
+              return;
+            }
+            set('start_date', start);
+            set('end_date', end);
+            detach = true;
+          }
+        }
+        if (detach) set('season_id', null);
+      }
+
       if (fields.title !== undefined) set('title', fields.title);
       if (fields.target_value !== undefined) set('target_value', fields.target_value);
       if (fields.frequency_type !== undefined) set('frequency_type', fields.frequency_type);
@@ -372,10 +489,13 @@ router.put(
       }
 
       if (setClauses.length === 0) {
-        // Only possible when the body held nothing but an unchanged type and unit
-        const unchanged = fields.category_id !== undefined || fields.unit !== undefined;
+        // Only possible when the body held nothing but an unchanged type, unit or dates
+        const unchanged = fields.category_id !== undefined || fields.unit !== undefined || newDates;
         const current = unchanged
-          ? await pool.query('SELECT * FROM goals WHERE id = $1 AND user_id = $2', [id, me.id])
+          ? await pool.query(
+              `SELECT g.*, ${GOAL_DATE_COLUMNS} FROM goals g WHERE g.id = $1 AND g.user_id = $2`,
+              [id, me.id],
+            )
           : null;
         if (current && current.rows.length > 0) {
           res.json(current.rows[0]);
@@ -389,8 +509,8 @@ router.put(
       values.push(id, me.id);
 
       const result = await pool.query(
-        `UPDATE goals SET ${setClauses.join(', ')}
-         WHERE id = $${paramIdx} AND user_id = $${paramIdx + 1} RETURNING *`,
+        `UPDATE goals g SET ${setClauses.join(', ')}
+         WHERE g.id = $${paramIdx} AND g.user_id = $${paramIdx + 1} RETURNING *, ${GOAL_DATE_COLUMNS}`,
         values,
       );
 
@@ -406,7 +526,7 @@ router.put(
 );
 
 // DELETE /api/goals/:id — only my own goals
-router.delete('/:id', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.delete('/:id', goalWriteLimiter, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { id } = req.params;
     const result = await pool.query(

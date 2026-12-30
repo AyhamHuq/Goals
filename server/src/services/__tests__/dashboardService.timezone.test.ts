@@ -33,9 +33,9 @@ beforeEach(() => {
 function mockOneTotalGoal() {
   mockQuery
     .mockResolvedValueOnce({
-      rows: [{ id: 'goal-1', title: 'Read', frequency_type: 'total', target_value: '31.00', unit: 'books', cat_id: null, cat_name: null }],
+      rows: [{ id: 'goal-1', title: 'Read', frequency_type: 'total', target_value: '31.00', unit: 'books', cat_id: null, cat_name: null, start_date: '2026-12-01', end_date: '2026-12-31' }],
     })
-    .mockResolvedValueOnce({ rows: [{ current_value: '0.00' }] }) // SUM progress
+    .mockResolvedValueOnce({ rows: [] }) // values: nothing logged
     .mockResolvedValueOnce({ rows: [] }) // recent entries
     .mockResolvedValueOnce({ rows: [] }) // day entries
     .mockResolvedValueOnce({ rows: [] }) // likes

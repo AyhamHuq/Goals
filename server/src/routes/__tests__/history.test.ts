@@ -35,7 +35,7 @@ describe('GET /api/history', () => {
     const res = await request(app).get('/api/history');
     expect(res.status).toBe(200);
     expect(res.body).toEqual(['2026-04', '2026-03', '2026-02']);
-    expect(mockQuery.mock.calls[0][1]).toEqual([ME_ID]);
+    expect(mockQuery.mock.calls[0][1]).toEqual([ME_ID, expect.any(String)]);
   });
 
   it('lists only periods that have active goals', async () => {
@@ -51,7 +51,7 @@ describe('GET /api/history', () => {
     const res = await request(app).get(`/api/history?user_id=${TEAMMATE_ID}`);
     expect(res.status).toBe(200);
     expect(mockQuery.mock.calls[0][1]).toEqual([TEAMMATE_ID, MY_GROUP_ID]);
-    expect(mockQuery.mock.calls[1][1]).toEqual([TEAMMATE_ID]);
+    expect(mockQuery.mock.calls[1][1]).toEqual([TEAMMATE_ID, expect.any(String)]);
   });
 
   it("returns 404 for another group's user", async () => {
@@ -76,7 +76,7 @@ describe('GET /api/history/:period_key', () => {
     const res = await request(app).get('/api/history/2026-03');
     expect(res.status).toBe(200);
     expect(res.body.period_key).toBe('2026-03');
-    expect(mockPersonal).toHaveBeenCalledWith(ME_ID, '2026-03', undefined, { activeOnly: true });
+    expect(mockPersonal).toHaveBeenCalledWith(ME_ID, '2026-03', undefined, { activeOnly: true, history: true });
   });
 
   it("returns 404 for another group's user and never builds the dashboard", async () => {

@@ -1,3 +1,4 @@
+import { appToday } from '../../services/appClock';
 import request from 'supertest';
 import { app } from '../../app';
 
@@ -57,7 +58,7 @@ beforeEach(() => {
   mockMember();
 });
 
-const THIS_MONTH = new Date().toISOString().slice(0, 7);
+const THIS_MONTH = appToday().slice(0, 7);
 
 const unit = (over: Record<string, unknown> = {}) => ({
   id: 'u-1',
@@ -144,7 +145,7 @@ describe('GET /api/categories', () => {
     await request(app).get('/api/categories');
 
     const [sql, params] = mockQuery.mock.calls[0];
-    expect(params).toEqual([MY_GROUP_ID, THIS_MONTH]);
+    expect(params).toEqual([MY_GROUP_ID, `${THIS_MONTH}-01`]);
     expect(sql).toMatch(/FROM categories/);
     expect(sql).toMatch(/c\.status = 'approved'/);
     expect(sql).toMatch(/cu\.status = 'approved'/);

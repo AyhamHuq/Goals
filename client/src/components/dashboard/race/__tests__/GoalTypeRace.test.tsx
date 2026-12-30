@@ -48,11 +48,11 @@ const sara = who('sara', 'Sara');
 const adam = who('adam', 'Adam');
 
 const users: UserGoalSummary[] = [
-  { user: me, goals: [goal('quran', 'Quran', quranUnits), goal('learn', 'Learning', minutes), goal('weight', 'Weight', [unit('kg', 1, true)], 'measurement')] },
-  { user: layla, goals: [goal('quran', 'Quran', quranUnits), goal('fit', 'Fitness', minutes), goal('swim', 'Swimming', [unit('laps', 1, true)])] },
-  { user: omar, goals: [goal('quran', 'Quran', quranUnits)] },
-  { user: sara, goals: [goal('quran', 'Quran', quranUnits)] },
-  { user: adam, goals: [goal('learn', 'Learning', minutes), goal('fit', 'Fitness', minutes), goal('weight', 'Weight', [unit('kg', 1, true)], 'measurement')] },
+  { user: me, goals: [goal('quran', 'Quran', quranUnits), goal('learn', 'Learning', minutes), goal('weight', 'Weight', [unit('kg', 1, true)], 'measurement')], ended: [] },
+  { user: layla, goals: [goal('quran', 'Quran', quranUnits), goal('fit', 'Fitness', minutes), goal('swim', 'Swimming', [unit('laps', 1, true)])], ended: [] },
+  { user: omar, goals: [goal('quran', 'Quran', quranUnits)], ended: [] },
+  { user: sara, goals: [goal('quran', 'Quran', quranUnits)], ended: [] },
+  { user: adam, goals: [goal('learn', 'Learning', minutes), goal('fit', 'Fitness', minutes), goal('weight', 'Weight', [unit('kg', 1, true)], 'measurement')], ended: [] },
 ];
 
 const steady = (perDay: number, last?: number) => [...Array(9).fill(perDay), last ?? perDay];
@@ -344,9 +344,9 @@ describe('GoalTypeRace', () => {
 
     it('says there is nothing to compare when no type has two people', () => {
       const lonely: UserGoalSummary[] = [
-        { user: me, goals: [goal('quran', 'Quran', quranUnits)] },
-        { user: layla, goals: [goal('fit', 'Fitness', minutes)] },
-        { user: omar, goals: [goal('weight', 'Weight', [unit('kg', 1, true)], 'measurement')] },
+        { user: me, goals: [goal('quran', 'Quran', quranUnits)], ended: [] },
+        { user: layla, goals: [goal('fit', 'Fitness', minutes)], ended: [] },
+        { user: omar, goals: [goal('weight', 'Weight', [unit('kg', 1, true)], 'measurement')], ended: [] },
       ];
       renderRace({ users: lonely });
       expect(screen.getByText('Nothing to compare yet. A goal type needs two people this month.')).toBeInTheDocument();

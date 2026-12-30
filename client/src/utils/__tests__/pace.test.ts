@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest';
+import { makeGoal as baseGoal } from '../../test/makeGoal';
 import type { GoalWithProgress } from '../../types';
 import {
   paceStatus,
   paceTickPct,
   paceDeltaText,
-  monthlyTarget,
   projectFinish,
   quickAmounts,
   todayLoggedText,
@@ -13,7 +13,7 @@ import {
 } from '../pace';
 
 function makeGoal(overrides: Partial<GoalWithProgress> = {}): GoalWithProgress {
-  return {
+  return baseGoal({
     id: 'g1',
     user_id: 'u1',
     category_id: null,
@@ -35,8 +35,11 @@ function makeGoal(overrides: Partial<GoalWithProgress> = {}): GoalWithProgress {
     like_count: 0,
     liked_by: [],
     ...overrides,
-  };
+  });
 }
+
+/** The day the goals are looked at */
+const DAY = '2026-11-17';
 
 const weight = (overrides: Partial<GoalWithProgress> = {}) =>
   makeGoal({
@@ -54,95 +57,86 @@ const weight = (overrides: Partial<GoalWithProgress> = {}) =>
 
 describe('paceStatus', () => {
   it('is null when the server has no pace for the goal', () => {
-    expect(paceStatus(makeGoal({ on_track: null, expected_value: null }))).toBeNull();
+    expect(paceStatus(makeGoal({ on_track: null, expected_value: null }), DAY)).toBeNull();
   });
 
   it('is "on" when on track', () => {
-    expect(paceStatus(makeGoal())).toBe('on');
+    expect(paceStatus(makeGoal(), DAY)).toBe('on');
   });
 
   it('is "close" when behind but at least 80% of the expected amount', () => {
-    expect(paceStatus(makeGoal({ current_value: 140, expected_value: 170, on_track: false }))).toBe('close');
+    expect(paceStatus(makeGoal({ current_value: 140, expected_value: 170, on_track: false }), DAY)).toBe('close');
   });
 
   it('is "behind" below 80% of the expected amount', () => {
-    expect(paceStatus(makeGoal({ current_value: 100, expected_value: 170, on_track: false }))).toBe('behind');
+    expect(paceStatus(makeGoal({ current_value: 100, expected_value: 170, on_track: false }), DAY)).toBe('behind');
   });
 
   it('measures a measurement goal by the share of the expected change made', () => {
     // expected to have moved 4 lbs (192 → 188), moved 3.6 (→ 188.4): 90%
-    expect(paceStatus(weight())).toBe('close');
+    expect(paceStatus(weight(), DAY)).toBe('close');
     // moved only 1 lb of the expected 4
-    expect(paceStatus(weight({ current_value: 191 }))).toBe('behind');
-    expect(paceStatus(weight({ current_value: 187.5, on_track: true }))).toBe('on');
-  });
-});
-
-describe('monthlyTarget', () => {
-  it('uses the exact month length for daily goals and whole weeks for weekly ones', () => {
-    expect(monthlyTarget(makeGoal({ frequency_type: 'total', target_value: 300 }))).toBe(300);
-    expect(monthlyTarget(makeGoal({ frequency_type: 'daily', target_value: 30 }))).toBe(900); // November: 30 days
-    expect(monthlyTarget(makeGoal({ frequency_type: 'weekly', target_value: 3 }))).toBe(15); // ceil(30/7) = 5 weeks
-    expect(monthlyTarget(makeGoal({ period_key: '2026-10', frequency_type: 'daily', target_value: 10 }))).toBe(310);
+    expect(paceStatus(weight({ current_value: 191 }), DAY)).toBe('behind');
+    expect(paceStatus(weight({ current_value: 187.5, on_track: true }), DAY)).toBe('on');
   });
 });
 
 describe('paceTickPct', () => {
   it('places the tick at the expected share of the monthly target', () => {
-    expect(paceTickPct(makeGoal())).toBeCloseTo(56.67, 1);
+    expect(paceTickPct(makeGoal(), DAY)).toBeCloseTo(56.67, 1);
   });
 
   it('is null without an expected value', () => {
-    expect(paceTickPct(makeGoal({ expected_value: null, on_track: null }))).toBeNull();
+    expect(paceTickPct(makeGoal({ expected_value: null, on_track: null }), DAY)).toBeNull();
   });
 
   it('uses the expected share of the change for measurement goals', () => {
-    expect(paceTickPct(weight())).toBeCloseTo(57.14, 1); // 4 of 7 lbs
+    expect(paceTickPct(weight(), DAY)).toBeCloseTo(57.14, 1); // 4 of 7 lbs
   });
 
   it('clamps to 0–100', () => {
-    expect(paceTickPct(makeGoal({ expected_value: 400 }))).toBe(100);
+    expect(paceTickPct(makeGoal({ expected_value: 400 }), DAY)).toBe(100);
   });
 });
 
 describe('paceDeltaText', () => {
   it('says how far ahead an accumulation goal is', () => {
-    expect(paceDeltaText(makeGoal())).toBe('12 pages ahead of pace');
+    expect(paceDeltaText(makeGoal(), DAY)).toBe('12 pages ahead of pace');
   });
 
   it('says how far behind it is', () => {
-    expect(paceDeltaText(makeGoal({ current_value: 115, expected_value: 170, on_track: false }))).toBe(
+    expect(paceDeltaText(makeGoal({ current_value: 115, expected_value: 170, on_track: false }), DAY)).toBe(
       '55 pages behind pace',
     );
   });
 
   it('has a short form for tight layouts', () => {
-    expect(paceDeltaText(makeGoal(), { short: true })).toBe('12 pages ahead');
+    expect(paceDeltaText(makeGoal(), DAY, { short: true })).toBe('12 pages ahead');
   });
 
   it('works in the direction of a measurement goal', () => {
-    expect(paceDeltaText(weight())).toBe('0.4 lbs behind pace');
-    expect(paceDeltaText(weight({ current_value: 187, on_track: true }))).toBe('1 lbs ahead of pace');
+    expect(paceDeltaText(weight(), DAY)).toBe('0.4 lbs behind pace');
+    expect(paceDeltaText(weight({ current_value: 187, on_track: true }), DAY)).toBe('1 lbs ahead of pace');
   });
 
   it('reads "Right on pace" when there is no difference', () => {
-    expect(paceDeltaText(makeGoal({ current_value: 170 }))).toBe('Right on pace');
+    expect(paceDeltaText(makeGoal({ current_value: 170 }), DAY)).toBe('Right on pace');
   });
 
   it('is null when the goal has no pace', () => {
-    expect(paceDeltaText(makeGoal({ expected_value: null, on_track: null }))).toBeNull();
+    expect(paceDeltaText(makeGoal({ expected_value: null, on_track: null }), DAY)).toBeNull();
   });
 
   it('uses the scaled display unit (minutes shown as hours)', () => {
     const g = makeGoal({ frequency_type: 'daily', target_value: 30, unit: 'minutes', current_value: 600, expected_value: 510 });
-    expect(paceDeltaText(g)).toBe('1.5 hours ahead of pace');
+    expect(paceDeltaText(g, DAY)).toBe('1.5 hours ahead of pace');
   });
 });
 
 describe('projectFinish', () => {
   it('projects the finish date at the current daily rate', () => {
     // 182 pages in 17 days ≈ 10.7/day; 118 left → 12 more days → Nov 29
-    const p = projectFinish(makeGoal(), 17, '2026-11-17');
+    const p = projectFinish(makeGoal(), '2026-11-17');
     expect(p).not.toBeNull();
     expect(p!.perDay).toBeCloseTo(10.71, 1);
     expect(p!.finishDate).toBe('2026-11-29');
@@ -151,22 +145,22 @@ describe('projectFinish', () => {
   });
 
   it('reports a late finish and the daily amount still needed', () => {
-    const p = projectFinish(makeGoal({ current_value: 60 }), 17, '2026-11-17');
+    const p = projectFinish(makeGoal({ current_value: 60 }), '2026-11-17');
     expect(p!.onTime).toBe(false);
     expect(p!.requiredPerDay).toBeCloseTo(240 / 13, 1);
   });
 
   it('is done once the target is reached', () => {
-    expect(projectFinish(makeGoal({ current_value: 300 }), 17, '2026-11-17')!.done).toBe(true);
+    expect(projectFinish(makeGoal({ current_value: 300 }), '2026-11-17')!.done).toBe(true);
   });
 
   it('is null with nothing logged yet', () => {
-    expect(projectFinish(makeGoal({ current_value: 0 }), 5, '2026-11-05')).toBeNull();
+    expect(projectFinish(makeGoal({ current_value: 0 }), '2026-11-05')).toBeNull();
   });
 
   it('projects measurement goals toward the target', () => {
     // moved 3.6 lbs in 17 days; 3.4 left at ~0.21/day → 17 more days → Dec 4, too late
-    const p = projectFinish(weight(), 17, '2026-11-17');
+    const p = projectFinish(weight(), '2026-11-17');
     expect(p!.onTime).toBe(false);
   });
 });
@@ -231,7 +225,7 @@ const QURAN = {
 describe('goalFigures', () => {
   it('keeps a convertible goal in its own unit', () => {
     const f = goalFigures(makeGoal({ category: QURAN }));
-    expect(f).toMatchObject({ unit: 'pages', monthlyTarget: 300, isApprox: false });
+    expect(f).toMatchObject({ unit: 'pages', target: 300, isApprox: false });
     expect(f.current).toBeCloseTo(182);
     expect(f.expected).toBeCloseTo(170);
   });
@@ -239,20 +233,20 @@ describe('goalFigures', () => {
   it('keeps a convertible goal in its own unit when it is not the main unit', () => {
     // 15 juz is the biggest unit that reaches 1, so the goal's own unit is what the card shows
     const f = goalFigures(makeGoal({ category: QURAN, unit: 'juz', target_value: 15, current_value: 9, expected_value: 8 }));
-    expect(f).toMatchObject({ unit: 'juz', monthlyTarget: 15 });
+    expect(f).toMatchObject({ unit: 'juz', target: 15 });
     expect(f.current).toBeCloseTo(9);
   });
 
   it('keeps the readable scaling when the category has no conversion', () => {
     const goal = { frequency_type: 'daily' as const, target_value: 30, unit: 'minutes', current_value: 600 };
-    const expected = { unit: 'hours', monthlyTarget: 15, isApprox: true };
+    const expected = { unit: 'hours', target: 15, isApprox: true };
     expect(goalFigures(makeGoal({ ...goal }))).toMatchObject(expected);
     const noRates = { id: 'c', name: 'Fitness', units: [unit('minutes', 1, true), unit('steps', null)] };
     expect(goalFigures(makeGoal({ ...goal, category: noRates }))).toMatchObject(expected);
   });
 
   it('says how far ahead in the goal’s unit for convertible goals', () => {
-    expect(paceDeltaText(makeGoal({ category: QURAN }))).toBe('12 pages ahead of pace');
+    expect(paceDeltaText(makeGoal({ category: QURAN }), DAY)).toBe('12 pages ahead of pace');
   });
 });
 
@@ -270,9 +264,9 @@ describe('progressSeries', () => {
     ]);
   });
 
-  it('ignores entries after the selected day or outside the month', () => {
+  it('ignores entries after the selected day, and counts earlier ones on the first day', () => {
     const points = progressSeries(makeGoal(), [e('2026-10-31', 50), e('2026-11-02', 4), e('2026-11-05', 9)], '2026-11-03');
-    expect(points.map((p) => p.value)).toEqual([0, 0, 4, 4]);
+    expect(points.map((p) => p.value)).toEqual([0, 50, 54, 54]);
   });
 
   it('accepts ISO timestamps as dates', () => {

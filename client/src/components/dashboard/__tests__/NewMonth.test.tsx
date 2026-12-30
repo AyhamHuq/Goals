@@ -1,4 +1,5 @@
 import React from 'react';
+import { makeGoal as baseGoal } from '../../../test/makeGoal';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -17,7 +18,7 @@ vi.mock('../../Toast', () => ({ useToast: () => ({ showToast: vi.fn() }) }));
 import NewMonth from '../NewMonth';
 
 function goal(over: Partial<GoalWithProgress>): GoalWithProgress {
-  return {
+  return baseGoal({
     id: 'g',
     user_id: 'me',
     category_id: 'c',
@@ -44,7 +45,7 @@ function goal(over: Partial<GoalWithProgress>): GoalWithProgress {
     like_count: 0,
     liked_by: [],
     ...over,
-  };
+  });
 }
 
 const RUN = goal({ id: 'run', title: 'Run', target_value: 100, current_value: 100, percentage: 100 });
@@ -54,6 +55,7 @@ const PRAY = goal({ id: 'pray', title: 'Pray on time', unit: 'times', frequency_
 const member = (id: string, name: string, goals: number) => ({
   user: { id, display_name: name, avatar_color: '#000' },
   goals: Array.from({ length: goals }, () => goal({})),
+  ended: [],
 });
 
 beforeEach(() => {

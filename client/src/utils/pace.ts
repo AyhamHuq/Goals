@@ -1,12 +1,13 @@
-import { addDays, format, getDaysInMonth, parseISO } from 'date-fns';
+import { addDays, format, parseISO } from 'date-fns';
 import { GoalWithProgress } from '../types';
 import { COLORS } from '../theme/tokens';
 import { convertibleUnits, convertUnit } from '../constants/unitConversions';
 import { fmtValue, getMonthlyDisplay, MonthlyDisplay } from './frequency';
+import { dayOfGoal, goalLength, phaseOn, planTotal, progressOf } from './goalPlan';
 
 // Pace helpers for the redesign: where a goal should be by the selected day and how it compares.
-// The server supplies expected_value (linear pace for every goal type); these turn it into the
-// tick, colour and copy the cards show.
+// The server supplies expected_value (from the goal's plan); these turn it into the tick, colour
+// and copy the cards show.
 
 export type PaceStatus = 'on' | 'close' | 'behind';
 
@@ -37,67 +38,61 @@ export function goalFigures(goal: GoalWithProgress): MonthlyDisplay {
   const back = (v: number) => convertUnit(v, m.unit, goal.unit, units);
   return {
     ...m,
-    monthlyTarget: Math.round(back(m.monthlyTarget) * 100) / 100,
+    target: Math.round(back(m.target) * 100) / 100,
     current: back(m.current),
     expected: m.expected !== null ? back(m.expected) : null,
     unit: goal.unit,
   };
 }
 
+/** An amount of the goal (in its own unit) as goalFigures would show it. */
+export function shownAmount(goal: GoalWithProgress, amount: number): number {
+  return goalFigures({ ...goal, current_value: amount }).current;
+}
+
 /** Colour for a goal's bar and delta text; ink when the goal has no pace. */
-export function paceColor(goal: GoalWithProgress): string {
-  const status = paceStatus(goal);
+export function paceColor(goal: GoalWithProgress, day: string): string {
+  const status = paceStatus(goal, day);
   return status ? PACE_COLOR[status] : COLORS.ink;
 }
 
-function daysInPeriod(periodKey: string): number {
-  return getDaysInMonth(parseISO(`${periodKey}-01`));
+/**
+ * The stretch a measurement goal is in on `day`: the reading it started from, the one it heads for,
+ * which way that is (+1 up, -1 down, e.g. weight loss) and its dates.
+ */
+export function legOn(goal: GoalWithProgress, day: string) {
+  const phase = phaseOn(goal, day);
+  if (phase) return phase;
+  // Without a start reading there is no plan; measure from where the goal is now
+  const from = goal.current_value;
+  const direction = goal.target_value >= from ? 1 : -1;
+  return { from, to: goal.target_value, direction, from_date: goal.start_date, until: goal.end_date } as const;
 }
 
-/** +1 when a measurement goal counts up to its target, -1 when it counts down (e.g. weight loss). */
-function direction(goal: GoalWithProgress): number {
-  const start = goal.start_value ?? goal.current_value;
-  return goal.target_value >= start ? 1 : -1;
-}
-
-/** Progress made from the start value, in the goal's direction (measurement goals). */
-function movedSoFar(goal: GoalWithProgress, value: number): number {
-  const start = goal.start_value ?? goal.current_value;
-  return (value - start) * direction(goal);
-}
-
-export function paceStatus(goal: GoalWithProgress): PaceStatus | null {
+export function paceStatus(goal: GoalWithProgress, day: string): PaceStatus | null {
   if (goal.on_track === null || goal.expected_value === null) return null;
   if (goal.on_track) return 'on';
   if (goal.goal_type === 'measurement') {
-    const expectedMove = movedSoFar(goal, goal.expected_value);
+    const { from, direction } = legOn(goal, day);
+    const expectedMove = (goal.expected_value - from) * direction;
     if (expectedMove <= 0) return 'behind';
-    return movedSoFar(goal, goal.current_value) / expectedMove >= CLOSE_RATIO ? 'close' : 'behind';
+    return ((goal.current_value - from) * direction) / expectedMove >= CLOSE_RATIO ? 'close' : 'behind';
   }
   if (goal.expected_value <= 0) return 'behind';
   return goal.current_value / goal.expected_value >= CLOSE_RATIO ? 'close' : 'behind';
 }
 
-/** The month's whole target in the goal's unit, matching the server's percentage maths. */
-export function monthlyTarget(goal: GoalWithProgress): number {
-  const days = daysInPeriod(goal.period_key);
-  if (goal.frequency_type === 'daily') return goal.target_value * days;
-  if (goal.frequency_type === 'weekly') return goal.target_value * Math.ceil(days / 7);
-  return goal.target_value;
-}
-
 const clampPct = (n: number) => Math.max(0, Math.min(100, n));
 
 /** Where the "you should be here today" tick sits on the bar, 0–100, or null without a pace. */
-export function paceTickPct(goal: GoalWithProgress): number | null {
+export function paceTickPct(goal: GoalWithProgress, day: string): number | null {
   if (goal.expected_value === null) return null;
   if (goal.goal_type === 'measurement') {
-    const start = goal.start_value ?? goal.current_value;
-    const span = Math.abs(goal.target_value - start);
-    if (span === 0) return null;
-    return clampPct((Math.abs(goal.expected_value - start) / span) * 100);
+    // The distance along the plan's path, as the server's percentage measures it
+    if (goal.start_value === null || goal.start_value === goal.target_value && !goal.schedule?.phases.length) return null;
+    return clampPct(progressOf(goal, goal.expected_value, day));
   }
-  const total = monthlyTarget(goal);
+  const total = planTotal(goal);
   if (total <= 0) return null;
   return clampPct((goal.expected_value / total) * 100);
 }
@@ -105,13 +100,13 @@ export function paceTickPct(goal: GoalWithProgress): number | null {
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
 /** "12 pages ahead of pace" / "0.4 lbs behind pace" ("12 pages ahead" with short), or null. */
-export function paceDeltaText(goal: GoalWithProgress, opts: { short?: boolean } = {}): string | null {
+export function paceDeltaText(goal: GoalWithProgress, day: string, opts: { short?: boolean } = {}): string | null {
   if (goal.expected_value === null || goal.on_track === null) return null;
 
   let delta: number;
   let unit: string;
   if (goal.goal_type === 'measurement') {
-    delta = (goal.current_value - goal.expected_value) * direction(goal);
+    delta = (goal.current_value - goal.expected_value) * (legOn(goal, day).direction || 1);
     unit = goal.unit;
   } else {
     // Same unit the card shows (goalFigures), e.g. minutes as hours
@@ -132,48 +127,49 @@ export interface FinishProjection {
   finishDate: string;
   /** Average progress per day so far, in the goal's unit. */
   perDay: number;
-  /** Per-day amount still needed to finish by month end. */
+  /** Per-day amount still needed to finish by the goal's end (the phase's, for a reading with phases). */
   requiredPerDay: number;
   onTime: boolean;
   done: boolean;
 }
 
-/**
- * Projects when the goal is reached if the average daily rate so far continues.
- * daysElapsed counts the selected day (day 1 = 1); selectedDay is YYYY-MM-DD.
- */
-export function projectFinish(
-  goal: GoalWithProgress,
-  daysElapsed: number,
-  selectedDay: string,
-): FinishProjection | null {
-  const days = daysInPeriod(goal.period_key);
-  const daysLeft = Math.max(days - daysElapsed, 0);
+/** Projects when the goal is reached if the average daily rate so far continues. Null before it starts. */
+export function projectFinish(goal: GoalWithProgress, selectedDay: string): FinishProjection | null {
+  if (selectedDay < goal.start_date) return null;
 
   let made: number;
   let remaining: number;
+  let elapsed: number;
+  let days: number;
+  let endDate = goal.end_date;
   if (goal.goal_type === 'measurement') {
-    made = movedSoFar(goal, goal.current_value);
-    remaining = movedSoFar(goal, goal.target_value) - made;
+    const leg = legOn(goal, selectedDay);
+    const span = { start_date: leg.from_date, end_date: leg.until };
+    elapsed = dayOfGoal(span, selectedDay);
+    days = goalLength(span);
+    endDate = leg.until;
+    made = (goal.current_value - leg.from) * (leg.direction || 1);
+    remaining = (leg.to - leg.from) * (leg.direction || 1) - made;
   } else {
+    elapsed = dayOfGoal(goal, selectedDay);
+    days = goalLength(goal);
     made = goal.current_value;
-    remaining = monthlyTarget(goal) - made;
+    remaining = planTotal(goal) - made;
   }
 
   if (remaining <= 0) {
-    return { finishDate: selectedDay, perDay: made / Math.max(daysElapsed, 1), requiredPerDay: 0, onTime: true, done: true };
+    return { finishDate: selectedDay, perDay: made / elapsed, requiredPerDay: 0, onTime: true, done: true };
   }
-  if (made <= 0 || daysElapsed <= 0) return null;
+  if (made <= 0) return null;
 
-  const perDay = made / daysElapsed;
-  const finish = addDays(parseISO(selectedDay), Math.ceil(remaining / perDay));
-  const monthEnd = `${goal.period_key}-${String(days).padStart(2, '0')}`;
-  const finishDate = format(finish, 'yyyy-MM-dd');
+  const perDay = made / elapsed;
+  const finishDate = format(addDays(parseISO(selectedDay), Math.ceil(remaining / perDay)), 'yyyy-MM-dd');
+  const daysLeft = days - elapsed;
   return {
     finishDate,
     perDay,
     requiredPerDay: daysLeft > 0 ? remaining / daysLeft : remaining,
-    onTime: finishDate <= monthEnd,
+    onTime: finishDate <= endDate,
     done: false,
   };
 }
@@ -189,13 +185,13 @@ function niceAmount(x: number): number {
  * Preset chips for the log sheet. Accumulation goals get half, one and two days of pace
  * (amounts to log); measurement goals get a small step down and up (nudges to the value).
  */
-export function quickAmounts(goal: GoalWithProgress): number[] {
-  const days = daysInPeriod(goal.period_key);
+export function quickAmounts(goal: GoalWithProgress, day: string = goal.start_date): number[] {
+  const days = goalLength(goal);
   if (goal.goal_type === 'measurement') {
-    const start = goal.start_value ?? goal.current_value;
-    const span = Math.abs(goal.target_value - start);
+    const leg = legOn(goal, day);
+    const span = Math.abs(leg.to - leg.from);
     if (span === 0) return [];
-    const step = niceAmount(span / days);
+    const step = niceAmount(span / goalLength({ start_date: leg.from_date, end_date: leg.until }));
     return [-step, step];
   }
 
@@ -213,15 +209,16 @@ export function quickAmounts(goal: GoalWithProgress): number[] {
 }
 
 export interface SeriesPoint {
-  /** Day of the month the value is at the end of (0 = before the month starts). */
+  /** Day of the goal the value is at the end of, 1 on its first (0 = before it starts). */
   day: number;
   value: number;
 }
 
 /**
- * The goal's line for the pace chart, up to and including selectedDay: a running total for
+ * The goal's line for the pace chart, up to selectedDay or the goal's end: a running total for
  * accumulation goals, the latest reading of each day for measurement goals. Starts at day 0
- * with 0 (or the start value).
+ * with 0 (or the start value). Entries dated outside the goal (its dates can move) still count,
+ * as they do in its total: on the first or the last day.
  */
 export function progressSeries(
   goal: GoalWithProgress,
@@ -230,7 +227,7 @@ export function progressSeries(
 ): SeriesPoint[] {
   const isMeasurement = goal.goal_type === 'measurement';
   const start = isMeasurement ? (goal.start_value ?? goal.current_value) : 0;
-  const lastDay = Number(selectedDay.slice(8, 10));
+  const lastDay = selectedDay < goal.start_date ? 0 : dayOfGoal(goal, selectedDay);
 
   const byDay = new Map<number, number>();
   // Oldest first, so a later reading on the same day wins for measurements
@@ -239,8 +236,8 @@ export function progressSeries(
   );
   for (const e of sorted) {
     const date = e.logged_for.slice(0, 10);
-    if (date.slice(0, 7) !== goal.period_key || date > selectedDay) continue;
-    const day = Number(date.slice(8, 10));
+    if (date > selectedDay) continue;
+    const day = dayOfGoal(goal, date);
     const v = Number(e.value);
     byDay.set(day, isMeasurement ? v : (byDay.get(day) ?? 0) + v);
   }

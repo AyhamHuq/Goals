@@ -12,7 +12,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { format, getDaysInMonth, isToday as isTodayDate, isYesterday, parseISO } from 'date-fns';
+import { differenceInCalendarDays, format, isToday as isTodayDate, isYesterday, parseISO } from 'date-fns';
 import { CategoryUnit, GoalWithProgress, ProgressEntry } from '../../types';
 import { fetchGoalLikes, likeGoal, unlikeGoal } from '../../api/likes';
 import { UpdateProgressInput } from '../../api/progress';
@@ -20,8 +20,12 @@ import { useProgress, useUpdateProgress, useDeleteProgress } from '../../hooks/u
 import { useUserContext } from '../../context/UserContext';
 import { useToast } from '../Toast';
 import { convertUnit, convertibleUnits } from '../../constants/unitConversions';
-import { fmtValue, getMonthlyLabel } from '../../utils/frequency';
-import { goalFigures, monthlyTarget, paceColor, paceStatus, PaceStatus, progressSeries, projectFinish } from '../../utils/pace';
+import { fmtPlanned, fmtValue, getMonthlyLabel } from '../../utils/frequency';
+import { goalFigures, legOn, paceColor, paceStatus, PaceStatus, progressSeries, projectFinish, shownAmount } from '../../utils/pace';
+import { formatLongDate, formatShortDate } from '../../utils/dates';
+import { canLogOn, goalMonths } from '../../utils/goalMonth';
+import { dayOfGoal, goalLength, isMonthGoal, planCurve, plannedOn, planTotal } from '../../utils/goalPlan';
+import MonthByMonth from './MonthByMonth';
 import { COLORS, EYEBROW_SX, SECTION_LABEL_SX } from '../../theme/tokens';
 import DeleteGoalDialog from '../goals/DeleteGoalDialog';
 import GoalFormDialog from '../goals/GoalFormDialog';
@@ -37,8 +41,6 @@ export interface GoalDetailProps {
   variant: 'page' | 'panel' | 'sheet';
   /** True for someone else's goal: no editing, but entries can be cheered */
   readOnly?: boolean;
-  /** Days of the month up to and including the selected day */
-  daysElapsed: number;
   selectedDay: string;
   /** Owner's name, shown in the sheet header */
   ownerName?: string;
@@ -137,7 +139,6 @@ export default function GoalDetail({
   goal,
   variant,
   readOnly = false,
-  daysElapsed,
   selectedDay,
   ownerName,
   onBack,
@@ -177,7 +178,7 @@ export default function GoalDetail({
   const isMeasurement = goal.goal_type === 'measurement';
   const categoryUnits = goal.category?.units;
   const base = isMeasurement
-    ? { current: goal.current_value, monthlyTarget: goal.target_value, expected: goal.expected_value, unit: goal.unit, isApprox: false }
+    ? { current: goal.current_value, target: goal.target_value, expected: goal.expected_value, unit: goal.unit, isApprox: false }
     : goalFigures(goal);
   const unitOptions = convertibleUnits(base.unit, categoryUnits);
   const canToggleUnit = unitOptions.length > 1;
@@ -185,36 +186,66 @@ export default function GoalDetail({
   useEffect(() => setDisplayUnit(base.unit), [goal.id, base.unit]);
   const conv = (v: number) => convertUnit(v, base.unit, displayUnit, categoryUnits);
 
-  const status = paceStatus(goal);
-  const color = paceColor(goal);
+  const oneMonth = isMonthGoal(goal);
+  const notStarted = selectedDay < goal.start_date;
+  const over = selectedDay > goal.end_date;
+  const canLog = !readOnly && canLogOn(goal, selectedDay);
+  const status = notStarted ? null : paceStatus(goal, selectedDay);
+  const color = paceColor(goal, selectedDay);
+  const leg = isMeasurement ? legOn(goal, selectedDay) : null;
   let statusText: string | null = null;
   if (status && base.expected !== null) {
     // Measurement goals that count down (weight loss) are ahead when below the expected value
-    const countsDown = isMeasurement && goal.target_value < (goal.start_value ?? goal.current_value);
-    const raw = (conv(base.current) - conv(base.expected)) * (countsDown ? -1 : 1);
+    const raw = (conv(base.current) - conv(base.expected)) * (leg?.direction === -1 ? -1 : 1);
     const amount = round1(Math.abs(raw));
     statusText = amount === 0 ? 'On pace' : `${fmtValue(amount)} ${raw > 0 ? 'ahead' : 'behind'}`;
   }
 
-  const daysInMonth = getDaysInMonth(parseISO(`${goal.period_key}-01`));
+  const length = goalLength(goal);
   const points = progressSeries(goal, entries, selectedDay);
-  const projection = projectFinish(goal, daysElapsed, selectedDay);
-  const monthName = format(parseISO(`${goal.period_key}-01`), 'MMMM');
+  const projection = over ? null : projectFinish(goal, selectedDay);
+  const monthName = format(parseISO(goal.start_date), 'MMMM');
   const title = goal.title || getMonthlyLabel(goal);
+  const dayLabel = isTodayDate(parseISO(selectedDay)) ? 'Today' : format(parseISO(selectedDay), 'MMM d');
 
   let caption = 'Log progress to see where this is heading';
   let captionRight = '';
-  if (projection?.done) caption = 'Target reached';
-  else if (projection?.onTime) {
-    caption = `Finishes around ${format(parseISO(projection.finishDate), 'MMM d')}`;
+  if (notStarted) {
+    const days = differenceInCalendarDays(parseISO(goal.start_date), parseISO(selectedDay));
+    caption = days === 1 ? 'Starts tomorrow' : `Starts in ${days} days`;
+  } else if (projection?.done || (over && goal.percentage >= 100)) caption = 'Target reached';
+  else if (over) caption = `Ended ${formatLongDate(goal.end_date)}`;
+  else if (!oneMonth && goal.on_track) {
+    caption = `On course to finish by ${formatShortDate(goal.end_date)}`;
+    const due = isMeasurement ? 0 : plannedOn(goal, selectedDay);
+    if (due > 0) captionRight = `${fmtPlanned(due)} ${goal.unit} ${dayLabel === 'Today' ? 'today' : `on ${dayLabel}`}`;
+  } else if (projection?.onTime) {
+    caption = `Finishes around ${formatShortDate(projection.finishDate)}`;
     captionRight = `at ${fmtValue(round1(projection.perDay))} ${goal.unit} a day`;
   } else if (projection) {
     caption = `Needs ${fmtValue(round1(projection.requiredPerDay))} ${goal.unit} a day to finish`;
     captionRight = `now ${fmtValue(round1(projection.perDay))} a day`;
   }
+  const ownPlan = !oneMonth || !!goal.schedule;
   const chartLabel =
-    `${isMeasurement ? 'Readings' : 'Running total'} by day for ${title}, compared with the steady pace to reach ` +
-    `${fmtValue(goal.target_value)} ${goal.unit} by the end of ${monthName}. ${caption}.`;
+    `${isMeasurement ? 'Readings' : 'Running total'} by day for ${title}, compared with ` +
+    `${ownPlan ? 'your plan' : 'the steady pace'} to reach ${fmtValue(goal.target_value)} ${goal.unit} by ` +
+    `${oneMonth ? `the end of ${monthName}` : formatShortDate(goal.end_date)}. ${caption}.`;
+  // A one-month steady goal is a straight line; the rest follow the plan day by day
+  const plan = useMemo(() => (ownPlan ? planCurve(goal) : undefined), [goal, ownPlan]);
+  const months = goalMonths(goal);
+  // A line at the start of each later month, fewer on goals of more than a year
+  const monthStep = Math.ceil(months.length / 12);
+  const monthLines = months
+    .slice(1)
+    .filter((_, i) => i % monthStep === 0)
+    .map((m) => dayOfGoal(goal, `${m}-01`) - 1);
+
+  // What the eyebrow says about when the goal is
+  let when = monthName;
+  if (!oneMonth && notStarted) when = `${formatLongDate(goal.start_date)} to ${formatLongDate(goal.end_date)}`;
+  else if (!oneMonth && over) when = `ended ${formatLongDate(goal.end_date)}`;
+  else if (!oneMonth) when = `day ${dayOfGoal(goal, selectedDay)} of ${length}`;
 
   // ── Actions ────────────────────────────────────────────────────────────────
   const handleCheer = async (date: string) => {
@@ -281,7 +312,7 @@ export default function GoalDetail({
   const heading = (level: 'h1' | 'h2') => (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0 }}>
       <Box component="span" sx={EYEBROW_SX}>
-        {[ownerName, active ? goal.category?.name : statusEyebrow(goal), monthName].filter(Boolean).join(' · ')}
+        {[ownerName, active ? goal.category?.name : statusEyebrow(goal), when].filter(Boolean).join(' · ')}
       </Box>
       <Typography component={level} sx={{ m: 0, fontSize: variant === 'page' ? 22 : 20, fontWeight: 600, lineHeight: 1.25 }}>
         {title}
@@ -304,7 +335,7 @@ export default function GoalDetail({
         </Figure>
         <Typography component="span" sx={{ fontSize: 16, fontWeight: 500, color: COLORS.muted }}>
           of {base.isApprox ? '~' : ''}
-          {fmtValue(round1(conv(base.monthlyTarget)))} {displayUnit}
+          {fmtValue(round1(conv(base.target)))} {displayUnit}
         </Typography>
       </Box>
       {status && statusText && (
@@ -332,17 +363,41 @@ export default function GoalDetail({
       </Box>
       <PaceChart
         points={points}
-        daysInMonth={daysInMonth}
+        days={length}
         start={isMeasurement ? (goal.start_value ?? goal.current_value) : 0}
-        target={isMeasurement ? goal.target_value : monthlyTarget(goal)}
+        target={isMeasurement ? goal.target_value : planTotal(goal)}
+        plan={plan}
+        planLabel={ownPlan ? 'Your plan' : 'Steady pace'}
+        monthLines={oneMonth ? [] : monthLines}
         color={color}
-        projection={projection}
+        // On a longer goal that is on track the plan line already says where it is heading
+        projection={!oneMonth && goal.on_track ? null : projection}
+        aim={leg ? { value: leg.to, day: dayOfGoal(goal, leg.until) } : undefined}
         ariaLabel={chartLabel}
         labels={{
-          start: format(parseISO(`${goal.period_key}-01`), 'MMM d'),
-          today: isTodayDate(parseISO(selectedDay)) ? 'Today' : format(parseISO(selectedDay), 'MMM d'),
-          end: format(parseISO(`${goal.period_key}-${daysInMonth}`), 'MMM d'),
+          start: formatShortDate(goal.start_date),
+          today: notStarted || over ? null : dayLabel,
+          end: formatShortDate(goal.end_date),
         }}
+      />
+    </Box>
+  );
+
+  const monthByMonth = months.length > 1 && (
+    <Box
+      sx={
+        variant === 'panel'
+          ? { borderTop: `1px solid ${COLORS.divider}`, pt: 2 }
+          : { bgcolor: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: '20px', p: 2 }
+      }
+    >
+      <MonthByMonth
+        goal={goal}
+        entries={entries}
+        day={selectedDay}
+        unit={displayUnit}
+        show={(v) => fmtValue(round1(conv(isMeasurement ? v : shownAmount(goal, v))))}
+        showPlanned={(v) => fmtPlanned(conv(isMeasurement ? v : shownAmount(goal, v)))}
       />
     </Box>
   );
@@ -462,7 +517,7 @@ export default function GoalDetail({
           </Box>
         ) : entries.length === 0 ? (
           <Typography sx={{ px: variant === 'panel' ? 0 : 2, py: 2.5, fontSize: 14, color: COLORS.muted }}>
-            No entries yet{readOnly ? '.' : '. Log your first progress to start the line.'}
+            No entries yet{canLog ? '. Log your first progress to start the line.' : '.'}
           </Typography>
         ) : (
           entryRows
@@ -486,8 +541,9 @@ export default function GoalDetail({
         {heading('h1')}
         {figures}
         {chart}
+        {monthByMonth}
         {entriesSection}
-        {!readOnly && active && (
+        {canLog && (
           <Box
             sx={{
               position: 'fixed',
@@ -525,6 +581,7 @@ export default function GoalDetail({
         </Box>
         {figures}
         {chart}
+        {monthByMonth}
         {entriesSection}
       </Box>
     );
@@ -544,6 +601,7 @@ export default function GoalDetail({
         </Box>
         {figures}
         {chart}
+        {monthByMonth}
         {entriesSection}
       </Box>
     );

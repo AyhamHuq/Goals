@@ -1,5 +1,7 @@
 import { CategoryUnit, GoalWithProgress } from '../types';
 import { convertibleUnits, convertUnit } from '../constants/unitConversions';
+import { isMonthGoal, planTotal } from './goalPlan';
+import { formatShortDate } from './dates';
 
 export function getFrequencyLabel(
   frequencyType: string,
@@ -87,9 +89,14 @@ export function fmtValue(n: number): string {
   return n.toFixed(1);
 }
 
+/** A planned amount as shown: whole from 10 up ("207", not "206.7"), one decimal below. */
+export function fmtPlanned(n: number): string {
+  return fmtValue(n >= 10 ? Math.round(n) : Math.round(n * 10) / 10);
+}
+
 export interface MonthlyDisplay {
-  /** Monthly-equivalent target, possibly scaled (e.g. minutes → hours). */
-  monthlyTarget: number;
+  /** The whole target (a month's for a one-month goal), possibly scaled (e.g. minutes → hours). */
+  target: number;
   /** Current value in the same (possibly scaled) unit. */
   current: number;
   /** Pace-expected value in the same unit, or null. */
@@ -102,14 +109,15 @@ export interface MonthlyDisplay {
 
 /**
  * Returns values normalised for a "single point of comparison":
- * - daily/weekly goals scale to a monthly total
+ * - daily/weekly goals scale to a monthly total (to the whole total over their own dates when the
+ *   goal is not exactly one month)
  * - minutes scale to hours when the monthly total ≥ 60
  * - measurement goals pass through unchanged
  */
 export function getMonthlyDisplay(goal: GoalWithProgress): MonthlyDisplay {
   if (goal.goal_type === 'measurement') {
     return {
-      monthlyTarget: goal.target_value,
+      target: goal.target_value,
       current: goal.current_value,
       expected: goal.expected_value,
       unit: goal.unit,
@@ -117,28 +125,33 @@ export function getMonthlyDisplay(goal: GoalWithProgress): MonthlyDisplay {
     };
   }
 
-  const rawMonthly = getMonthlyTotal(goal.frequency_type, goal.target_value);
-  const { value: monthlyTarget, unit } = scaleForDisplay(rawMonthly, goal.unit, goal.category?.units);
+  const oneMonth = isMonthGoal(goal);
+  const raw = oneMonth ? getMonthlyTotal(goal.frequency_type, goal.target_value) : planTotal(goal);
+  const { value, unit } = scaleForDisplay(raw, goal.unit, goal.category?.units);
+  const isApprox = goal.frequency_type !== 'total';
 
   // If unit changed (minutes → hours), scale current and expected by the same factor
-  const scale = monthlyTarget / rawMonthly;
+  const scale = value / raw;
   return {
-    monthlyTarget,
+    // Weeks over custom dates are fractions: "~324 miles", not "~323.6"
+    target: !oneMonth && isApprox && value >= 10 ? Math.round(value) : value,
     current: goal.current_value * scale,
     expected: goal.expected_value !== null ? goal.expected_value * scale : null,
     unit,
-    isApprox: goal.frequency_type !== 'total',
+    isApprox,
   };
 }
 
 /**
- * Short heading label using the monthly-normalised view.
- * Examples: "~100 lectures/month", "~15 hours/month", "Target: 150 lbs"
+ * Short heading label for a goal without a title.
+ * Examples: "~100 lectures/month", "600 pages by Mar 31", "Target: 150 lbs"
  */
 export function getMonthlyLabel(goal: GoalWithProgress): string {
+  const oneMonth = isMonthGoal(goal);
+  const by = oneMonth ? '' : ` by ${formatShortDate(goal.end_date)}`;
   if (goal.goal_type === 'measurement') {
-    return `Target: ${goal.target_value} ${goal.unit}`;
+    return `Target: ${goal.target_value} ${goal.unit}${by}`;
   }
-  const { monthlyTarget, unit, isApprox } = getMonthlyDisplay(goal);
-  return `${isApprox ? '~' : ''}${fmtValue(monthlyTarget)} ${unit}/month`;
+  const { target, unit, isApprox } = getMonthlyDisplay(goal);
+  return `${isApprox ? '~' : ''}${fmtValue(target)} ${unit}${oneMonth ? '/month' : by}`;
 }

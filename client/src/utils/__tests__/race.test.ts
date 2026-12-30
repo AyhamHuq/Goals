@@ -46,9 +46,10 @@ function goal(
   } as GoalWithProgress;
 }
 
-const person = (id: string, goals: GoalWithProgress[]): UserGoalSummary => ({
+const person = (id: string, goals: GoalWithProgress[], ended: GoalWithProgress[] = []): UserGoalSummary => ({
   user: { id, display_name: id.toUpperCase(), avatar_color: '#000' },
   goals,
+  ended,
 });
 
 describe('fmt', () => {
@@ -258,6 +259,12 @@ describe('typeGroups', () => {
     person('d', [goal('fit', 'Fitness', [unit('minutes', 1, true)]), goal('read', 'Reading', [unit('pages', 1, true)])]),
     person('e', [goal('read', 'Reading', [unit('pages', 1, true)])]),
   ];
+
+  it('still counts a goal that ended this month', () => {
+    const swim = goal('swim', 'Swimming', [unit('laps', 1, true)]);
+    const groups = typeGroups([person('me', [swim]), person('a', [], [swim])], 'me', '');
+    expect(groups.map((g) => [g.key, g.types.map((t) => t.name)])).toEqual([['mine', ['Swimming']]]);
+  });
 
   it('groups types by whether you track them and whether two people do', () => {
     const groups = typeGroups(users, 'me', '');

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Box, Button, ButtonBase, CircularProgress, IconButton, InputBase, TextField, Typography } from '@mui/material';
+import axios from 'axios';
 import { format, parseISO } from 'date-fns';
 import { GoalWithProgress } from '../../types';
 import { useCreateProgress } from '../../hooks/useProgress';
@@ -8,6 +9,7 @@ import { convertibleUnits, convertUnit } from '../../constants/unitConversions';
 import { usePeriodContext } from '../../context/PeriodContext';
 import { fmtValue, getMonthlyLabel } from '../../utils/frequency';
 import { quickAmounts } from '../../utils/pace';
+import { formatShortDate } from '../../utils/dates';
 import { COLORS, EYEBROW_SX, FONTS } from '../../theme/tokens';
 import BottomSheet from '../shared/BottomSheet';
 import { SegmentedControl } from '../shared/ui';
@@ -30,7 +32,7 @@ export default function ProgressLogDialog({ open, onClose, goal, initialAmount }
   const isMeasurement = goal.goal_type === 'measurement';
   const categoryUnits = goal.category?.units;
   const availableUnits = convertibleUnits(goal.unit, categoryUnits);
-  const presets = quickAmounts(goal);
+  const presets = quickAmounts(goal, selectedDay);
 
   const initialValue = () => {
     if (initialAmount !== undefined) return String(initialAmount);
@@ -86,8 +88,13 @@ export default function ProgressLogDialog({ open, onClose, goal, initialAmount }
       });
       showToast({ message: isMeasurement ? 'Measurement saved' : 'Progress logged', severity: 'success' });
       onClose();
-    } catch {
-      showToast({ message: 'Could not save. Try again.', severity: 'error' });
+    } catch (err) {
+      // The goal's dates can move under an open sheet (another device, a season)
+      const outside = axios.isAxiosError(err) && err.response?.data?.error === 'outside_goal_dates';
+      const message = outside
+        ? `That day is outside this goal's dates (${formatShortDate(goal.start_date)} to ${formatShortDate(goal.end_date)}).`
+        : 'Could not save. Try again.';
+      showToast({ message, severity: 'error' });
     }
   };
 

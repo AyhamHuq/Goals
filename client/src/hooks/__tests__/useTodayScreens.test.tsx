@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { makeGoal as baseGoal } from '../../test/makeGoal';
 import { act, renderHook } from '@testing-library/react';
 import type { GoalWithProgress, PersonalDashboardResponse } from '../../types';
 
@@ -11,7 +12,7 @@ import { useNewMonth, useWelcomeBack } from '../useTodayScreens';
 import { newMonthKey, welcomeBackKey } from '../../utils/dismissals';
 
 function goal(over: Partial<GoalWithProgress> = {}): GoalWithProgress {
-  return {
+  return baseGoal({
     id: 'g',
     user_id: 'me',
     category_id: 'c1',
@@ -38,7 +39,7 @@ function goal(over: Partial<GoalWithProgress> = {}): GoalWithProgress {
     like_count: 0,
     liked_by: [],
     ...over,
-  };
+  });
 }
 
 function dashboard(over: Partial<PersonalDashboardResponse> = {}): PersonalDashboardResponse {
@@ -52,6 +53,8 @@ function dashboard(over: Partial<PersonalDashboardResponse> = {}): PersonalDashb
     selected_day: '2026-12-17',
     last_logged_on: '2026-12-10',
     goals: [goal()],
+    upcoming: [],
+    ended: [],
     active_challenge: null,
     ...over,
   };
@@ -201,5 +204,28 @@ describe('useNewMonth', () => {
     // Everything carried over (or a goal of every type added): nothing left to offer
     rerender(day2({ data: dashboard({ goals: [goal({ category_id: 'c1' }), goal({ category_id: 'c2' })], days_elapsed: 2 }) }));
     expect(result.current.show).toBe(false);
+  });
+});
+
+describe('useNewMonth and longer goals', () => {
+  const long = (over: Partial<GoalWithProgress> = {}) =>
+    goal({ id: 'long', category_id: 'c1', start_date: '2026-10-01', end_date: '2027-03-31', ...over });
+
+  it('still offers carry-over to someone with only a longer goal, and never carries it over', () => {
+    history.mockReturnValue({
+      data: {
+        goals: [
+          long(),
+          goal({ id: 'month', period_key: '2026-11', category_id: 'c1' }),
+          goal({ id: 'season', period_key: '2026-11', category_id: 'c2', season: { id: 's', name: 'Ramadan' } }),
+        ],
+      },
+      isLoading: false,
+    });
+    const { result } = renderHook(() =>
+      useNewMonth(ctx({ day: '2026-12-02', data: dashboard({ goals: [long()], selected_day: '2026-12-02' }) })),
+    );
+    expect(result.current.show).toBe(true);
+    expect(result.current.candidates.map((g) => g.id)).toEqual(['month']);
   });
 });

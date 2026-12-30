@@ -5,8 +5,8 @@ import { vi, describe, it, expect } from 'vitest';
 import type { GoalWithProgress, UserGoalSummary } from '../../../types';
 
 const users: UserGoalSummary[] = [
-  { user: { id: 'me', display_name: 'Me', avatar_color: '#111' }, goals: [{ id: 'g1', title: 'Read', percentage: 40, status: 'active', goal_type: 'accumulation', day_entry_count: 0 } as GoalWithProgress] },
-  { user: { id: 'layla', display_name: 'Layla', avatar_color: '#222' }, goals: [] },
+  { user: { id: 'me', display_name: 'Me', avatar_color: '#111' }, goals: [{ id: 'g1', title: 'Read', percentage: 40, status: 'active', goal_type: 'accumulation', day_entry_count: 0 } as GoalWithProgress], ended: [{ id: 'g0', title: 'Swim', percentage: 100, status: 'active', goal_type: 'accumulation', day_entry_count: 0 } as GoalWithProgress] },
+  { user: { id: 'layla', display_name: 'Layla', avatar_color: '#222' }, goals: [], ended: [] },
 ];
 
 vi.mock('../../../hooks/useDashboard', () => ({
@@ -35,6 +35,13 @@ describe('GroupDashboard', () => {
     render(<GroupDashboard />);
     expect(screen.getByText('Layla')).toBeInTheDocument();
     expect(screen.queryByText(/^race:/)).not.toBeInTheDocument();
+  });
+
+  it('counts a goal that ended this month in the average, without listing it', () => {
+    render(<GroupDashboard />);
+    expect(screen.getByText('70%')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Me: 0 of 1 goals on pace' })).toBeInTheDocument();
+    expect(screen.queryByText('Swim')).not.toBeInTheDocument();
   });
 
   it('shows the goal type race under "By goal type"', async () => {

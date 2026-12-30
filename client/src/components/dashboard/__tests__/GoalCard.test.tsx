@@ -1,4 +1,5 @@
 import React from 'react';
+import { makeGoal as baseGoal } from '../../../test/makeGoal';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -13,7 +14,7 @@ vi.mock('../../progress/ProgressLogDialog', () => ({
 function makeGoal(overrides: Partial<GoalWithProgress & { id: string }> = {}): GoalWithProgress & {
   id: string;
 } {
-  return {
+  return baseGoal({
     id: 'goal-1',
     user_id: 'user-1',
     category_id: null,
@@ -40,12 +41,12 @@ function makeGoal(overrides: Partial<GoalWithProgress & { id: string }> = {}): G
     like_count: 0,
     liked_by: [],
     ...overrides,
-  };
+  });
 }
 
 function renderCard(goal: GoalWithProgress & { id: string }, props: Partial<React.ComponentProps<typeof GoalCard>> = {}) {
   const onOpen = vi.fn();
-  const utils = render(<GoalCard goal={goal} onOpen={onOpen} isToday {...props} />);
+  const utils = render(<GoalCard goal={goal} day="2026-11-17" onOpen={onOpen} isToday {...props} />);
   return { ...utils, onOpen };
 }
 
@@ -93,7 +94,7 @@ describe('GoalCard', () => {
     it('draws the pace tick only when the goal has a pace', () => {
       const { rerender } = renderCard(makeGoal({ expected_value: 2, on_track: true }));
       expect(screen.getByTitle('Where you should be today')).toBeInTheDocument();
-      rerender(<GoalCard goal={makeGoal()} onOpen={vi.fn()} isToday />);
+      rerender(<GoalCard goal={makeGoal()} day="2026-11-17" onOpen={vi.fn()} isToday />);
       expect(screen.queryByTitle('Where you should be today')).not.toBeInTheDocument();
       expect(screen.queryByText(/pace/)).not.toBeInTheDocument();
     });
@@ -262,5 +263,43 @@ describe('GoalCard', () => {
       renderCard(rejected(), { readOnly: true, onMove: vi.fn(), onDelete: vi.fn() });
       expect(screen.queryByRole('button', { name: 'Move to a type' })).not.toBeInTheDocument();
     });
+  });
+});
+
+describe('GoalCard for a longer goal', () => {
+  const long = (overrides: Partial<GoalWithProgress & { id: string }> = {}) =>
+    makeGoal({
+      title: 'Read the whole Quran',
+      category: { id: 'c1', name: 'Quran', units: [] },
+      start_date: '2026-10-01',
+      end_date: '2026-12-29',
+      target_value: 600,
+      unit: 'pages',
+      current_value: 354,
+      expected_value: 348,
+      on_track: true,
+      month: { planned: 187, done: 73, percentage: 39 },
+      ...overrides,
+    });
+
+  it.each(['mobile', 'desktop'] as const)('says which day it is and this month\'s share (%s)', (variant) => {
+    renderCard(long(), { variant });
+    expect(screen.getByText('Quran · day 48 of 90')).toBeInTheDocument();
+    expect(screen.getByText('November: 73 of 187')).toBeInTheDocument();
+  });
+
+  it('words a reading goal\'s month as a plan', () => {
+    renderCard(long({ goal_type: 'measurement', unit: 'lbs', start_value: 158, target_value: 150, current_value: 154, expected_value: 155, month: { planned: 155.2, done: 154, percentage: 90 } }));
+    expect(screen.getByText('Plan for November: 155.2 lbs')).toBeInTheDocument();
+  });
+
+  it('names itself by its end date without a title', () => {
+    renderCard(long({ title: '' }));
+    expect(screen.getByText('600 pages by Dec 29')).toBeInTheDocument();
+  });
+
+  it('cannot be logged for a day outside its dates', () => {
+    renderCard(long({ end_date: '2026-11-10' }));
+    expect(screen.queryByRole('button', { name: /log progress/i })).not.toBeInTheDocument();
   });
 });

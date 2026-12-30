@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { makeGoal as baseGoal } from '../../test/makeGoal';
 import type { GoalWithProgress } from '../../types';
 import {
   friendlyStep,
@@ -10,7 +11,7 @@ import {
 } from '../newMonth';
 
 function goal(over: Partial<GoalWithProgress> = {}): GoalWithProgress {
-  return {
+  return baseGoal({
     id: 'g',
     user_id: 'u1',
     category_id: 'c1',
@@ -37,7 +38,7 @@ function goal(over: Partial<GoalWithProgress> = {}): GoalWithProgress {
     like_count: 0,
     liked_by: [],
     ...over,
-  };
+  });
 }
 
 describe('previousPeriodKey', () => {

@@ -1,4 +1,5 @@
 import React from 'react';
+import { makeGoal as baseGoal } from '../../../test/makeGoal';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -37,7 +38,7 @@ const reading: Category = {
 function rejectedGoal(
   overrides: Partial<GoalWithProgress & { id: string }> = {},
 ): GoalWithProgress & { id: string } {
-  return {
+  return baseGoal({
     id: 'g1',
     user_id: 'u1',
     category_id: 'c-read',
@@ -64,7 +65,7 @@ function rejectedGoal(
     like_count: 0,
     liked_by: [],
     ...overrides,
-  };
+  });
 }
 
 function renderWith(ui: React.ReactElement) {

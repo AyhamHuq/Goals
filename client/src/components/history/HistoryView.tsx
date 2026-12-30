@@ -28,7 +28,7 @@ function MonthRow({
   const desktop = variant === 'desktop';
   const sub = s.loading
     ? 'Loading…'
-    : `${s.completed} of ${s.goals.length} completed · ${s.closedDays.length} days${desktop ? '' : ' closed out'}`;
+    : `${s.completed} of ${s.total} completed · ${s.closedDays.length} days${desktop ? '' : ' closed out'}`;
 
   return (
     <ButtonBase

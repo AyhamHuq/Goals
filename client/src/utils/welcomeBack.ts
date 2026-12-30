@@ -2,7 +2,9 @@ import { differenceInCalendarDays, parseISO } from 'date-fns';
 import type { GoalWithProgress } from '../types';
 import { isActive } from './goalStatus';
 import { fmtValue } from './frequency';
-import { monthlyTarget, projectFinish, quickAmounts } from './pace';
+import { legOn, projectFinish, quickAmounts } from './pace';
+import { dayOfGoal, goalLength, isMonthGoal, planTotal } from './goalPlan';
+import { formatLongDate } from './dates';
 import { friendlyStep } from './newMonth';
 import { amountText, unitFor } from './units';
 
@@ -13,7 +15,7 @@ export const LAPSE_DAYS = 3;
 
 /**
  * A goal is out of reach when the amount it now needs each day is more than this many times its
- * original daily pace (the month's target spread over the whole month). Past it, the screen
+ * original daily pace (the goal's target spread over all of its days). Past it, the screen
  * offers to lower the target.
  */
 export const STRETCH_RATIO = 1.3;
@@ -58,8 +60,6 @@ export interface PlanRow {
   ratio: number;
 }
 
-const pad = (n: number) => String(n).padStart(2, '0');
-
 /** "13 a day": whole numbers from 10, tenths from 1, hundredths below, rounded up (or to nearest) */
 function perDay(amount: number, unit: string, mode: 'up' | 'nearest'): string {
   const round = mode === 'up' ? Math.ceil : Math.round;
@@ -67,37 +67,38 @@ function perDay(amount: number, unit: string, mode: 'up' | 'nearest'): string {
   return `${scaled} ${unitFor(scaled, unit)} a day`;
 }
 
-/** The amount still needed each day for the rest of the month, in the goal's own unit. */
-function requiredPerDay(goal: GoalWithProgress, ctx: PlanContext): { amount: number; done: boolean } {
-  const day = `${goal.period_key}-${pad(Math.max(ctx.daysElapsed, 1))}`;
-  const projection = projectFinish(goal, ctx.daysElapsed, day);
+/** The days a goal still has after `today`. */
+const goalDaysLeft = (goal: GoalWithProgress, today: string) => goalLength(goal) - dayOfGoal(goal, today);
+
+/** The amount still needed each day for the rest of the goal, in the goal's own unit. */
+function requiredPerDay(goal: GoalWithProgress, today: string): { amount: number; done: boolean } {
+  const projection = projectFinish(goal, today);
   if (projection) return { amount: projection.requiredPerDay, done: projection.done };
 
   // Nothing made yet (or moving the wrong way): the whole distance over the days left
-  const left = Math.max(daysLeftIn(ctx), 1);
+  const left = Math.max(goalDaysLeft(goal, today), 1);
   if (goal.goal_type === 'measurement') {
-    const start = goal.start_value ?? goal.current_value;
-    const direction = goal.target_value >= start ? 1 : -1;
-    const remaining = (goal.target_value - goal.current_value) * direction;
+    const leg = legOn(goal, today);
+    const remaining = (leg.to - goal.current_value) * (leg.direction || 1);
     return { amount: Math.max(remaining, 0) / left, done: remaining <= 0 };
   }
-  const remaining = monthlyTarget(goal) - goal.current_value;
+  const remaining = planTotal(goal) - goal.current_value;
   return { amount: Math.max(remaining, 0) / left, done: remaining <= 0 };
 }
 
-/** The month's target spread over every day of the month: the pace the goal was set at. */
-function originalPerDay(goal: GoalWithProgress, ctx: PlanContext): number {
+/** The target spread over every day of the goal: the pace it was set at. */
+function originalPerDay(goal: GoalWithProgress, today: string): number {
   if (goal.goal_type === 'measurement') {
-    const start = goal.start_value ?? goal.current_value;
-    return Math.abs(goal.target_value - start) / ctx.daysInMonth;
+    const leg = legOn(goal, today);
+    return Math.abs(leg.to - leg.from) / goalLength({ start_date: leg.from_date, end_date: leg.until });
   }
-  return monthlyTarget(goal) / ctx.daysInMonth;
+  return planTotal(goal) / goalLength(goal);
 }
 
-/** The monthly target that the original pace would reach by month end from here, rounded; null when none makes sense. */
-function lowerTarget(goal: GoalWithProgress, ctx: PlanContext): number | null {
+/** The target that the original pace would reach by the goal's end from here, rounded; null when none makes sense. */
+function lowerTarget(goal: GoalWithProgress, today: string): number | null {
   if (goal.goal_type === 'measurement' || goal.frequency_type !== 'total') return null;
-  const reach = goal.current_value + originalPerDay(goal, ctx) * daysLeftIn(ctx);
+  const reach = goal.current_value + originalPerDay(goal, today) * goalDaysLeft(goal, today);
   const step = friendlyStep(reach);
   let target = Math.round(reach / step) * step;
   if (target <= goal.current_value) target = (Math.floor(goal.current_value / step) + 1) * step;
@@ -105,9 +106,13 @@ function lowerTarget(goal: GoalWithProgress, ctx: PlanContext): number | null {
   return target < goal.target_value ? target : null;
 }
 
-/** One row of the plan per active goal: the old daily amount, the new one and what to say about it. */
-export function buildPlan(goals: GoalWithProgress[], ctx: PlanContext): PlanRow[] {
-  return goals.filter(isActive).map((goal): PlanRow => {
+/** A goal that is approved and has `today` inside its dates. */
+export const isRunning = (goal: GoalWithProgress, today: string) =>
+  isActive(goal) && today >= goal.start_date && today <= goal.end_date;
+
+/** One row of the plan per running goal: the old daily amount, the new one and what to say about it. */
+export function buildPlan(goals: GoalWithProgress[], today: string): PlanRow[] {
+  return goals.filter((g) => isRunning(g, today)).map((goal): PlanRow => {
     const name = goal.title || goal.category?.name || 'Goal';
     const progress =
       goal.goal_type === 'measurement'
@@ -119,25 +124,28 @@ export function buildPlan(goals: GoalWithProgress[], ctx: PlanContext): PlanRow[
       return { ...base, kind: 'daily', was: null, now: 'Fresh start today', note: 'Daily goals just pick up from today.' };
     }
 
-    const required = requiredPerDay(goal, ctx);
+    const oneMonth = isMonthGoal(goal);
+    const required = requiredPerDay(goal, today);
     if (required.done) {
-      return { ...base, kind: 'done', was: null, now: 'Already done', note: 'Nothing more needed this month.' };
+      const note = oneMonth ? 'Nothing more needed this month.' : 'Nothing more needed.';
+      return { ...base, kind: 'done', was: null, now: 'Already done', note };
     }
 
-    const original = originalPerDay(goal, ctx);
+    const original = originalPerDay(goal, today);
     const ratio = original > 0 ? required.amount / original : 1;
     const was = perDay(original, goal.unit, 'nearest');
     const now = perDay(required.amount, goal.unit, 'up');
 
+    const runsTo = oneMonth ? '' : ` Runs to ${formatLongDate(goal.end_date)}.`;
     if (ratio > STRETCH_RATIO) {
-      const lowerTo = lowerTarget(goal, ctx);
+      const lowerTo = lowerTarget(goal, today);
       const note = lowerTo
         ? `${now} would be a stretch. ${fmtValue(lowerTo)} keeps it realistic.`
         : `${now} would be a stretch. You can lower the target from the goal.`;
-      return { ...base, kind: 'stretch', was, now, note, lowerTo, ratio };
+      return { ...base, kind: 'stretch', was, now, note: note + runsTo, lowerTo, ratio };
     }
     const note = ratio > 1.05 ? 'Still reachable. A little extra each day.' : 'Still reachable.';
-    return { ...base, kind: 'reachable', was, now, note, ratio };
+    return { ...base, kind: 'reachable', was, now, note: note + runsTo, ratio };
   });
 }
 
@@ -145,6 +153,7 @@ export function buildPlan(goals: GoalWithProgress[], ctx: PlanContext): PlanRow[
 export function focusOf(
   plan: PlanRow[],
   goals: GoalWithProgress[],
+  today: string,
 ): { goal: GoalWithProgress; amount?: number } | null {
   const open = plan.filter((r) => r.kind !== 'done');
   const pool = open.length > 0 ? open : plan;
@@ -156,6 +165,6 @@ export function focusOf(
   if (!goal) return null;
 
   if (goal.goal_type === 'measurement') return { goal };
-  const amount = goal.frequency_type === 'daily' ? goal.target_value : quickAmounts(goal)[0];
+  const amount = goal.frequency_type === 'daily' ? goal.target_value : quickAmounts(goal, today)[0];
   return { goal, amount: amount > 0 ? amount : undefined };
 }

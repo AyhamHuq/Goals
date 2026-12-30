@@ -5,6 +5,8 @@ import { COLORS, EYEBROW_SX, FONTS, REJECTED, WAITING } from '../../theme/tokens
 import { fmtValue, getMonthlyLabel } from '../../utils/frequency';
 import { decisionAttribution, reviewSubject, statusEyebrow } from '../../utils/goalStatus';
 import { goalFigures, paceColor, paceDeltaText, paceTickPct, todayLoggedText } from '../../utils/pace';
+import { monthShareText } from '../../utils/goalMonth';
+import { dayOfGoal, goalLength, isMonthGoal } from '../../utils/goalPlan';
 import { Figure, PaceBar, Pill } from '../shared/ui';
 import { ClockIcon, LockIcon } from '../shell/icons';
 import QuickLogButton from '../progress/QuickLogButton';
@@ -13,6 +15,8 @@ interface GoalCardProps {
   goal: GoalWithProgress & { id: string };
   /** Opens the goal's detail (full screen on phones, the side panel on desktop). */
   onOpen: (goalId: string) => void;
+  /** The day on screen, YYYY-MM-DD */
+  day: string;
   readOnly?: boolean;
   /** Whether the selected day is today (changes "today" wording). */
   isToday?: boolean;
@@ -71,22 +75,32 @@ function valueParts(goal: GoalWithProgress): { value: string; target: string } {
   const m = goalFigures(goal);
   return {
     value: fmtValue(Math.round(m.current * 10) / 10),
-    target: `/ ${m.isApprox ? '~' : ''}${fmtValue(m.monthlyTarget)} ${m.unit}`,
+    target: `/ ${m.isApprox ? '~' : ''}${fmtValue(m.target)} ${m.unit}`,
   };
+}
+
+/** "Quran", and for a longer goal where in it the day is: "Quran · day 41 of 90". */
+function eyebrow(goal: GoalWithProgress, day: string): string {
+  if (isMonthGoal(goal)) return goal.category?.name ?? '';
+  const where = `day ${dayOfGoal(goal, day)} of ${goalLength(goal)}`;
+  return goal.category ? `${goal.category.name} · ${where}` : where[0].toUpperCase() + where.slice(1);
 }
 
 function ActiveGoalCard({
   goal,
   onOpen,
+  day,
   readOnly = false,
   isToday = true,
   selected = false,
   variant = 'mobile',
 }: GoalCardProps) {
   const desktop = variant === 'desktop';
-  const color = paceColor(goal);
-  const tick = paceTickPct(goal);
-  const delta = paceDeltaText(goal, { short: desktop });
+  const color = paceColor(goal, day);
+  const tick = paceTickPct(goal, day);
+  const delta = paceDeltaText(goal, day, { short: desktop });
+  const share = monthShareText(goal, day);
+  const above = eyebrow(goal, day);
   const title = goal.title || getMonthlyLabel(goal);
   const { value, target } = valueParts(goal);
 
@@ -109,9 +123,9 @@ function ActiveGoalCard({
         '&.Mui-focusVisible': { outline: `2px solid ${COLORS.ink}`, outlineOffset: 2 },
       }}
     >
-      {goal.category && (
+      {above && (
         <Box component="span" sx={EYEBROW_SX}>
-          {goal.category.name}
+          {above}
         </Box>
       )}
       <Box component="span" sx={{ fontSize: desktop ? 15 : 16, fontWeight: 600, lineHeight: 1.3, color: COLORS.ink }}>
@@ -148,7 +162,7 @@ function ActiveGoalCard({
             {heading}
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.75 }}>
               {figure}
-              {!readOnly && <QuickLogButton goal={goal} compact />}
+              {!readOnly && <QuickLogButton goal={goal} day={day} compact />}
             </Box>
           </Box>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.75 }}>
@@ -161,6 +175,11 @@ function ActiveGoalCard({
               </Typography>
             )}
           </Box>
+          {share && (
+            <Typography component="span" sx={{ fontSize: 12, color: COLORS.muted }}>
+              {share}
+            </Typography>
+          )}
         </>
       ) : (
         <>
@@ -177,10 +196,10 @@ function ActiveGoalCard({
                 </Typography>
               )}
               <Typography component="span" sx={{ fontSize: 12, color: COLORS.muted }}>
-                {todayLoggedText(goal, isToday)}
+                {share ?? todayLoggedText(goal, isToday)}
               </Typography>
             </Box>
-            {!readOnly && <QuickLogButton goal={goal} />}
+            {!readOnly && <QuickLogButton goal={goal} day={day} />}
           </Box>
         </>
       )}

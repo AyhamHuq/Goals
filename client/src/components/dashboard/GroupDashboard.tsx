@@ -7,6 +7,7 @@ import { useUserContext } from '../../context/UserContext';
 import { GoalWithProgress, UserGoalSummary } from '../../types';
 import { formatPercentage, getMonthlyLabel } from '../../utils/frequency';
 import { PACE_LABEL, paceColor, paceStatus } from '../../utils/pace';
+import { monthStats } from '../../utils/goalMonth';
 import { CARD_SX, COLORS, FONTS } from '../../theme/tokens';
 import BottomSheet from '../shared/BottomSheet';
 import { Figure, InitialAvatar, PaceBar, SegmentedControl } from '../shared/ui';
@@ -22,17 +23,12 @@ interface OpenGoal {
   ownerName: string;
 }
 
-function avgPercentage(goals: GoalWithProgress[]): number {
-  if (!goals.length) return 0;
-  return Math.round(goals.reduce((sum, g) => sum + Math.min(g.percentage, 100), 0) / goals.length);
-}
-
 const goalTitle = (goal: GoalWithProgress) => goal.title || getMonthlyLabel(goal);
 
 /** One goal as a labelled bar; opens the goal. */
-function GoalRow({ goal, onOpen }: { goal: GoalWithProgress; onOpen: () => void }) {
-  const status = paceStatus(goal);
-  const color = paceColor(goal);
+function GoalRow({ goal, day, onOpen }: { goal: GoalWithProgress; day: string; onOpen: () => void }) {
+  const status = paceStatus(goal, day);
+  const color = paceColor(goal, day);
   return (
     <ButtonBase
       onClick={onOpen}
@@ -70,14 +66,20 @@ function personStatus(goals: GoalWithProgress[], isToday: boolean) {
   };
 }
 
+/** Someone whose goals have all ended did have some this month. */
+const noGoalsText = (ended: GoalWithProgress[]) => (ended.length > 0 ? 'No goals running' : 'No goals this month');
+
 function PeopleList({
   users,
   currentUserId,
+  day,
   isToday,
   onOpenGoal,
 }: {
   users: UserGoalSummary[];
   currentUserId: string;
+  /** The day on screen, YYYY-MM-DD */
+  day: string;
   isToday: boolean;
   onOpenGoal: (o: OpenGoal) => void;
 }) {
@@ -85,11 +87,11 @@ function PeopleList({
   return (
     <>
       <Box component="ul" sx={{ ...CARD_SX, listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', '& > li + li': { borderTop: `1px solid ${COLORS.divider}` } }}>
-        {users.map(({ user, goals }) => {
+        {users.map(({ user, goals, ended }) => {
           const isMe = user.id === currentUserId;
           const name = isMe ? `${user.display_name} (you)` : user.display_name;
           const status = personStatus(goals, isToday);
-          const onCount = goals.filter((g) => paceStatus(g) === 'on').length;
+          const onCount = goals.filter((g) => paceStatus(g, day) === 'on').length;
           const open = expanded === user.id;
           return (
             <Box component="li" key={user.id}>
@@ -109,22 +111,22 @@ function PeopleList({
                     <Box component="span" role="img" aria-label={`${user.display_name}: ${onCount} of ${goals.length} goals on pace`} sx={{ display: 'flex', gap: 0.5 }}>
                       {goals.map((g) => (
                         <Box component="span" key={g.id} sx={{ flex: 1 }}>
-                          <PaceBar pct={g.percentage} color={paceColor(g)} height={6} />
+                          <PaceBar pct={g.percentage} color={paceColor(g, day)} height={6} />
                         </Box>
                       ))}
                     </Box>
                   ) : (
-                    <Box component="span" sx={{ fontSize: 12, color: COLORS.muted }}>No goals this month</Box>
+                    <Box component="span" sx={{ fontSize: 12, color: COLORS.muted }}>{noGoalsText(ended)}</Box>
                   )}
                 </Box>
                 <Figure size={18} sx={{ width: 48, textAlign: 'right', color: COLORS.ink }}>
-                  {avgPercentage(goals)}%
+                  {monthStats([...goals, ...ended]).avg}%
                 </Figure>
               </ButtonBase>
               <Collapse in={open} unmountOnExit>
                 <Box sx={{ px: 2, pb: 1.5, pl: 9, display: 'flex', flexDirection: 'column', gap: 1 }}>
                   {goals.map((g) => (
-                    <GoalRow key={g.id} goal={g} onOpen={() => onOpenGoal({ goal: g, ownerName: user.display_name })} />
+                    <GoalRow key={g.id} goal={g} day={day} onOpen={() => onOpenGoal({ goal: g, ownerName: user.display_name })} />
                   ))}
                 </Box>
               </Collapse>
@@ -142,17 +144,20 @@ function PeopleList({
 function PeopleGrid({
   users,
   currentUserId,
+  day,
   isToday,
   onOpenGoal,
 }: {
   users: UserGoalSummary[];
   currentUserId: string;
+  /** The day on screen, YYYY-MM-DD */
+  day: string;
   isToday: boolean;
   onOpenGoal: (o: OpenGoal) => void;
 }) {
   return (
     <Box component="section" aria-label="People" sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 2 }}>
-      {users.map(({ user, goals }) => {
+      {users.map(({ user, goals, ended }) => {
         const isMe = user.id === currentUserId;
         const status = personStatus(goals, isToday);
         return (
@@ -171,16 +176,16 @@ function PeopleGrid({
                   {status.text}
                 </Typography>
               </Box>
-              <Figure size={22}>{avgPercentage(goals)}%</Figure>
+              <Figure size={22}>{monthStats([...goals, ...ended]).avg}%</Figure>
             </Box>
             {goals.length > 0 ? (
               <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
                 {goals.map((g) => (
-                  <GoalRow key={g.id} goal={g} onOpen={() => onOpenGoal({ goal: g, ownerName: user.display_name })} />
+                  <GoalRow key={g.id} goal={g} day={day} onOpen={() => onOpenGoal({ goal: g, ownerName: user.display_name })} />
                 ))}
               </Box>
             ) : (
-              <Typography sx={{ fontSize: 13, color: COLORS.muted }}>No goals this month</Typography>
+              <Typography sx={{ fontSize: 13, color: COLORS.muted }}>{noGoalsText(ended)}</Typography>
             )}
           </Box>
         );
@@ -229,14 +234,14 @@ export default function GroupDashboard() {
         ))}
       </Box>
     );
-  } else if (!users.some((u) => u.goals.length > 0)) {
+  } else if (!users.some((u) => u.goals.length + u.ended.length > 0)) {
     content = <Typography sx={{ py: 4, textAlign: 'center', color: COLORS.muted }}>No one has set goals for this month yet.</Typography>;
   } else if (view === 'type') {
     content = <GoalTypeRace users={users} currentUserId={currentUserId} />;
   } else if (isDesktop) {
-    content = <PeopleGrid users={users} currentUserId={currentUserId} isToday={isToday} onOpenGoal={setOpenGoal} />;
+    content = <PeopleGrid users={users} currentUserId={currentUserId} day={selectedDay} isToday={isToday} onOpenGoal={setOpenGoal} />;
   } else {
-    content = <PeopleList users={users} currentUserId={currentUserId} isToday={isToday} onOpenGoal={setOpenGoal} />;
+    content = <PeopleList users={users} currentUserId={currentUserId} day={selectedDay} isToday={isToday} onOpenGoal={setOpenGoal} />;
   }
 
   return (
@@ -268,7 +273,6 @@ export default function GroupDashboard() {
             variant="sheet"
             readOnly={openGoal.goal.user_id !== currentUserId}
             ownerName={openGoal.goal.user_id === currentUserId ? undefined : openGoal.ownerName}
-            daysElapsed={Math.min(dayNum, daysInMonth)}
             selectedDay={selectedDay}
             onClose={() => setOpenGoal(null)}
           />

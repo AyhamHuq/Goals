@@ -206,8 +206,9 @@ const GROUP_TITLES: Record<RaceGroupKey, string> = {
  */
 export function typeGroups(users: UserGoalSummary[], currentUserId: string, query: string): RaceTypeGroup[] {
   const byType = new Map<string, RaceType & { members: Set<string> }>();
-  for (const { user, goals } of users) {
-    for (const goal of goals) {
+  for (const { user, goals, ended } of users) {
+    // A goal that ended this month still races in it
+    for (const goal of [...goals, ...ended]) {
       if (!goal.category || goal.status !== 'active') continue;
       let entry = byType.get(goal.category.id);
       if (!entry) {

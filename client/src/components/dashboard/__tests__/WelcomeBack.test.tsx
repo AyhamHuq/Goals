@@ -1,4 +1,5 @@
 import React from 'react';
+import { makeGoal as baseGoal } from '../../../test/makeGoal';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -18,7 +19,7 @@ vi.mock('../../progress/ProgressLogDialog', () => ({
 import WelcomeBack from '../WelcomeBack';
 
 function goal(over: Partial<GoalWithProgress>): GoalWithProgress {
-  return {
+  return baseGoal({
     id: 'g',
     user_id: 'me',
     category_id: 'c1',
@@ -45,7 +46,7 @@ function goal(over: Partial<GoalWithProgress>): GoalWithProgress {
     like_count: 0,
     liked_by: [],
     ...over,
-  };
+  });
 }
 
 function dashboard(goals: GoalWithProgress[]): PersonalDashboardResponse {
@@ -59,6 +60,8 @@ function dashboard(goals: GoalWithProgress[]): PersonalDashboardResponse {
     selected_day: '2026-12-17',
     last_logged_on: '2026-12-10',
     goals,
+    upcoming: [],
+    ended: [],
     active_challenge: null,
   };
 }

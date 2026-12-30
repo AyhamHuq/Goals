@@ -6,10 +6,11 @@ import {
   getMonthlyLabel,
   getMonthlyDisplay,
 } from '../frequency';
+import { makeGoal as baseGoal } from '../../test/makeGoal';
 import type { GoalWithProgress } from '../../types';
 
 function makeGoal(overrides: Partial<GoalWithProgress> = {}): GoalWithProgress {
-  return {
+  return baseGoal({
     id: 'test-id',
     title: 'Test Goal',
     category: null,
@@ -24,7 +25,7 @@ function makeGoal(overrides: Partial<GoalWithProgress> = {}): GoalWithProgress {
     on_track: null,
     recent_entries: [],
     ...overrides,
-  };
+  });
 }
 
 // ── formatPercentage ────────────────────────────────────────────────────────
@@ -138,7 +139,7 @@ describe('getMonthlyDisplay', () => {
       unit: 'kg',
     });
     const display = getMonthlyDisplay(goal);
-    expect(display.monthlyTarget).toBe(75);
+    expect(display.target).toBe(75);
     expect(display.current).toBe(82);
     expect(display.expected).toBe(85);
     expect(display.unit).toBe('kg');
@@ -156,7 +157,7 @@ describe('getMonthlyDisplay', () => {
     });
     const display = getMonthlyDisplay(goal);
     expect(display.unit).toBe('hours');
-    expect(display.monthlyTarget).toBe(15); // 900 / 60 = 15 hours
+    expect(display.target).toBe(15); // 900 / 60 = 15 hours
     expect(display.current).toBe(7.5); // 450 * (15/900) = 7.5 hours
     expect(display.isApprox).toBe(true);
   });
@@ -171,7 +172,7 @@ describe('getMonthlyDisplay', () => {
     });
     const display = getMonthlyDisplay(goal);
     expect(display.unit).toBe('minutes');
-    expect(display.monthlyTarget).toBe(30);
+    expect(display.target).toBe(30);
   });
 
   it('sets isApprox true for daily and weekly, false for total', () => {
@@ -213,23 +214,23 @@ describe('getMonthlyDisplay', () => {
         category: FITNESS, frequency_type: 'daily', target_value: 30, unit: 'minutes', current_value: 450, expected_value: 300,
       });
       const display = getMonthlyDisplay(goal);
-      expect(display).toMatchObject({ unit: 'hours', monthlyTarget: 15, current: 7.5 });
+      expect(display).toMatchObject({ unit: 'hours', target: 15, current: 7.5 });
       expect(display.expected).toBeCloseTo(5);
     });
 
     it('keeps the unit when the total is below one of the next unit', () => {
       const goal = makeGoal({ category: FITNESS, frequency_type: 'daily', target_value: 1, unit: 'minutes' });
-      expect(getMonthlyDisplay(goal)).toMatchObject({ unit: 'minutes', monthlyTarget: 30 });
+      expect(getMonthlyDisplay(goal)).toMatchObject({ unit: 'minutes', target: 30 });
     });
 
     it('scales down to a smaller unit when the target is below one of the goal unit', () => {
       const goal = makeGoal({ category: FITNESS, target_value: 0.5, unit: 'hours', current_value: 0.25 });
-      expect(getMonthlyDisplay(goal)).toMatchObject({ unit: 'minutes', monthlyTarget: 30, current: 15 });
+      expect(getMonthlyDisplay(goal)).toMatchObject({ unit: 'minutes', target: 30, current: 15 });
     });
 
     it('does not scale a unit that has no rate', () => {
       const goal = makeGoal({ category: FITNESS, frequency_type: 'daily', target_value: 8000, unit: 'steps' });
-      expect(getMonthlyDisplay(goal)).toMatchObject({ unit: 'steps', monthlyTarget: 240000 });
+      expect(getMonthlyDisplay(goal)).toMatchObject({ unit: 'steps', target: 240000 });
     });
 
     it('falls back to minutes to hours when the category has no rates for minutes', () => {
@@ -238,7 +239,7 @@ describe('getMonthlyDisplay', () => {
         frequency_type: 'daily', target_value: 30, unit: 'minutes',
       });
       // Not "converted": the fallback still reads 900 minutes as 15 hours
-      expect(getMonthlyDisplay(goal)).toMatchObject({ unit: 'hours', monthlyTarget: 15 });
+      expect(getMonthlyDisplay(goal)).toMatchObject({ unit: 'hours', target: 15 });
     });
   });
 });

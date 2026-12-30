@@ -1,6 +1,6 @@
-import { getDaysInMonth, parseISO } from 'date-fns';
 import type { GoalWithProgress } from '../types';
 import { fmtValue } from './frequency';
+import { planTotal } from './goalPlan';
 
 // The "New month" screen: how last month went and what to carry over, with suggested targets.
 
@@ -93,14 +93,6 @@ export function suggestCarryOver(goal: GoalWithProgress, monthName: string): Car
 
 const nameOf = (g: GoalWithProgress) => g.title || g.category?.name || 'A goal';
 
-/** The month's whole target in the goal's unit (a daily goal's target is per day). */
-function monthTarget(goal: GoalWithProgress): number {
-  const days = getDaysInMonth(parseISO(`${goal.period_key}-01`));
-  if (goal.frequency_type === 'daily') return goal.target_value * days;
-  if (goal.frequency_type === 'weekly') return goal.target_value * Math.ceil(days / 7);
-  return goal.target_value;
-}
-
 /** "2 of 3 goals done" and a one-line summary of last month. */
 export function monthResult(goals: GoalWithProgress[]): { done: number; total: number; summary: string } {
   const hits = goals.filter((g) => g.percentage >= 100);
@@ -116,7 +108,7 @@ export function monthResult(goals: GoalWithProgress[]): { done: number; total: n
   const short =
     worst.goal_type === 'measurement'
       ? 'short'
-      : `${fmtValue(Math.round(Math.max(0, monthTarget(worst) - worst.current_value) * 10) / 10)} ${worst.unit} short`;
+      : `${fmtValue(Math.round(Math.max(0, planTotal(worst) - worst.current_value) * 10) / 10)} ${worst.unit} short`;
   return { ...base, summary: `${nameOf(best)} got there, and ${nameOf(worst)} came up ${short}.` };
 }
 

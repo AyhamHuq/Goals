@@ -3,20 +3,25 @@ import { ButtonBase } from '@mui/material';
 import { GoalWithProgress } from '../../types';
 import { COLORS, FONTS } from '../../theme/tokens';
 import { getMonthlyLabel } from '../../utils/frequency';
+import { canLogOn } from '../../utils/goalMonth';
 import { PlusIcon } from '../shell/icons';
 import ProgressLogDialog from './ProgressLogDialog';
 
 interface QuickLogButtonProps {
   goal: GoalWithProgress & { id: string };
+  /** The day on screen, YYYY-MM-DD: no button outside the goal's dates */
+  day: string;
   /** Compact height for the desktop card */
   compact?: boolean;
 }
 
 /** The outlined "+ Log" pill on a goal card; opens the log sheet. */
-export default function QuickLogButton({ goal, compact = false }: QuickLogButtonProps) {
+export default function QuickLogButton({ goal, day, compact = false }: QuickLogButtonProps) {
   const [open, setOpen] = useState(false);
   const title = goal.title || getMonthlyLabel(goal);
   const verb = goal.goal_type === 'measurement' ? 'Log measurement for' : 'Log progress for';
+
+  if (!canLogOn(goal, day)) return null;
 
   return (
     <>
@@ -45,8 +50,9 @@ export default function QuickLogButton({ goal, compact = false }: QuickLogButton
         <PlusIcon size={16} />
         Log
       </ButtonBase>
-      {/* React events bubble out of the dialog's portal; keep them from opening the card underneath */}
-      <span onClick={(e) => e.stopPropagation()}>
+      {/* React events bubble out of the dialog's portal; keep them from opening the card
+          underneath. "contents": an empty box here would take a place in the card's row */}
+      <span style={{ display: 'contents' }} onClick={(e) => e.stopPropagation()}>
         <ProgressLogDialog open={open} onClose={() => setOpen(false)} goal={goal} />
       </span>
     </>

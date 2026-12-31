@@ -95,6 +95,9 @@ async function enterPractice(chapter = 'family', path?: string, extra?: React.Re
   expect(practice.on).toBe(true);
 }
 
+/** The reading goal's card on Today */
+const goalCard = () => screen.getByText('Read 420 pages together').closest('button')!.parentElement!.parentElement!;
+
 /** The screen shows real figures, every call it made was one the practice family knows, and none left. */
 async function expectSound() {
   await waitFor(() => expect(cache.isFetching()).toBe(0));
@@ -141,6 +144,25 @@ it('Today: the goals, their figures and the streak', async () => {
   expect(screen.getByText('Chat with a neighbour in Portuguese')).toBeInTheDocument();
   expect(document.body.textContent).toMatch(/8[- ]day/);
   expect(screen.queryByText(/SANDBOX MODE/)).not.toBeInTheDocument();
+  await expectSound();
+});
+
+it('a day ahead: what is logged for it shows there and not on today', async () => {
+  await enterPractice('basics');
+  await screen.findByText('Read 420 pages together');
+  const before = goalCard().textContent;
+  await userEvent.click(screen.getByRole('button', { name: /December 18/ }));
+  expect(await screen.findByText(/planning ahead/)).toBeInTheDocument();
+  await waitFor(() => expect(goalCard()).toHaveTextContent('Plan for this day: 10 pages'));
+  await expectSound();
+
+  const reading = practice.store!.data.goals.find((g) => g.title === 'Read 420 pages together')!;
+  await act(() => log({ goal_id: reading.id, value: 25, logged_for: '2026-12-18' }));
+  await waitFor(() => expect(goalCard()).toHaveTextContent('Logged ahead: 25 pages (plan 10)'));
+
+  await userEvent.click(screen.getByRole('button', { name: 'Back to today' }));
+  await waitFor(() => expect(goalCard().textContent).toBe(before));
+  expect(document.body.textContent).toMatch(/8[- ]day/);
   await expectSound();
 });
 

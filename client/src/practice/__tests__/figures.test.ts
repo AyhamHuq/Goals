@@ -3,7 +3,7 @@ import { defaultSchedule } from '../../utils/goalSchedule';
 import type { GoalSchedule } from '../../utils/goalPlan';
 import { compareGroup } from '../compare';
 import { bigGoals, goalOn, groupDashboard, historyPeriods, personalDashboard, recentPace, streakOn } from '../figures';
-import { entriesOf } from '../data';
+import { entriesOf, shiftDay } from '../data';
 import { chainReadings } from '../readingChain';
 import { setToday, smallFamily } from './helpers';
 
@@ -209,6 +209,61 @@ describe('streaks (streakService.test)', () => {
     // A log and a close-out count the same
     days.forEach((d, i) => (i % 2 ? store.closeOut(me, `2026-04-${d}`) : store.logAmount(me, id, `2026-04-${d}`, 1)));
     expect(streakOn(store.data, me, '2026-04-10')).toBe(streak);
+  });
+});
+
+describe('logging ahead (loggedAhead.integration.test)', () => {
+  const day = (offset: number) => shiftDay('2031-03-10', offset);
+  let f: Fam;
+  let id: string;
+  const personal = (viewed: string) => personalDashboard(f.store.data, f.me, viewed.slice(0, 7), viewed);
+  beforeEach(() => {
+    setToday(day(0));
+    f = smallFamily();
+    id = f.goal(f.me, f.type('Reading', [['pages', 1]]), { period_key: '2031-03', target_value: 310 });
+  });
+
+  it('is accepted for any day of the goal, and shows from that day on only', () => {
+    expect(f.store.logAmount(f.me, id, day(3), 10).logged_for).toBe(day(3));
+    expect(personal(day(0)).goals[0]).toMatchObject({ current_value: 0, recent_entries: [] });
+    expect(personal(day(2)).goals[0].current_value).toBe(0);
+    expect(personal(day(3)).goals[0]).toMatchObject({ current_value: 10, day_entry_count: 1 });
+    expect(personal(day(4)).goals[0]).toMatchObject({ current_value: 10, day_entry_count: 0 });
+    expect(() => f.store.logAmount(f.me, id, '2031-04-01', 10)).toThrow("outside this goal's dates");
+  });
+
+  it('leaves the streak and "last logged" at today while looking ahead', () => {
+    for (const n of [-1, 0, 1, 2, 5]) f.store.logAmount(f.me, id, day(n), 10);
+    for (const n of [0, 2, 5, 9, 25]) {
+      expect(personal(day(n))).toMatchObject({ streak: 2, last_logged_on: day(0) });
+    }
+  });
+
+  it('does not make a quiet member look active', () => {
+    f.store.logAmount(f.me, id, day(-5), 10);
+    f.store.logAmount(f.me, id, day(4), 10);
+    expect(personal(day(0))).toMatchObject({ streak: 0, last_logged_on: day(-5) });
+  });
+
+  it('counts on its day once that day comes', () => {
+    f.store.logAmount(f.me, id, day(1), 10);
+    setToday(day(1));
+    expect(personal(day(1))).toMatchObject({ streak: 1, last_logged_on: day(1) });
+  });
+
+  it('chains a change logged ahead in date order, so an earlier weigh-in moves it', () => {
+    const weight = f.type('Weight', [['pounds', 1]], 'measurement');
+    const scale = f.goal(f.me, weight, { period_key: '2031-03', unit: 'pounds', start_value: 180, target_value: 176 });
+    const ahead = f.store.log(f.me, { goal_id: scale, change: -1, logged_for: day(3) });
+    expect(ahead.value).toBe(179);
+    f.store.logAmount(f.me, scale, day(0), 178);
+    expect(entriesOf(f.store.data, scale).map((e) => e.value)).toEqual([178, 177]);
+    expect(goalAt(f, scale, day(0)).current_value).toBe(178);
+  });
+
+  it('counts the streak of a month looked back on as of today, like the server', () => {
+    f.store.logAmount(f.me, id, day(0), 10);
+    expect(personalDashboard(f.store.data, f.me, '2031-02', day(0), { history: true })).toMatchObject({ streak: 1, selected_day: '2031-02-28' });
   });
 });
 

@@ -159,6 +159,7 @@ export function personalDashboard(
   const { first, last } = monthDays(periodKey);
   const viewed = options.history && day > last ? last : day;
   const inMonth = clampDay(viewed, first, last);
+  const today = localToday();
   const daysElapsed = Number(inMonth.slice(8, 10));
 
   const all = data.goals
@@ -183,12 +184,13 @@ export function personalDashboard(
     days_in_month: Number(last.slice(8, 10)),
     days_elapsed: daysElapsed,
     weeks_elapsed: round2(daysElapsed / 7),
-    streak: streakOn(data, userId, viewed),
+    // Entries logged ahead do not count for either of these until their day
+    streak: streakOn(data, userId, day < today ? day : today),
     day_completed: data.closeOuts.some((c) => c.user_id === userId && c.day === viewed),
     selected_day: viewed,
-    last_logged_on: [...activeDays(data, userId)].sort().pop() ?? null,
+    last_logged_on: [...activeDays(data, userId)].filter((d) => d <= today).sort().pop() ?? null,
     ...lists,
-    active_challenge: challengeInfo(data, localToday()),
+    active_challenge: challengeInfo(data, today),
   };
 }
 

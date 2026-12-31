@@ -65,4 +65,16 @@ describe.each(DAYS)('on %s', (today) => {
     const { suggestions } = matchBreakdown('Run a sub-20 5K')!;
     expect(suggestions.map((s) => resolveSuggestion(s, types).categoryId)).not.toContain(null);
   });
+
+  it('proposals: one goal waits, one was refused with a note, and a new type is approved at once', () => {
+    const { store, me, data, mine } = start('proposals');
+    const status = () => Object.fromEntries(mine().goals.filter((g) => g.status !== 'active').map((g) => [g.title, g.status]));
+    expect(status()).toEqual({ 'Swim 40 laps': 'pending', 'Catch up on magazines': 'rejected' });
+    expect(mine().goals.find((g) => g.status === 'rejected')).toMatchObject({ status_reason: 'new_unit', status_decided_by: 'Juniper' });
+
+    const baking = store.proposeType(me, { name: 'Baking', icon: 'star', goal_type: 'accumulation', units: [{ name: 'loaves' }] });
+    const goal = store.createGoal(me, { category_id: baking.id, title: '', target_value: 4, unit: 'loaves', frequency_type: 'total', period_key: today.slice(0, 7) });
+    expect(data.goals.find((g) => g.id === goal.id)!.status).toBe('active');
+    expect(status()).toEqual({ 'Swim 40 laps': 'pending', 'Catch up on magazines': 'rejected' });
+  });
 });

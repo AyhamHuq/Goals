@@ -302,6 +302,7 @@ function WaitingGoalCard({ goal, onOpen, selected = false, variant = 'mobile' }:
   return (
     <Card
       component="article"
+      data-tour="goal-waiting"
       aria-label={`${title}, waiting for approval`}
       onClick={() => onOpen(goal.id)}
       sx={{
@@ -342,6 +343,7 @@ function RejectedGoalCard({ goal, onOpen, readOnly = false, selected = false, va
   return (
     <Card
       component="article"
+      data-tour="goal-not-approved"
       aria-label={`${goal.title || getMonthlyLabel(goal)}, not approved`}
       onClick={() => onOpen(goal.id)}
       sx={{
@@ -380,6 +382,7 @@ function RejectedGoalCard({ goal, onOpen, readOnly = false, selected = false, va
       {!desktop && !readOnly && (onMove || onDelete) && (
         <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1 }}>
           <ButtonBase
+            data-tour="move-start"
             onClick={(e) => {
               e.stopPropagation();
               onMove?.(goal.id);

@@ -62,6 +62,7 @@ export default function ProposeTypeForm({
 
       <Field label="Type name">
         <TextInput
+          data-tour="type-name"
           value={draft.name}
           onChange={(e) => onChange({ ...draft, name: e.target.value })}
           placeholder="e.g. Swimming"

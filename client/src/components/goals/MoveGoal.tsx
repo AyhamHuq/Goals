@@ -68,6 +68,7 @@ export function MoveSuggestionCard({ goal }: { goal: GoalWithProgress & { id: st
   return (
     <Box
       component="section"
+      data-tour="move-goal"
       aria-label={`Move ${title} to an approved type`}
       sx={{ ...CARD_SX, p: '14px 16px', display: 'flex', flexDirection: 'column', gap: 1.25 }}
     >
@@ -83,7 +84,7 @@ export function MoveSuggestionCard({ goal }: { goal: GoalWithProgress & { id: st
                 Set a new target in {suggestion.unit.name}
               </Typography>
             </Box>
-            <Button size="small" variant="outlined" onClick={() => setForm('suggested')}>
+            <Button data-tour="move-suggested" size="small" variant="outlined" onClick={() => setForm('suggested')}>
               Use this
             </Button>
           </Box>
@@ -180,6 +181,7 @@ export function MoveGoalPanel({ goal }: { goal: GoalWithProgress & { id: string 
   return (
     <Box
       component="section"
+      data-tour="move-goal"
       aria-label={`${title}: not approved`}
       sx={{
         ...CARD_SX,
@@ -246,6 +248,7 @@ export function MoveGoalPanel({ goal }: { goal: GoalWithProgress & { id: string 
         {suggestion && (
           <Box
             component="label"
+            data-tour="move-suggested"
             sx={{
               display: 'flex',
               alignItems: 'center',
@@ -319,6 +322,7 @@ export function MoveGoalPanel({ goal }: { goal: GoalWithProgress & { id: string 
           <Box sx={{ display: 'flex', alignItems: 'flex-end', gap: 1.25 }}>
             <Field label="New target">
               <TextInput
+                data-tour="move-target"
                 figure
                 height={46}
                 inputMode="decimal"
@@ -349,6 +353,7 @@ export function MoveGoalPanel({ goal }: { goal: GoalWithProgress & { id: string 
           Delete goal
         </Button>
         <Button
+          data-tour="move-save"
           variant="contained"
           size="large"
           onClick={() => void move()}

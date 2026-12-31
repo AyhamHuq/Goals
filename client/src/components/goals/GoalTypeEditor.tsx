@@ -94,6 +94,7 @@ export function UnitsEditor({
       {main.id === undefined ? (
         <Field label="Main unit">
           <TextInput
+            data-tour="type-unit"
             height={44}
             value={main.name}
             placeholder="e.g. laps"

@@ -44,7 +44,8 @@ const schedules: Chapter = {
       needs: 'schedule-slider',
       target: 'schedule-pace',
       ring: 'schedule-slider',
-      do: { used: 'schedule-slider' },
+      // Not `used`: the slider moves down as the curve changes, so the click can land beside it
+      do: { shows: 'schedule-early' },
       how: [{ fill: 'schedule-slider', with: '0.6' }],
     },
     {

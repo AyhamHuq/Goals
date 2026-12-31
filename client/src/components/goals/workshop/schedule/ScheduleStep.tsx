@@ -86,7 +86,10 @@ export default function ScheduleStep({
               getAriaValueText={(value) => sliderName(value)}
               sx={SLIDER_SX}
             />
-            <Box sx={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, fontWeight: 600, mx: -1.75 }}>
+            <Box
+              data-tour={draft.frontLoad > 0 ? 'schedule-early' : undefined}
+              sx={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, fontWeight: 600, mx: -1.75 }}
+            >
               <span>Steady</span>
               <span>Aggressive</span>
             </Box>

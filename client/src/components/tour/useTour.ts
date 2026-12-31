@@ -4,7 +4,7 @@ import type { Family } from '../../practice/family';
 import type { PracticeControls } from '../../practice/PracticeContext';
 import { closeTopModal, PRACTICE_BAR_HEIGHT, topModal, usePracticeStage } from '../../practice/stage';
 import type { PracticeStore } from '../../practice/store';
-import { clip, EDGE, GAP, placeCard } from './place';
+import { clip, EDGE, GAP, placeCard, whole } from './place';
 import type { Box } from './place';
 import { act, findTarget, isOurClick } from './targets';
 import type { Chapter, Done, TourStep } from './types';
@@ -163,6 +163,7 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
     let awaySince: number | null = null;
     let usedAt: number | null = null;
     let last = '';
+    let lastTaken = '';
     open.current = null;
     setReach(null);
 
@@ -245,16 +246,16 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
       const view = viewBox(host);
       const lit = area && clip(boxOf(area), modal || isFixed(area) ? view : pageBox(view, area));
       const ring = opened ? null : findTarget(step?.ring, family);
-      const plain = !!area && !ring && getComputedStyle(area).borderRadius === '0px';
+      const around = ring && lit && whole(boxOf(ring), lit);
+      const plain = !!area && !around && getComputedStyle(area).borderRadius === '0px';
       const size = { width: card.current?.offsetWidth ?? 0, height: card.current?.offsetHeight ?? 0 };
       const compact = !!modal && !ended;
-      const around = ring && lit && clip(boxOf(ring), lit);
       const next: Layout = {
         // A plain box gets some air and round corners
-        lit: lit && grow(lit, ring ? 0 : plain ? 6 : 1),
+        lit: lit && grow(lit, around ? 0 : plain ? 6 : 1),
         radius: plain ? '16px' : area ? getComputedStyle(area).borderRadius : '',
-        ring: around && around.bottom - around.top > 8 ? around : null, // not a line at the edge of the sheet
-        ringRadius: ring ? getComputedStyle(ring).borderRadius : '',
+        ring: around,
+        ringRadius: around && ring ? getComputedStyle(ring).borderRadius : '',
         card: placeCard(lit, size, view),
         compact,
         keyboard: view.keyboard > 0,
@@ -265,6 +266,13 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
       // Sheets are kept short enough to leave the card its place above them
       if (compact) root.setProperty('--tour-room', `${view.top + EDGE + size.height + GAP}px`);
       else root.removeProperty('--tour-room');
+      // The keyboard, or the card, just took some of the sheet: keep what is being typed in view
+      const taken = view.keyboard ? `${view.keyboard} ${size.height}` : '';
+      const typing = document.activeElement;
+      if (taken && taken !== lastTaken && modal?.contains(typing) && typing?.matches('input, textarea')) {
+        typing.scrollIntoView?.({ block: 'nearest' });
+      }
+      lastTaken = taken;
       const now = JSON.stringify(next);
       if (now !== last) {
         last = now;

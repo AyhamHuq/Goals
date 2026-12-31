@@ -253,7 +253,9 @@ Steps, briefly:
   in a sheet, a dialog or a goal's own page.
 - `path` holds for the steps after it too. Without one a chapter stays on Today.
 - During a step the member can tap only what is lit, and nothing while a step only explains. Light
-  something big enough to do the step in, and use `ring` for the button to press at the end.
+  something big enough to do the step in, and use `ring` for the button to press at the end. It is
+  ringed only while all of it is in view, so the text should say where it is.
+- Give a goal type with minutes a second unit, or the app shows its goals in hours.
 - To have a relative act when a step comes up (an approval, a cheer), do it in the scenario: `store.on`
   hears what the member did, and `store.decide` or `store.cheer` answers. The screens refresh.
 

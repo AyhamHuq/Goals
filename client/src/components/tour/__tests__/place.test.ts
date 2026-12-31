@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clip, placeCard } from '../place';
+import { clip, placeCard, whole } from '../place';
 
 const phone = { left: 0, top: 44, right: 360, bottom: 740 };
 const desktop = { left: 0, top: 44, right: 1280, bottom: 800 };
@@ -8,6 +8,21 @@ const overlaps = (at: { left: number; top: number }, t: { left: number; top: num
   at.left < t.right && at.left + card.width > t.left && at.top < t.bottom && at.top + card.height > t.top;
 const inside = (at: { left: number; top: number }, v: typeof phone) =>
   at.left >= v.left && at.top >= v.top && at.left + card.width <= v.right && at.top + card.height <= v.bottom;
+
+describe('what gets a ring', () => {
+  const sheet = { left: 0, top: 210, right: 360, bottom: 450 };
+  const button = (top: number) => ({ left: 20, top, right: 340, bottom: top + 52 });
+
+  it('a button that can be seen', () => {
+    expect(whole(button(380), sheet)).toEqual(button(380));
+    expect(whole(button(398.5), sheet)).toEqual(button(398.5)); // half a pixel over is rounding
+  });
+
+  it('not one scrolled out of view, or partly: the ring round what is left of it looks like a stray line', () => {
+    for (const top of [700, 449, 440, 430, 410, 200, 150]) expect(whole(button(top), sheet)).toBeNull();
+    expect(whole({ left: 0, top: 300, right: 0, bottom: 300 }, sheet)).toBeNull();
+  });
+});
 
 describe('where the card goes', () => {
   it('under what it points at, or over it when there is no room under', () => {

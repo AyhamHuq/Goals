@@ -99,12 +99,27 @@ it('logging in the sheet moves on and really logs, here only', async () => {
   expect(requests).toEqual([]);
 });
 
-it("keeps the card and the sheet above a phone's keyboard", async () => {
+it("keeps the card, the sheet and what is typed in above a phone's keyboard", async () => {
   await startChapter(basics);
   await goTo(pickAmount);
+  // No keyboard until the member taps the number
+  expect(document.activeElement).toBe(sheet());
+  const amount = within(sheet()!).getByRole('spinbutton');
+  await userEvent.click(amount);
+  const scrolled: Element[] = [];
+  HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+    scrolled.push(this);
+  };
   vi.stubGlobal('visualViewport', { scale: 1, height: window.innerHeight - 300, offsetTop: 0 });
   const root = document.documentElement.style;
   await waitFor(() => expect(root.getPropertyValue('--view-bottom')).toBe('300px'));
+  expect(scrolled).toContain(amount);
+  // Once: after that the member scrolls to the Log button as they like
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  scrolled.length = 0;
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(scrolled).toEqual([]);
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
   // Still there for a screen reader, but out of the way
   expect(card()).toHaveAccessibleDescription(expect.stringContaining('Then tap the Log button'));
   vi.unstubAllGlobals();

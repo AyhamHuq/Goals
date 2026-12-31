@@ -18,6 +18,15 @@ export function clip(box: Box, view: Box): Box {
   return { left, top, right: Math.max(left, Math.min(box.right, view.right)), bottom: Math.max(top, Math.min(box.bottom, view.bottom)) };
 }
 
+/**
+ * What to ring: `box`, or null when some of it is out of `view`. The rest of a button scrolled off
+ * the edge of a sheet can be a few pixels high, and a ring round that looks like a stray line.
+ */
+export function whole(box: Box, view: Box): Box | null {
+  const over = Math.max(view.left - box.left, view.top - box.top, box.right - view.right, box.bottom - view.bottom);
+  return over <= 1 && box.bottom > box.top ? box : null;
+}
+
 const between = (n: number, low: number, high: number) => Math.max(low, Math.min(n, Math.max(low, high)));
 
 /**

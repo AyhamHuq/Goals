@@ -18,5 +18,7 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
+    // For a test that hangs. The slowest take 3 s alone and several times that on a busy machine.
+    testTimeout: 30_000,
   },
 });

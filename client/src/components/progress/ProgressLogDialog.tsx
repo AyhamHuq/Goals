@@ -11,10 +11,12 @@ import { fmtValue, getMonthlyLabel } from '../../utils/frequency';
 import { niceAmount, quickAmounts } from '../../utils/pace';
 import { changeDirection, changeText, changeUnitOf, firstChangeUnit, plannedChange, readingName, readingUnits } from '../../utils/readingChanges';
 import { formatShortDate } from '../../utils/dates';
+import { usePractice } from '../../practice/PracticeContext';
 import { COLORS, EYEBROW_SX, FONTS } from '../../theme/tokens';
 import BottomSheet from '../shared/BottomSheet';
 import { SegmentedControl } from '../shared/ui';
 import { CloseIcon } from '../shell/icons';
+import { useIsDesktop } from '../shell/shell';
 
 interface ProgressLogDialogProps {
   open: boolean;
@@ -38,6 +40,8 @@ const DIRECTIONS = [
 export default function ProgressLogDialog({ open, onClose, goal, initialAmount }: ProgressLogDialogProps) {
   const { showToast } = useToast();
   const { selectedDay, isFuture } = usePeriodContext();
+  const { on: practising } = usePractice();
+  const isDesktop = useIsDesktop();
   const isMeasurement = goal.goal_type === 'measurement';
   const categoryUnits = goal.category?.units;
   // How the goal is logged: by its changes once one of its recent entries is one
@@ -154,7 +158,7 @@ export default function ProgressLogDialog({ open, onClose, goal, initialAmount }
       : `Log ${shown} ${logUnit}`;
 
   return (
-    <BottomSheet open={open} onClose={onClose} maxWidth="xs" ariaLabel={`${isMeasurement ? 'Log measurement' : 'Log progress'} for ${title}`}>
+    <BottomSheet open={open} onClose={onClose} maxWidth="xs" tour="log-sheet" ariaLabel={`${isMeasurement ? 'Log measurement' : 'Log progress'} for ${title}`}>
       <Box sx={{ px: 2.5, pt: { xs: 1, md: 3 }, pb: 3.5, display: 'flex', flexDirection: 'column', gap: 2.5 }}>
         <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
           <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' }}>
@@ -220,7 +224,8 @@ export default function ProgressLogDialog({ open, onClose, goal, initialAmount }
               step: 'any',
               min: 0,
             }}
-            autoFocus
+            // On a phone this can bring up the keyboard, over the amounts the tour is talking about
+            autoFocus={!practising || isDesktop}
             placeholder="0"
             sx={{
               // The font is set here, on the element the width belongs to: ch is measured from it,
@@ -317,6 +322,7 @@ export default function ProgressLogDialog({ open, onClose, goal, initialAmount }
         )}
 
         <Button
+          data-tour="log-save"
           variant="contained"
           size="large"
           fullWidth

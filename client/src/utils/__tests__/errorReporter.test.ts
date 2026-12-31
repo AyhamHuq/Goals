@@ -3,9 +3,11 @@ import {
   reportError,
   resetErrorReporter,
   installGlobalErrorHandlers,
+  MAX_PRACTICE_REPORTS_PER_PAGE,
   MAX_REPORTS_PER_PAGE,
   REPORT_ENDPOINT,
 } from '../errorReporter';
+import { setPractice } from '../../practice/practiceMode';
 
 const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>();
 const fetchMock = vi.fn();
@@ -239,6 +241,63 @@ describe('reportError', () => {
       reportError({ kind: 'error', message: undefined as unknown as string }),
     ).not.toThrow();
     expect(() => reportError(null as never)).not.toThrow();
+  });
+});
+
+describe('in the practice family', () => {
+  const enter = (chapter: string) => setPractice(() => Promise.reject(new Error('not used')), chapter);
+  beforeEach(() => enter('basics'));
+  afterEach(() => setPractice(null));
+
+  it('sends a render crash as usual, with the chapter it happened in', async () => {
+    reportError({ kind: 'render', message: 'boom', stack: 'Error: boom', componentStack: 'at Card' });
+    expect(await beaconPayload()).toEqual({
+      kind: 'render',
+      message: 'boom',
+      stack: 'Error: boom',
+      componentStack: 'at Card',
+      path: '/dashboard',
+      practice: 'basics',
+    });
+    expect(sendBeacon.mock.calls[0][0]).toBe(REPORT_ENDPOINT);
+  });
+
+  it.each(['error', 'unhandledrejection', 'api'] as const)('sends nothing for %s', (kind) => {
+    reportError({ kind, message: 'boom' });
+    expect(sendBeacon).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it(`stops after ${MAX_PRACTICE_REPORTS_PER_PAGE}, which take none of the real page's`, () => {
+    expect(MAX_PRACTICE_REPORTS_PER_PAGE).toBe(5);
+    for (let i = 0; i < 10; i++) reportError({ kind: 'render', message: `crash ${i}` });
+    expect(sendBeacon).toHaveBeenCalledTimes(5);
+    setPractice(null);
+    for (let i = 0; i < 30; i++) reportError({ kind: 'render', message: `real ${i}` });
+    expect(sendBeacon).toHaveBeenCalledTimes(5 + MAX_REPORTS_PER_PAGE);
+    // nor do the real ones, used up, stop practice's; its own five are per page load, not per chapter
+    enter('logging');
+    reportError({ kind: 'render', message: 'one more' });
+    expect(sendBeacon).toHaveBeenCalledTimes(5 + MAX_REPORTS_PER_PAGE);
+  });
+
+  it('a page that has used up its reports still reports a practice crash', () => {
+    setPractice(null);
+    for (let i = 0; i < 30; i++) reportError({ kind: 'error', message: `real ${i}` });
+    enter('basics');
+    reportError({ kind: 'render', message: 'boom' });
+    expect(sendBeacon).toHaveBeenCalledTimes(MAX_REPORTS_PER_PAGE + 1);
+  });
+
+  it('sends the same crash once, and once more if it happens on the real account', async () => {
+    reportError({ kind: 'render', message: 'boom' });
+    reportError({ kind: 'render', message: 'boom' });
+    expect(sendBeacon).toHaveBeenCalledTimes(1);
+    setPractice(null);
+    reportError({ kind: 'render', message: 'boom' });
+    reportError({ kind: 'render', message: 'boom' });
+    expect(sendBeacon).toHaveBeenCalledTimes(2);
+    expect(await beaconPayload(1)).toEqual({ kind: 'render', message: 'boom', path: '/dashboard' });
   });
 });
 

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Box } from '@mui/material';
 import GoalFormDialog from './goals/GoalFormDialog';
@@ -11,7 +11,11 @@ import ProfileSheet from './shell/ProfileSheet';
 import { ShellActions, useIsDesktop } from './shell/shell';
 import { useUserContext } from '../context/UserContext';
 import { usePeriodContext } from '../context/PeriodContext';
+import { usePractice } from '../practice/PracticeContext';
 import { COLORS } from '../theme/tokens';
+
+// Loaded by the tour page before practice starts (tour/TourPage.tsx)
+const TourOverlay = lazy(() => import('./tour/TourOverlay'));
 
 /** Max width of the phone layout's column, so tablets get a comfortable centred page. */
 const PHONE_COLUMN = 560;
@@ -20,8 +24,9 @@ export default function Layout() {
   const isDesktop = useIsDesktop();
   const { selectedUser } = useUserContext();
   const { periodKey } = usePeriodContext();
+  const { on: practising } = usePractice();
   const location = useLocation();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [newGoalOpen, setNewGoalOpen] = useState(false);
   const [bigGoalOpen, setBigGoalOpen] = useState(false);
   const navigate = useNavigate();
@@ -37,12 +42,28 @@ export default function Layout() {
     [],
   );
 
-  // Full-screen goal detail, a big goal's page, the members page and the goal type review have their own back button instead of tabs
+  // The tour's "Set your first real goal" is a link: /dashboard?new=goal. Dropped as the form opens,
+  // so a refresh does not open it again.
+  const wantsNewGoal = searchParams.get('new') === 'goal';
+  useEffect(() => {
+    if (!wantsNewGoal) return;
+    setNewGoalOpen(true);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('new');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [wantsNewGoal, setSearchParams]);
+
+  // Full-screen goal detail, a big goal's page, the members page, the goal type review and the tour have their own back button instead of tabs
   const goalDetailOpen = location.pathname === '/dashboard' && (searchParams.has('goal') || searchParams.has('big'));
-  const showTabs = !isDesktop && !goalDetailOpen && !location.pathname.startsWith('/members');
+  const showTabs = !isDesktop && !goalDetailOpen && !location.pathname.startsWith('/members') && location.pathname !== '/tour';
 
   return (
-    <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: COLORS.bg }}>
+    <Box sx={{ display: 'flex', minHeight: 'calc(100vh - var(--app-top, 0px))', bgcolor: COLORS.bg }}>
       {isDesktop && <SideNav onOpenNotifications={actions.openNotifications} />}
 
       <Box
@@ -68,6 +89,11 @@ export default function Layout() {
       </Box>
 
       {showTabs && <BottomTabs />}
+      {practising && (
+        <Suspense fallback={null}>
+          <TourOverlay />
+        </Suspense>
+      )}
 
       {selectedUser && (
         <>
@@ -93,7 +119,8 @@ export default function Layout() {
             />
           )}
           <NotificationSettings open={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
-          <NotificationOptIn />
+          {/* It asks the browser about this phone, and remembers the answer for good */}
+          {!practising && <NotificationOptIn />}
           {!isDesktop && (
             <ProfileSheet
               open={profileOpen}

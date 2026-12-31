@@ -1,8 +1,14 @@
 import { getVapidPublicKey, subscribeUser, unsubscribeUser } from '../api/push';
+import { practiceMemory } from '../practice/practiceMode';
 import { subscribeToPush, unsubscribeFromPush } from './pushNotifications';
+
+// In the practice family this device is a phone with push on. Turning it off and on again is only
+// remembered there: the browser is not asked and the real subscription is not touched.
+const PRACTICE_PUSH_OFF = 'push-off';
 
 /** Can this browser receive web push at all? (iOS only can once the app is on the Home Screen.) */
 export function pushSupported(): boolean {
+  if (practiceMemory()) return true;
   return 'Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window;
 }
 
@@ -20,11 +26,14 @@ export function isStandalone(): boolean {
 
 /** iPhone or iPad in Safari: push only works once Goals is added to the Home Screen. */
 export function needsHomeScreen(): boolean {
+  if (practiceMemory()) return false;
   return isIos() && !isStandalone();
 }
 
 /** Does this browser already have a push subscription? */
 export async function hasDeviceSubscription(): Promise<boolean> {
+  const practice = practiceMemory();
+  if (practice) return !practice.has(PRACTICE_PUSH_OFF);
   if (!pushSupported()) return false;
   try {
     const reg = await navigator.serviceWorker.ready;
@@ -38,6 +47,11 @@ export type EnableResult = { ok: true } | { ok: false; reason: 'unsupported' | '
 
 /** Asks permission and registers this device with the server. */
 export async function enableDevice(): Promise<EnableResult> {
+  const practice = practiceMemory();
+  if (practice) {
+    practice.delete(PRACTICE_PUSH_OFF);
+    return { ok: true };
+  }
   if (!pushSupported()) return { ok: false, reason: 'unsupported' };
   const reg = await navigator.serviceWorker.ready;
   const permission = await Notification.requestPermission();
@@ -50,6 +64,11 @@ export async function enableDevice(): Promise<EnableResult> {
 
 /** Removes this device's subscription (here and on the server). */
 export async function disableDevice(): Promise<void> {
+  const practice = practiceMemory();
+  if (practice) {
+    practice.set(PRACTICE_PUSH_OFF, '1');
+    return;
+  }
   const reg = await navigator.serviceWorker?.ready;
   const subscription = await reg?.pushManager.getSubscription();
   if (reg && subscription) {

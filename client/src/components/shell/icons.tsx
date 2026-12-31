@@ -70,6 +70,13 @@ export const BellIcon = (p: IconProps) => (
   </Svg>
 );
 
+export const CompassIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M15.5 8.5l-2 5-5 2 2-5z" />
+  </Svg>
+);
+
 export const SignOutIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="M10 5H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4" />

@@ -55,6 +55,11 @@ export const clientErrorSchema = z.strictObject({
   status: z.number().int().min(0).max(599).optional(),
   appVersion: z.string().max(64).optional(),
   componentStack: errorText(4000).optional(),
+  /** The tour chapter being played, when the crash was in the practice family and not in real data. */
+  practice: z
+    .string()
+    .regex(/^[a-z0-9-]{1,40}$/)
+    .optional(),
 });
 
 /**

@@ -15,6 +15,8 @@ export const COLORS = {
   segBg: '#E9E7E1',
   inputBg: '#FAFAF8',
   heroBg: '#ECE8E0',
+  /** Quiet text on heroBg, where muted is too light */
+  heroText: '#5A554D',
   link: '#2B59E0',
 
   pace: {

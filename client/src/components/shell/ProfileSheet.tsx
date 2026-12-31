@@ -5,10 +5,12 @@ import { useUserContext } from '../../context/UserContext';
 import { useCurrentGroup } from '../../hooks/useGroups';
 import { useManageCounts } from '../../hooks/useManage';
 import { useSignOut } from '../../hooks/useSignOut';
+import { usePractice } from '../../practice/PracticeContext';
 import { COLORS } from '../../theme/tokens';
 import { formatHour } from '../manage/format';
 import { InitialAvatar } from '../shared/ui';
-import { BellIcon, ShieldIcon, SignOutIcon } from './icons';
+import { useOpenTour } from '../tour/useOpenTour';
+import { BellIcon, CompassIcon, ShieldIcon, SignOutIcon } from './icons';
 
 /** Phone settings sheet opened from the avatar on Today: Manage group (admins), reminders, sign out. */
 export default function ProfileSheet({
@@ -24,6 +26,8 @@ export default function ProfileSheet({
   const { selectedUser } = useUserContext();
   const group = useCurrentGroup();
   const signOut = useSignOut();
+  const openTour = useOpenTour();
+  const { on: practising } = usePractice();
   const isAdmin = selectedUser?.role === 'admin';
   const pending = useManageCounts(isAdmin).total;
   if (!selectedUser) return null;
@@ -109,15 +113,30 @@ export default function ProfileSheet({
         <ListItemButton
           onClick={() => {
             onClose();
-            void signOut();
+            void openTour();
           }}
           sx={{ minHeight: 48 }}
         >
           <ListItemIcon sx={{ minWidth: 36, color: COLORS.ink }}>
-            <SignOutIcon size={20} />
+            <CompassIcon size={20} />
           </ListItemIcon>
-          <ListItemText primary="Sign out" {...itemTextProps} />
+          <ListItemText primary="Take the tour" {...itemTextProps} />
         </ListItemButton>
+        {/* Practice is left with its own bar, and stays signed in */}
+        {!practising && (
+          <ListItemButton
+            onClick={() => {
+              onClose();
+              void signOut();
+            }}
+            sx={{ minHeight: 48 }}
+          >
+            <ListItemIcon sx={{ minWidth: 36, color: COLORS.ink }}>
+              <SignOutIcon size={20} />
+            </ListItemIcon>
+            <ListItemText primary="Sign out" {...itemTextProps} />
+          </ListItemButton>
+        )}
       </List>
     </Drawer>
   );

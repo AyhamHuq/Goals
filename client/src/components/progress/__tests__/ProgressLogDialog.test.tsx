@@ -18,6 +18,8 @@ vi.mock('../../../context/PeriodContext', () => ({
 const showToast = vi.fn();
 vi.mock('../../Toast', () => ({ useToast: () => ({ showToast }) }));
 
+import { PracticeContext } from '../../../practice/PracticeContext';
+import type { PracticeControls } from '../../../practice/PracticeContext';
 import ProgressLogDialog from '../ProgressLogDialog';
 
 const QURAN = {
@@ -56,12 +58,47 @@ function makeGoal(overrides: Partial<GoalWithProgress> = {}): GoalWithProgress &
   });
 }
 
+/** The setup's matchMedia says no to every query, which is a phone. */
+function setDesktop(desktop: boolean) {
+  vi.mocked(window.matchMedia).mockImplementation(
+    (query: string) => ({ matches: desktop && /min-width:\s*900px/.test(query), media: query, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() }) as unknown as MediaQueryList,
+  );
+}
+
 beforeEach(() => {
+  setDesktop(false);
   selectedDay = '2026-11-17';
   isFuture = false;
   showToast.mockReset();
   mutateAsync.mockReset();
   mutateAsync.mockResolvedValue({});
+});
+
+describe('where typing goes when the sheet opens', () => {
+  const amount = () => screen.getByRole('spinbutton');
+  const inPractice = (children: React.ReactNode) => (
+    <PracticeContext.Provider value={{ on: true } as PracticeControls}>{children}</PracticeContext.Provider>
+  );
+
+  it.each([false, true])('to the amount (computer: %s)', (desktop) => {
+    setDesktop(desktop);
+    render(<ProgressLogDialog open onClose={vi.fn()} goal={makeGoal()} />);
+    expect(amount()).toHaveFocus();
+  });
+
+  it('in practice too on a computer', () => {
+    setDesktop(true);
+    render(inPractice(<ProgressLogDialog open onClose={vi.fn()} goal={makeGoal()} />));
+    expect(amount()).toHaveFocus();
+  });
+
+  it("not on a phone in practice, where the keyboard would cover what the tour asks for: to the sheet", async () => {
+    setDesktop(false);
+    render(inPractice(<ProgressLogDialog open onClose={vi.fn()} goal={makeGoal()} />));
+    expect(screen.getByRole('dialog')).toHaveFocus();
+    await userEvent.click(amount());
+    expect(amount()).toHaveFocus();
+  });
 });
 
 describe('ProgressLogDialog units', () => {

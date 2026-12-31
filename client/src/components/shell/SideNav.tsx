@@ -5,9 +5,11 @@ import { useUserContext } from '../../context/UserContext';
 import { useCurrentGroup } from '../../hooks/useGroups';
 import { useManageCounts } from '../../hooks/useManage';
 import { useSignOut } from '../../hooks/useSignOut';
+import { usePractice } from '../../practice/PracticeContext';
 import { COLORS, FONTS } from '../../theme/tokens';
 import { InitialAvatar } from '../shared/ui';
-import { BellIcon, CalendarIcon, FamilyIcon, LogoMark, ShieldIcon, TodayIcon } from './icons';
+import { useOpenTour } from '../tour/useOpenTour';
+import { BellIcon, CalendarIcon, CompassIcon, FamilyIcon, LogoMark, ShieldIcon, TodayIcon } from './icons';
 
 export const SIDE_NAV_WIDTH = 232;
 
@@ -27,9 +29,9 @@ const itemSx = {
   '&.active': { bgcolor: COLORS.surface, borderColor: COLORS.border, color: COLORS.ink },
 } as const;
 
-function NavItem({ to, icon, children, badge }: { to: string; icon: React.ReactNode; children: React.ReactNode; badge?: number }) {
+function NavItem({ to, icon, children, badge, tour }: { to: string; icon: React.ReactNode; children: React.ReactNode; badge?: number; tour?: string }) {
   return (
-    <Box component={NavLink} to={to} sx={itemSx}>
+    <Box component={NavLink} to={to} data-tour={tour} sx={itemSx}>
       {icon}
       <Box component="span" sx={{ flex: 1 }}>{children}</Box>
       {badge ? (
@@ -63,6 +65,8 @@ export default function SideNav({ onOpenNotifications }: { onOpenNotifications: 
   const isAdmin = selectedUser?.role === 'admin';
   const group = useCurrentGroup();
   const signOut = useSignOut();
+  const openTour = useOpenTour();
+  const { on: practising } = usePractice();
   // Join requests, goal type proposals and a challenge needing a leader or winner all wait on the admin
   const pending = useManageCounts(isAdmin).total;
 
@@ -73,8 +77,9 @@ export default function SideNav({ onOpenNotifications }: { onOpenNotifications: 
         width: SIDE_NAV_WIDTH,
         flexShrink: 0,
         position: 'sticky',
-        top: 0,
-        height: '100vh',
+        // --app-top: the practice bar's height, while there is one
+        top: 'var(--app-top, 0px)',
+        height: 'calc(100vh - var(--app-top, 0px))',
         boxSizing: 'border-box',
         px: 2,
         py: 3.5,
@@ -92,9 +97,9 @@ export default function SideNav({ onOpenNotifications }: { onOpenNotifications: 
       </Box>
 
       <Box component="nav" aria-label="Main" sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-        <NavItem to="/dashboard" icon={<TodayIcon size={20} />}>Today</NavItem>
-        <NavItem to="/group" icon={<FamilyIcon size={20} />}>Family</NavItem>
-        <NavItem to="/history" icon={<CalendarIcon size={20} />}>History</NavItem>
+        <NavItem to="/dashboard" tour="nav-today" icon={<TodayIcon size={20} />}>Today</NavItem>
+        <NavItem to="/group" tour="nav-family" icon={<FamilyIcon size={20} />}>Family</NavItem>
+        <NavItem to="/history" tour="nav-history" icon={<CalendarIcon size={20} />}>History</NavItem>
         <Box sx={{ height: '1px', bgcolor: COLORS.border, mx: 1.5, my: 1 }} />
         <NavItem to="/members" icon={<ShieldIcon size={20} />} badge={isAdmin ? pending : undefined}>
           {isAdmin ? 'Manage group' : 'Members'}
@@ -103,6 +108,19 @@ export default function SideNav({ onOpenNotifications }: { onOpenNotifications: 
           <BellIcon size={20} />
           <Box component="span">My notifications</Box>
         </ButtonBase>
+        <Box
+          component={NavLink}
+          to="/tour"
+          onClick={(e: React.MouseEvent) => {
+            if (e.ctrlKey || e.metaKey || e.shiftKey) return; // a new tab or window
+            e.preventDefault();
+            void openTour();
+          }}
+          sx={itemSx}
+        >
+          <CompassIcon size={20} />
+          <Box component="span">Take the tour</Box>
+        </Box>
       </Box>
 
       {selectedUser && (
@@ -116,12 +134,15 @@ export default function SideNav({ onOpenNotifications }: { onOpenNotifications: 
               {isAdmin ? 'Admin' : (group.data?.name ?? 'Member')}
             </Typography>
           </Box>
-          <ButtonBase
-            onClick={() => void signOut()}
-            sx={{ fontSize: 13, fontWeight: 600, color: COLORS.ink, fontFamily: FONTS.body, minHeight: 32, px: 0.5 }}
-          >
-            Sign out
-          </ButtonBase>
+          {/* Practice is left with its own bar, and stays signed in */}
+          {!practising && (
+            <ButtonBase
+              onClick={() => void signOut()}
+              sx={{ fontSize: 13, fontWeight: 600, color: COLORS.ink, fontFamily: FONTS.body, minHeight: 32, px: 0.5 }}
+            >
+              Sign out
+            </ButtonBase>
+          )}
         </Box>
       )}
     </Box>

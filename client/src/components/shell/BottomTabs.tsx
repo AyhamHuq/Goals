@@ -25,6 +25,7 @@ export default function BottomTabs() {
     <Box
       component="nav"
       aria-label="Main"
+      data-tour-bar
       sx={{
         position: 'fixed',
         left: 0,
@@ -40,15 +41,15 @@ export default function BottomTabs() {
         borderTop: `1px solid ${COLORS.border}`,
       }}
     >
-      <Box component={NavLink} to="/dashboard" sx={tabSx}>
+      <Box component={NavLink} to="/dashboard" data-tour="nav-today" sx={tabSx}>
         <TodayIcon />
         Today
       </Box>
-      <Box component={NavLink} to="/group" sx={tabSx}>
+      <Box component={NavLink} to="/group" data-tour="nav-family" sx={tabSx}>
         <FamilyIcon />
         Family
       </Box>
-      <Box component={NavLink} to="/history" sx={tabSx}>
+      <Box component={NavLink} to="/history" data-tour="nav-history" sx={tabSx}>
         <CalendarIcon />
         History
       </Box>

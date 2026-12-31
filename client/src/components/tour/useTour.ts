@@ -18,6 +18,8 @@ import type { Chapter, Done, TourStep } from './types';
 /** How long a sheet that is closing by itself gets before the tour closes it, in ms */
 const SHEET_GRACE = 400;
 const SHEET_TRIES = 4;
+/** A frame counts for no more than this: on a slow phone a form that is saving can take longer than the grace */
+const LONG_FRAME = 50;
 /** After this a target counts as not there: the step goes on without a light */
 const GIVE_UP = 2500;
 /** How long something may be gone (while the app refreshes, say) before the step starts over */
@@ -25,6 +27,14 @@ const GONE = 300;
 const TARGET_GONE = 1200;
 /** Use of a control ends the step when it has been left alone this long */
 const USED = 700;
+/** Text fields: a tap only puts the cursor in one, and on a phone brings up the keyboard */
+const TYPED_IN = 'textarea, input:not([type="range"], [type="checkbox"], [type="radio"])';
+
+/** A phone's keyboard comes up, or goes away, within this */
+const KEYBOARD_MOVES = 1000;
+
+/** What the layout tells the page, for the styles in PracticeStage */
+const VARS = ['--tour-room', '--tour-form-top'];
 
 /** looking: still landing. none: points at nothing. lost: what it points at is not on the screen */
 export type Light = 'looking' | 'lit' | 'none' | 'lost';
@@ -38,8 +48,6 @@ export interface Layout {
   card: { left: number; top: number };
   /** Over a sheet, where there is little room */
   compact: boolean;
-  /** A phone keyboard is up: less room still */
-  keyboard: boolean;
 }
 
 interface At {
@@ -59,6 +67,8 @@ interface Look {
   /** Pinned to the screen, so that scrolling the page does not move it */
   fixed: boolean;
   radius: string;
+  /** What it scrolls in, such as the middle of a dialog; null for the page itself */
+  scroller: HTMLElement | null;
 }
 
 /**
@@ -76,28 +86,33 @@ function makeLookOf(): (el: HTMLElement) => Look {
     let look = seen.get(el);
     if (!look) {
       let fixed = false;
-      for (let at: HTMLElement | null = el; at && !fixed; at = at.parentElement) fixed = getComputedStyle(at).position === 'fixed';
-      look = { fixed, radius: getComputedStyle(el).borderRadius };
+      let scroller: HTMLElement | null = null;
+      for (let at: HTMLElement | null = el; at && at !== document.body && !fixed; at = at.parentElement) {
+        const { position, overflowY } = getComputedStyle(at);
+        fixed = position === 'fixed';
+        if (!scroller && at !== el && /auto|scroll/.test(overflowY)) scroller = at;
+      }
+      look = { fixed, radius: getComputedStyle(el).borderRadius, scroller };
       seen.set(el, look);
     }
     return look;
   };
 }
 
-/** The part of the screen a card can be in: under the practice bar and above a phone's keyboard. */
-function viewBox(host: HTMLElement): Box & { keyboard: number } {
-  const seen = window.visualViewport;
-  // Zoomed in is not a keyboard
-  const keyboard = seen && Math.abs(seen.scale - 1) < 0.01 ? Math.max(0, window.innerHeight - seen.height - seen.offsetTop) : 0;
-  const offset = keyboard > 0 && seen ? seen.offsetTop : 0;
+/** The part of the screen a card can be in: under the practice bar. */
+function viewBox(host: HTMLElement): Box {
   const bar = host.querySelector('section')?.getBoundingClientRect().height || PRACTICE_BAR_HEIGHT;
-  return {
-    left: 0,
-    top: offset + bar,
-    right: document.documentElement.clientWidth || window.innerWidth,
-    bottom: window.innerHeight - keyboard,
-    keyboard: keyboard > 100 ? keyboard : 0,
-  };
+  return { left: 0, top: bar, right: document.documentElement.clientWidth || window.innerWidth, bottom: window.innerHeight };
+}
+
+/**
+ * Whether a phone's keyboard is up: much of the window's height is gone, and not by zooming in. Only
+ * the height is used. While the keyboard is up iOS slides the page, and what it then says about where
+ * things are cannot be relied on.
+ */
+function keyboardUp(): boolean {
+  const seen = window.visualViewport;
+  return !!seen && window.innerHeight - seen.height * seen.scale > 100;
 }
 
 /** The page above what is pinned to the bottom of the screen (tabs, Close out), unless that is the target. */
@@ -106,6 +121,9 @@ function pageBox(view: Box, target: HTMLElement | null): Box {
   const tops = bars.map((bar) => bar.getBoundingClientRect()).filter((r) => r.height > 0).map((r) => r.top);
   return { ...view, bottom: Math.min(view.bottom, ...tops) };
 }
+
+/** Tells one thing pointed at from another. Not by the element: a refresh can put a new one in its place. */
+const nameOf = (el: HTMLElement) => `${el.dataset.tour} ${el.closest<HTMLElement>('[data-tour-id]')?.dataset.tourId}`;
 
 const here = () => window.location.pathname + window.location.search;
 
@@ -136,6 +154,10 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
   /** Steps the member has done, or that were done when they came to them */
   const [doneSteps, setDoneSteps] = useState<ReadonlySet<number>>(new Set());
   const [doing, setDoing] = useState(false);
+  /** The member is typing on a phone: the light and the card are out of the way, and no step ends */
+  const [aside, setAside] = useState(false);
+  /** The text field they are in, since when, and whether that has put the tour aside */
+  const typing = useRef<{ field: Element | null; since: number; aside: boolean }>({ field: null, since: 0, aside: false });
   /** What can be tapped besides the card and the bar */
   const open = useRef<HTMLElement | null>(null);
   const visit = useRef(0);
@@ -177,6 +199,11 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
     let stopped = false;
     let settled = false;
     let tries = 0;
+    let sheetOpenFor = 0;
+    let lastLook = began;
+    let lastTick = began;
+    /** How long the tour was aside: none of the waits below count that */
+    let idle = 0;
     let armed = false;
     let everNeeded = false;
     let everLit = false;
@@ -185,9 +212,10 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
     let usedAt: number | null = null;
     let last = '';
     let lastVars = '';
-    let lastTaken = '';
+    let lastFormTop = '';
     const lookOf = makeLookOf();
     let sheetHeight = 0;
+    let pointedAt = '';
     open.current = null;
     setReach(null);
 
@@ -212,8 +240,12 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
       }
       const target = findTarget(step?.target, family);
       const modal = topModal();
-      if (modal && !step?.needs && !(target && modal.contains(target)) && tries < SHEET_TRIES) {
-        if (waited >= at.grace + tries * SHEET_GRACE) {
+      sheetOpenFor += Math.min(now - lastLook, LONG_FRAME);
+      lastLook = now;
+      // After the last try too, it gets a moment to go: Back must not find a form on its way out
+      const patient = sheetOpenFor < at.grace + SHEET_TRIES * SHEET_GRACE;
+      if (modal && !step?.needs && !(target && modal.contains(target)) && patient) {
+        if (tries < SHEET_TRIES && sheetOpenFor >= at.grace + tries * SHEET_GRACE) {
           tries += 1;
           closeTopModal();
         }
@@ -275,11 +307,19 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
         if (area !== sheet) [area, findTarget(step?.ring, family)].forEach((el) => el?.scrollIntoView?.({ block: 'nearest' }));
       }
 
+      const ring = opened ? null : findTarget(step?.ring, family);
+      // What the member did brought up the next thing to use, perhaps out of view
+      const point = opened ? null : (ring ?? target);
+      if (target && point && nameOf(point) !== pointedAt) {
+        if (pointedAt) bringIntoView(target);
+        pointedAt = nameOf(point);
+      }
+
       const view = viewBox(host);
       const seen = area && clip(boxOf(area), modal || lookOf(area).fixed ? view : pageBox(view, area));
-      // Not what is scrolled out of its sheet
-      const lit = seen && sheet ? clip(seen, boxOf(sheet)) : seen;
-      const ring = opened ? null : findTarget(step?.ring, family);
+      // Not what is scrolled out of its sheet, or under the buttons of a dialog
+      const scroller = area && lookOf(area).scroller;
+      const lit = seen && scroller ? clip(seen, boxOf(scroller)) : seen;
       const around = ring && lit && whole(boxOf(ring), lit);
       const plain = !!area && !around && lookOf(area).radius === '0px';
       const size = { width: card.current?.offsetWidth ?? 0, height: card.current?.offsetHeight ?? 0 };
@@ -291,26 +331,25 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
         ring: around,
         ringRadius: around && ring ? lookOf(ring).radius : '',
         // On a phone it has its place over the sheet, whichever part of that is lit
-        card: placeCard(sheet?.matches('.MuiDrawer-paperAnchorBottom') ? clip(boxOf(sheet), view) : lit, size, view),
+        card: placeCard(sheet?.matches('.MuiDrawer-paperAnchorBottom') ? clip(boxOf(sheet), view) : lit, size, view, ring && boxOf(ring)),
         compact,
-        keyboard: view.keyboard > 0,
       };
       const root = document.documentElement.style;
       // Sheets are kept short enough to leave the card its place above them
       const room = compact ? `${view.top + EDGE + size.height + GAP}px` : '';
-      const vars = [`${view.keyboard ? (window.visualViewport?.offsetTop ?? 0) : 0}px`, `${view.keyboard}px`, room];
+      // With all of a phone's form lit there is no place around it, so the form makes one
+      const formTop = area && area === sheet && sheet.matches('.MuiDialog-paperFullScreen') ? `${EDGE + size.height + GAP}px` : '';
+      const vars = [room, formTop];
       if (vars.join() !== lastVars) {
         lastVars = vars.join();
         // Setting one to nothing takes it off
-        ['--view-top', '--view-bottom', '--tour-room'].forEach((name, i) => root.setProperty(name, vars[i]));
+        VARS.forEach((name, i) => root.setProperty(name, vars[i]));
       }
-      // The keyboard, or the card, just took some of the sheet: keep what is being typed in view
-      const taken = view.keyboard ? `${view.keyboard} ${size.height}` : '';
-      const typing = document.activeElement;
-      if (taken && taken !== lastTaken && modal?.contains(typing) && typing?.matches('input, textarea')) {
-        typing.scrollIntoView?.({ block: 'nearest' });
+      // Chrome scrolls a form by itself when it gets shorter, past the field to use
+      if (formTop !== lastFormTop) {
+        lastFormTop = formTop;
+        ring?.scrollIntoView?.({ block: 'nearest' });
       }
-      lastTaken = taken;
       const now = JSON.stringify(next);
       if (now !== last) {
         last = now;
@@ -318,19 +357,40 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
       }
     };
 
+    /** Typing on a phone, from the tap on a field until the keyboard is gone. */
+    const isTyping = (): boolean => {
+      const on = document.activeElement;
+      const field = on && !host.contains(on) && on.matches(TYPED_IN) ? on : null;
+      if (field !== typing.current.field) typing.current = { ...typing.current, field, since: performance.now() };
+      const moving = performance.now() - typing.current.since < KEYBOARD_MOVES;
+      // Not for ever without a field: iOS can go on saying that a keyboard is there
+      if (keyboardUp()) return !!field || (typing.current.aside && moving);
+      return !!field && moving && window.matchMedia('(pointer: coarse)').matches;
+    };
+
     const tick = () => {
       if (stopped) return;
-      const now = performance.now();
       // The browser's Back, past the page practice started on
       if (window.location.pathname === '/tour') {
         stopped = true;
         void router.current.leave('/tour');
         return;
       }
+      const wasAside = typing.current.aside;
+      const isAside = isTyping();
+      typing.current.aside = isAside;
+      setAside(isAside);
+      if (isAside) idle += performance.now() - lastTick;
+      lastTick = performance.now();
+      if (isAside) {
+        frame = requestAnimationFrame(tick);
+        return;
+      }
+      const now = lastTick - idle;
       const state = holds(step?.do, family);
       if (state === false) armed = true;
       if (state && armed) return finish();
-      if (usedAt !== null && now - usedAt > USED) return finish();
+      if (usedAt !== null && lastTick - usedAt > USED) return finish();
 
       if (!settled) settled = settle(now);
       if (settled) {
@@ -344,6 +404,8 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
         if (awaySince !== null && now - awaySince > GONE) return startOver(at.index);
         if (goneSince !== null && !needed && now - goneSince > GONE) return startOver(before(at.index));
         if (goneSince !== null && !topModal() && now - goneSince > TARGET_GONE) return startOver(at.index);
+        // The phone scrolled to what was typed in
+        if (wasAside && target) bringIntoView(target);
         draw();
       }
       frame = requestAnimationFrame(tick);
@@ -354,19 +416,33 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
       if (done && 'event' in done && event.by === store.meId && event.type === done.event && (done.if?.(event, family) ?? true)) finish();
     });
     // Caught on the way down: the app stops some clicks on their way up
-    const onUse = (event: Event) => {
-      const on = event.target as Node;
-      if (done && 'used' in done && open.current?.contains(on) && findTarget(done.used, family)?.contains(on)) usedAt = performance.now();
+    const isUse = ({ type, target }: Event) => {
+      const on = target as Element;
+      return !!done && 'used' in done && !!open.current?.contains(on) && !!findTarget(done.used, family)?.contains(on)
+        && (type === 'input' || !on.matches(TYPED_IN));
     };
-    document.addEventListener('input', onUse, true);
-    document.addEventListener('click', onUse, true);
+    const onUse = (event: Event) => {
+      if (isUse(event)) usedAt = performance.now();
+    };
+    // A slider is let go anywhere: past its end, or beside it when moving it moved the page. A button
+    // is not used by that, only by a click on it.
+    let held = false;
+    const onHold = (event: Event) => {
+      held = event.type === 'pointerdown' && isUse(event) && !(event.target as Element).closest('button, a');
+      if (held) usedAt = null;
+    };
+    const onLetGo = () => {
+      if (held) usedAt = performance.now();
+      held = false;
+    };
+    const listeners = { input: onUse, click: onUse, pointerdown: onHold, pointercancel: onHold, pointerup: onLetGo };
+    Object.entries(listeners).forEach(([kind, listener]) => document.addEventListener(kind, listener, true));
     tick();
     return () => {
       stopped = true;
       cancelAnimationFrame(frame);
       stopListening();
-      document.removeEventListener('input', onUse, true);
-      document.removeEventListener('click', onUse, true);
+      Object.entries(listeners).forEach(([kind, listener]) => document.removeEventListener(kind, listener, true));
     };
   }, [at, before, chapter.name, ended, family, host, land, place, setReach, step, steps, store]);
 
@@ -378,6 +454,8 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
       if (isOurClick() || host.contains(on) || open.current?.contains(on)) return;
       if (on === document.documentElement) return; // the page's scrollbar
       if (on.closest?.('.MuiPopover-root, .MuiPopper-root') && open.current) return;
+      // Nothing is dimmed while the tour is aside, so the tap has to do something: it brings it back
+      if (event.type === 'click' && typing.current.aside) (typing.current.field as HTMLElement | null)?.blur();
       event.preventDefault();
       event.stopPropagation();
     };
@@ -386,7 +464,7 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
     return () => {
       kinds.forEach((kind) => document.removeEventListener(kind, guard, true));
       setReach('page');
-      ['--view-top', '--view-bottom', '--tour-room'].forEach((name) => document.documentElement.style.removeProperty(name));
+      VARS.forEach((name) => document.documentElement.style.removeProperty(name));
     };
   }, [host, setReach]);
 
@@ -429,5 +507,5 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
     if (!doing) land(before(at.index));
   };
 
-  return { host, card, index: at.index, step, ended, light, layout, said, next, back, doneBefore: doneSteps.has(at.index), visit: at.visit };
+  return { host, card, index: at.index, step, ended, light, layout, aside, said, next, back, doneBefore: doneSteps.has(at.index), visit: at.visit };
 }

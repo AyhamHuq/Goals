@@ -133,7 +133,7 @@ export default function WhenFields({
   ];
 
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+    <Box data-tour="goal-when" sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
       <Box component="fieldset" sx={{ border: 'none', m: 0, p: 0, minWidth: 0 }}>
         <Box component="legend" sx={{ fontSize: 13, fontWeight: 600, p: 0, mb: 1 }}>
           When
@@ -148,6 +148,7 @@ export default function WhenFields({
             return (
               <ButtonBase
                 key={t.key}
+                data-tour={`when-${t.kind}`}
                 role="radio"
                 aria-checked={checked}
                 onClick={t.pick}
@@ -182,13 +183,13 @@ export default function WhenFields({
       </Box>
 
       {when.kind === 'season' && chosen && (
-        <Box component="span" sx={{ fontSize: 13, color: COLORS.muted, lineHeight: 1.45 }}>
+        <Box component="span" data-tour="when-dates" sx={{ fontSize: 13, color: COLORS.muted, lineHeight: 1.45 }}>
           Your admin set these dates. If {seasonBaseName(chosen.name)} moves by a day, this goal moves with it.
         </Box>
       )}
 
       {when.kind === 'months' && (
-        <>
+        <Box data-tour="when-dates" sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
           <DateChips
             label="Starts"
             days={when.starts}
@@ -200,11 +201,11 @@ export default function WhenFields({
             }}
           />
           <DateChips label="Ends" days={ends} value={when.end} today={today} onPick={(end) => onChange({ end })} />
-        </>
+        </Box>
       )}
 
       {when.kind === 'own' && (
-        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1.25 }}>
+        <Box data-tour="when-dates" sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1.25 }}>
           <Field label="Starts">
             <TextInput
               type="date"

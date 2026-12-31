@@ -29,7 +29,8 @@ async function doStep(step: TourStep) {
     } else {
       const field = await reach(action.fill);
       const input = field.matches('input, textarea, select') ? field : field.querySelector('input, textarea, select')!;
-      fireEvent.change(input, { target: { value: action.with } });
+      // A browser sends both for a list, and React listens to the second
+      (input.matches('select') ? fireEvent.change : fireEvent.input)(input, { target: { value: action.with } });
     }
   }
   if (step.how) return;
@@ -50,9 +51,12 @@ async function ended(chapter: Chapter) {
   expect(button('All chapters', card())).toBeInTheDocument();
 }
 
+/** How many steps one test goes back from */
+const BACK_FROM = 5;
+
 /**
- * Plays every chapter there is on one kind of screen: doing each step, skipping each step, and
- * going back from each step. A step whose data-tour is no longer on the screen fails it.
+ * Plays every chapter there is on one kind of screen: doing each step, skipping each step (on a
+ * phone), and going back from each step. A step whose data-tour is no longer on the screen fails it.
  *
  * Each test file runs in a process of its own, so the chapters are dealt out over a few of them
  * (play.phone.1.test.tsx and so on). A new file in chapters/ goes to one without a change here.
@@ -71,7 +75,8 @@ export function playChapters({ on, part, of }: { on: 'phone' | 'computer'; part:
   if (mine.length === 0) test.skip('no chapter for this part yet');
 
   describe.each(mine.map((c) => [c.name, c] as const))(`%s on a ${on}`, (_name, chapter) => {
-    it.each(['do', 'skip'] as const)('%s every step', async (how) => {
+    // Skipping goes the same way on both screens; what a member does by hand does not
+    it.each(on === 'phone' ? (['do', 'skip'] as const) : (['do'] as const))('%s every step', async (how) => {
       await startChapter(chapter, requests);
       for (const step of chapter.steps) {
         await stepShown(step.title);
@@ -82,12 +87,15 @@ export function playChapters({ on, part, of }: { on: 'phone' | 'computer'; part:
       expect(requests).toEqual([]);
     });
 
-    it('back from every step lands on one that works', async () => {
+    // A few steps to a test: Back can lead to the start of the chapter, and then it is a long way here again
+    const firsts = chapter.steps.map((_, i) => i).filter((i) => i % BACK_FROM === 1);
+    it.each(firsts)('back from step %i, counted from 0, and those after it lands on one that works', async (first) => {
       await startChapter(chapter, requests);
       const titles = chapter.steps.map((s) => s.title);
       for (const [i, step] of chapter.steps.entries()) {
         await stepShown(step.title);
-        if (i > 0) {
+        if (i === first + BACK_FROM) break;
+        if (i >= first) {
           await press('Back');
           await waitFor(() => expect(titles.indexOf(title()!)).toBeLessThan(i));
           // and on from there, by the button, to where we were
@@ -101,9 +109,9 @@ export function playChapters({ on, part, of }: { on: 'phone' | 'computer'; part:
           }
           await stepShown(step.title);
         }
-        await forward(step, 'do');
+        await forward(step, i < first ? 'skip' : 'do');
       }
-      await ended(chapter);
+      if (first + BACK_FROM >= titles.length) await ended(chapter);
       expect(requests).toEqual([]);
     });
   });

@@ -7,6 +7,7 @@ import { ChevronRightIcon, FlagIcon } from '../shell/icons';
 export default function BigGoalEntry({ onClick }: { onClick: () => void }) {
   return (
     <ButtonBase
+      data-tour="big-goal-entry"
       onClick={onClick}
       sx={{
         p: 1.75,

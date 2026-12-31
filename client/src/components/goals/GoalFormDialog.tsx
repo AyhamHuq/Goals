@@ -27,6 +27,7 @@ function Notes({ workshop }: { workshop: Workshop }) {
     >
       {check && (
         <Typography
+          data-tour="goal-check"
           sx={{
             p: '12px 14px',
             borderRadius: '14px',
@@ -42,7 +43,11 @@ function Notes({ workshop }: { workshop: Workshop }) {
       {[rate, overlap, outsideNote].map(
         (note) =>
           note && (
-            <Typography key={note} sx={{ fontSize: 13, lineHeight: 1.45, color: COLORS.muted }}>
+            <Typography
+              key={note}
+              data-tour={note === overlap ? 'goal-overlap' : undefined}
+              sx={{ fontSize: 13, lineHeight: 1.45, color: COLORS.muted }}
+            >
               {note}
             </Typography>
           ),
@@ -221,6 +226,7 @@ export default function GoalFormDialog(props: WorkshopProps) {
   );
   const cta = primary && (
     <Button
+      data-tour="goal-next"
       variant="contained"
       size="large"
       fullWidth={!isDesktop}
@@ -251,6 +257,7 @@ export default function GoalFormDialog(props: WorkshopProps) {
         fullScreen
         aria-label={title}
         PaperProps={{
+          ...{ 'data-tour': 'goal-form' },
           sx: { bgcolor: COLORS.bg, borderRadius: 0, display: 'flex', flexDirection: 'column' },
         }}
       >
@@ -283,6 +290,7 @@ export default function GoalFormDialog(props: WorkshopProps) {
         {/* Each step starts at its top, not where the last one was scrolled to */}
         <Box
           key={view}
+          data-tour={`goal-${view}`}
           sx={{
             flex: 1,
             overflowY: 'auto',
@@ -323,6 +331,7 @@ export default function GoalFormDialog(props: WorkshopProps) {
       maxWidth={false}
       aria-label={title}
       PaperProps={{
+        ...{ 'data-tour': 'goal-form' },
         sx: {
           width: '100%',
           maxWidth: 920,
@@ -370,6 +379,7 @@ export default function GoalFormDialog(props: WorkshopProps) {
         <Box
           key={view}
           data-testid="new-goal-body"
+          data-tour={`goal-${view}`}
           sx={{ flex: 1, minWidth: 0, minHeight: 0, overflowY: 'auto', p: 3, boxSizing: 'border-box' }}
         >
           {/* The schedule sits its curve and Advanced side by side */}

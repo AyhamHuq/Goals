@@ -53,9 +53,10 @@ it('says which step this is, and announces each one', async () => {
   await stepShown(goalCard);
   expect(card()).toHaveTextContent('The basics, step 2 of 8');
   expect(document.activeElement).toBe(card());
-  // Over a sheet the member is already in a field, so the step is said without moving them
+  // Over a sheet the focus stays where it is, so the step is said instead. On the sheet itself, not
+  // on the amount: that would bring up a phone's keyboard before the member asks for it
   await goTo(pickAmount);
-  expect(sheet()!.contains(document.activeElement)).toBe(true);
+  expect(document.activeElement).toBe(sheet());
   expect(screen.getByRole('status', { name: 'Tour' })).toHaveTextContent('The basics, step 6 of 8. Pick an amount');
 });
 
@@ -100,35 +101,6 @@ it('logging in the sheet moves on and really logs, here only', async () => {
   expect(inside.practice.store!.data.entries.length).toBe(before + 1);
   expect(document.activeElement).toBe(card());
   expect(requests).toEqual([]);
-});
-
-it("keeps the card, the sheet and what is typed in above a phone's keyboard", async () => {
-  await startChapter(basics);
-  await goTo(pickAmount);
-  // No keyboard until the member taps the number
-  expect(document.activeElement).toBe(sheet());
-  const amount = within(sheet()!).getByRole('spinbutton');
-  await userEvent.click(amount);
-  const scrolled: Element[] = [];
-  HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
-    scrolled.push(this);
-  };
-  vi.stubGlobal('visualViewport', { scale: 1, height: window.innerHeight - 300, offsetTop: 0 });
-  const root = document.documentElement.style;
-  await waitFor(() => expect(root.getPropertyValue('--view-bottom')).toBe('300px'));
-  expect(scrolled).toContain(amount);
-  // Once: after that the member scrolls to the Log button as they like
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  scrolled.length = 0;
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  expect(scrolled).toEqual([]);
-  Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
-  // Still there for a screen reader, but out of the way
-  expect(card()).toHaveAccessibleDescription(expect.stringContaining('Then tap the Log button'));
-  vi.unstubAllGlobals();
-  await waitFor(() => expect(root.getPropertyValue('--view-bottom')).toBe('0px'));
-  await userEvent.click(button('Leave'));
-  await waitFor(() => expect(root.getPropertyValue('--view-bottom')).toBe(''));
 });
 
 it('skipping the sheet closes it without logging', async () => {

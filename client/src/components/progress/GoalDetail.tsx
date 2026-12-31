@@ -125,7 +125,7 @@ function EditEntryRow({
   };
 
   return (
-    <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap', py: 1 }}>
+    <Box data-tour="entry-form" sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap', py: 1 }}>
       {units.length > 1 && (
         <SegmentedControl
           ariaLabel="Unit"
@@ -147,6 +147,7 @@ function EditEntryRow({
         />
       )}
       <TextField
+        data-tour="entry-amount"
         size="small"
         type="number"
         value={val}
@@ -156,7 +157,7 @@ function EditEntryRow({
         inputProps={{ step: 'any', 'aria-label': `Amount (${unit})` }}
       />
       <TextField size="small" value={note} onChange={(e) => setNote(e.target.value)} label="Note" sx={{ flex: 1, minWidth: 120 }} />
-      <Button size="small" variant="contained" onClick={save}>
+      <Button data-tour="entry-save" size="small" variant="contained" onClick={save}>
         Save
       </Button>
       <Button size="small" variant="text" onClick={onCancel}>
@@ -430,6 +431,8 @@ export default function GoalDetail({
   const chart = (
     <Box
       component="figure"
+      data-tour="goal-chart"
+      data-tour-id={goal.id}
       sx={{
         m: 0,
         display: 'flex',
@@ -581,7 +584,7 @@ export default function GoalDetail({
 
         {!readOnly && (
           <Box sx={{ display: 'flex', flexShrink: 0, mr: -1 }}>
-            <IconButton aria-label="Edit entry" onClick={() => setEditingId(entry.id)} sx={{ width: 36, height: 44, color: COLORS.muted }}>
+            <IconButton data-tour="entry-edit" aria-label="Edit entry" onClick={() => setEditingId(entry.id)} sx={{ width: 36, height: 44, color: COLORS.muted }}>
               <EditIcon size={16} />
             </IconButton>
             <IconButton aria-label="Delete entry" onClick={() => setDeleteEntryId(entry.id)} sx={{ width: 36, height: 44, color: COLORS.muted }}>
@@ -641,6 +644,7 @@ export default function GoalDetail({
         {entriesSection}
         {canLog && (
           <Box
+            data-tour-bar
             sx={{
               position: 'fixed',
               left: 0,

@@ -33,7 +33,7 @@ const CHOICES: { how: How; name: string; detail: string; icon: React.ReactNode }
 
 function HowChoice({ value, onChange }: { value: How; onChange: (how: How) => void }) {
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+    <Box data-tour="big-goal-how" sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
       <Box component="span" aria-hidden="true" sx={{ fontSize: 13, fontWeight: 600 }}>
         How do you want to go after it?
       </Box>
@@ -199,6 +199,7 @@ export default function BigGoalDialog({
       maxWidth={false}
       aria-label="Big goal"
       PaperProps={{
+        ...{ 'data-tour': 'big-goal-form' },
         sx: {
           bgcolor: COLORS.bg,
           display: 'flex',
@@ -220,6 +221,7 @@ export default function BigGoalDialog({
         <Box sx={{ width: 44 }} />
       </Box>
       <Box
+        data-tour={`big-goal-${step}`}
         sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 2.5, pt: 2, pb: 3, width: '100%', maxWidth: 560, mx: 'auto', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 2, '& > *': { flexShrink: 0 } }}
       >
         {step === 'start' ? (
@@ -242,6 +244,7 @@ export default function BigGoalDialog({
       </Box>
       <Box sx={{ flexShrink: 0, px: 2.5, pt: 1, pb: 'calc(28px + env(safe-area-inset-bottom, 0px))', width: '100%', maxWidth: 560, mx: 'auto', boxSizing: 'border-box' }}>
         <Button
+          data-tour="big-goal-next"
           variant="contained"
           size="large"
           fullWidth

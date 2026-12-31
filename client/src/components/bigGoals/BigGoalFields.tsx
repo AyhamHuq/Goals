@@ -25,6 +25,7 @@ export default function BigGoalFields({
     <>
       <Field label="Goal" error={error}>
         <TextInput
+          data-tour="big-goal-name"
           value={values.title}
           maxLength={120}
           onChange={(e) => onChange({ title: e.target.value })}

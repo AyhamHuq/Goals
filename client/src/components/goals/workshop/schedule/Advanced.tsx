@@ -29,14 +29,16 @@ function WeekdayChips({ draft, onChange }: Pick<Props, 'draft' | 'onChange'>) {
     if (next.length > 0) onChange({ weekdays: next.length === 7 ? null : next });
   };
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+    <Box data-tour="rest-days" sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
       <Typography component="h3" sx={{ fontSize: 14, fontWeight: 600 }}>
         Which days
       </Typography>
-      <Box role="group" aria-label="Which days" sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: '4px' }}>
+      <Box role="group" data-tour="weekdays" aria-label="Which days" sx={{ borderRadius: '12px', display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: '4px' }}>
         {DAYS.map((name, i) => (
           <ButtonBase
             key={name}
+            data-tour="weekday"
+            data-tour-id={name}
             aria-label={name}
             aria-pressed={on.includes(i)}
             onClick={() => toggle(i)}
@@ -149,13 +151,14 @@ export default function Advanced({ goal, draft, unit, onChange, desktop }: Props
   );
 
   return (
-    <Box sx={{ ...CARD_SX, p: 2, display: 'flex', flexDirection: 'column', gap: 2, flexShrink: 0 }}>
+    <Box data-tour="schedule-advanced" sx={{ ...CARD_SX, p: 2, display: 'flex', flexDirection: 'column', gap: 2, flexShrink: 0 }}>
       {desktop ? (
         <Typography component="h2" sx={{ m: 0 }}>
           {heading}
         </Typography>
       ) : (
         <ButtonBase
+          data-tour="schedule-advanced-open"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
           sx={{

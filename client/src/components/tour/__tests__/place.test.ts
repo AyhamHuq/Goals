@@ -44,6 +44,15 @@ describe('where the card goes', () => {
     expect(at.left + 380).toBeLessThanOrEqual(1280);
   });
 
+  it('at the side of the screen when a wide dialog leaves too little room, over as little of it as it can', () => {
+    const tall = { width: 380, height: 180 };
+    for (const [left, right] of [[360, 920], [180, 1100]]) {
+      expect(placeCard({ left, top: 76, right, bottom: 768 }, tall, desktop)).toEqual({ left: 8, top: 800 - 180 - 8 });
+    }
+    // A panel on the left leaves more room on the right
+    expect(placeCard({ left: 100, top: 60, right: 900, bottom: 790 }, tall, desktop).left).toBe(1280 - 380 - 8);
+  });
+
   it('stays on screen whatever it points at, and off it when it can', () => {
     for (const view of [phone, desktop]) {
       for (let top = 44; top < view.bottom - 40; top += 37) {
@@ -56,6 +65,16 @@ describe('where the card goes', () => {
         }
       }
     }
+  });
+
+  it('off the control to use, when it has to lie over what is around that', () => {
+    const plan = { left: 20, top: 200, right: 340, bottom: 660 };
+    const slider = (top: number) => ({ left: 20, top, right: 340, bottom: top + 60 });
+    expect(placeCard(plan, card, phone).top).toBe(740 - 180 - 8);
+    expect(placeCard(plan, card, phone, slider(560)).top).toBe(52);
+    // Also once it is scrolled out under the edge, so that the card does not jump about
+    expect(placeCard(plan, card, phone, slider(735)).top).toBe(52);
+    expect(placeCard(plan, card, phone, slider(210)).top).toBe(740 - 180 - 8);
   });
 
   it('in the middle without a target', () => {

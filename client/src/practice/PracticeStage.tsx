@@ -26,11 +26,12 @@ const styles = (
       ':root': { '--app-top': `${PRACTICE_BAR_HEIGHT}px` },
       // A dialog that fills the phone starts below the bar; a sheet never reaches under it
       '.MuiDialog-root, .MuiDrawer-root': { top: 'var(--app-top) !important' },
-      // The tour's card needs its place over a sheet, and a phone's keyboard (--view-bottom) under it
-      '.MuiDrawer-paperAnchorBottom': {
-        bottom: 'var(--view-bottom, 0px) !important',
-        maxHeight: 'calc(100% - var(--tour-room, calc(var(--app-top) + 16px)) - var(--view-bottom, 0px)) !important',
-      },
+      // The tour's card needs its place over a sheet
+      '.MuiDrawer-paperAnchorBottom': { maxHeight: 'calc(100% - var(--tour-room, calc(var(--app-top) + 16px))) !important' },
+      // Or the first field of a form would be under the card, with no way to scroll it out
+      '.MuiDialog-paperFullScreen': { paddingTop: 'var(--tour-form-top, 0px) !important' },
+      // "Progress logged" would come up over the top of Today, on what the next step is about
+      '.MuiSnackbar-root.MuiSnackbar-root.MuiSnackbar-root': { top: 'auto !important', bottom: '10px !important', pointerEvents: 'none' },
     }}
   />
 );
@@ -42,10 +43,11 @@ function PracticeBar({ onLeave }: { onLeave: () => void }) {
       aria-label="Practice"
       sx={{
         position: 'fixed',
-        // Where the visible part of the page starts: a phone keyboard can push the page up
-        top: 'var(--view-top, 0px)',
+        top: 0,
         left: 0,
         right: 0,
+        // On a phone, a page too wide for the screen widens what is pinned to it: Leave stays in view
+        maxWidth: '100vw',
         zIndex: 1460,
         minHeight: PRACTICE_BAR_HEIGHT,
         pt: 'env(safe-area-inset-top, 0px)',

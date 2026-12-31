@@ -252,6 +252,9 @@ Steps, briefly:
 - A step without `needs` starts with every sheet closed, so give `needs` to each step that happens
   in a sheet, a dialog or a goal's own page.
 - `path` holds for the steps after it too. Without one a chapter stays on Today.
+- New month and Welcome back have pages of their own in practice, `/dashboard/new-month` and
+  `/dashboard/welcome-back`, because Today shows them only on some days. A screen like that can get
+  one too, in `practice/TodayScreens.tsx`.
 - During a step the member can tap only what is lit, and nothing while a step only explains. Light
   something big enough to do the step in, and use `ring` for the button to press at the end. It is
   ringed only while all of it is in view, so the text should say where it is.

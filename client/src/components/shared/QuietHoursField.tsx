@@ -29,12 +29,13 @@ export default function QuietHoursField({
 }) {
   const [editing, setEditing] = useState(false);
   return (
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+    <Box data-tour="quiet-hours" sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
       <Box sx={{ flex: 1, minWidth: 140 }}>
         <Typography sx={{ fontSize: 15, fontWeight: 600 }}>Quiet hours</Typography>
         {hint && <Typography sx={{ fontSize: 12, color: COLORS.muted }}>{hint}</Typography>}
       </Box>
       <ButtonBase
+        data-tour="quiet-hours-edit"
         onClick={() => setEditing((v) => !v)}
         aria-expanded={editing}
         sx={{
@@ -53,6 +54,7 @@ export default function QuietHoursField({
       {editing && (
         <Box sx={{ display: 'flex', gap: 1.5, width: '100%' }}>
           <TextField
+            data-tour="quiet-hours-start"
             select
             size="small"
             label="Quiet hours start"

@@ -45,6 +45,8 @@ export function InitialAvatar({
 export interface SegmentOption<T extends string> {
   value: T;
   label: string;
+  /** The name the tour points at it by (data-tour) */
+  tour?: string;
 }
 
 /** Pill-shaped segmented control (a tablist), e.g. People / By goal type. */
@@ -90,6 +92,7 @@ export function SegmentedControl<T extends string>({
             key={o.value}
             role="tab"
             aria-selected={selected}
+            data-tour={o.tour}
             onClick={() => onChange(o.value)}
             sx={{
               height,

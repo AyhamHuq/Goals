@@ -96,6 +96,7 @@ export default function ProfileSheet({
           </ListItemButton>
         )}
         <ListItemButton
+          data-tour="nav-notifications"
           onClick={() => {
             onClose();
             onOpenNotifications();

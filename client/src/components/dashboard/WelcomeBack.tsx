@@ -79,14 +79,14 @@ export default function WelcomeBack({ name, data, day, onDismiss }: WelcomeBackP
         </Typography>
       </Box>
 
-      <Box component="ul" aria-label="Your plan" sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+      <Box component="ul" aria-label="Your plan" data-tour="plan" sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
         {plan.map((row) => {
           const before = opening.find((r) => r.goalId === row.goalId);
           const wasLowered = lowered[row.goalId];
           const was = wasLowered ? (before?.was ?? row.was) : row.was;
           const showLower = row.kind === 'stretch' && row.lowerTo !== null && !wasLowered;
           return (
-            <Box component="li" key={row.goalId} sx={{ ...CARD_SX, borderRadius: '18px', p: 1.75, display: 'flex', flexDirection: 'column', gap: 1 }}>
+            <Box component="li" key={row.goalId} data-tour="plan-row" data-tour-id={row.goalId} sx={{ ...CARD_SX, borderRadius: '18px', p: 1.75, display: 'flex', flexDirection: 'column', gap: 1 }}>
               <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}>
                 <Typography component="span" sx={{ flex: 1, minWidth: 0, fontSize: 16, fontWeight: 600, color: COLORS.ink }}>
                   {row.name}

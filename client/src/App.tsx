@@ -10,6 +10,8 @@ import HistoryView from './components/history/HistoryView';
 import ManagePage from './components/manage/ManagePage';
 import GoalTypeReviewPage from './components/goalTypes/GoalTypeReviewPage';
 import { useUserContext } from './context/UserContext';
+import { usePractice } from './practice/PracticeContext';
+import { PracticeNewMonth, PracticeWelcomeBack } from './practice/TodayScreens';
 import { CircularProgress, Box } from '@mui/material';
 import { recallInviteCode } from './utils/pendingInvite';
 
@@ -50,6 +52,7 @@ function RequireUser({ children }: { children: React.ReactNode }) {
 }
 
 function App() {
+  const { on: practising } = usePractice();
   return (
     <Routes>
       <Route path="/" element={<Home />} />
@@ -86,6 +89,8 @@ function App() {
         }
       >
         <Route path="/dashboard" element={<TodayRoute />} />
+        {practising && <Route path="/dashboard/new-month" element={<PracticeNewMonth />} />}
+        {practising && <Route path="/dashboard/welcome-back" element={<PracticeWelcomeBack />} />}
         <Route path="/group" element={<GroupDashboard />} />
         <Route path="/history" element={<HistoryView />} />
         <Route

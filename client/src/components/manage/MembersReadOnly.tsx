@@ -48,7 +48,7 @@ export default function MembersReadOnly() {
         <Typography component="h2" sx={{ ...SECTION_LABEL_SX, mx: 0.5 }}>
           Members · {members.length}
         </Typography>
-        <Box component="ul" sx={{ ...CARD_SX, listStyle: 'none', m: 0, p: 0, maxWidth: isDesktop ? 560 : undefined, '& > li + li': { borderTop: `1px solid ${COLORS.divider}` } }}>
+        <Box component="ul" data-tour="members-list" sx={{ ...CARD_SX, listStyle: 'none', m: 0, p: 0, maxWidth: isDesktop ? 560 : undefined, '& > li + li': { borderTop: `1px solid ${COLORS.divider}` } }}>
           {members.map((m) => (
             <Box key={m.id} component="li" sx={{ display: 'flex', alignItems: 'center', gap: 1.5, py: 1.25, px: 2 }}>
               <InitialAvatar name={m.display_name} color={m.avatar_color} size={36} />

@@ -154,122 +154,125 @@ export default function NewMonth({
         </Typography>
       </Box>
 
-      <Box component="section" aria-label="Carry over" sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-        <Typography component="h2" sx={{ ...SECTION_LABEL_SX, mx: 0.5 }}>
-          Carry over from {lastMonth}
-        </Typography>
-        <Box component="ul" sx={{ ...CARD_SX, borderRadius: '18px', listStyle: 'none', m: 0, p: 0 }}>
-          {rows.map((row, i) => {
-            const editing = editingId === row.goal.id;
-            const name = row.goal.title || row.goal.category?.name || 'Goal';
-            return (
-              <Box
-                component="li"
-                key={row.goal.id}
-                sx={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 1.5,
-                  px: 1.75,
-                  py: 1.5,
-                  borderBottom: i === rows.length - 1 ? 'none' : `1px solid ${COLORS.divider}`,
-                }}
-              >
-                <ButtonBase
-                  role="checkbox"
-                  aria-checked={row.included}
-                  aria-label={`Carry over ${name}`}
-                  onClick={() => setEdits((e) => ({ ...e, [row.goal.id]: { ...e[row.goal.id], included: !row.included } }))}
+      <Box data-tour="new-month" sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+        <Box component="section" aria-label="Carry over" sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+          <Typography component="h2" sx={{ ...SECTION_LABEL_SX, mx: 0.5 }}>
+            Carry over from {lastMonth}
+          </Typography>
+          <Box component="ul" sx={{ ...CARD_SX, borderRadius: '18px', listStyle: 'none', m: 0, p: 0 }}>
+            {rows.map((row, i) => {
+              const editing = editingId === row.goal.id;
+              const name = row.goal.title || row.goal.category?.name || 'Goal';
+              return (
+                <Box
+                  component="li"
+                  key={row.goal.id}
                   sx={{
-                    width: 24,
-                    height: 24,
-                    flexShrink: 0,
-                    borderRadius: '7px',
-                    color: '#FFFFFF',
-                    bgcolor: row.included ? COLORS.ink : 'transparent',
-                    border: row.included ? 'none' : `1.5px solid ${COLORS.control}`,
-                    '&.Mui-focusVisible': { outline: `2px solid ${COLORS.ink}`, outlineOffset: 2 },
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 1.5,
+                    px: 1.75,
+                    py: 1.5,
+                    borderBottom: i === rows.length - 1 ? 'none' : `1px solid ${COLORS.divider}`,
                   }}
                 >
-                  {row.included && <CheckIcon size={14} />}
-                </ButtonBase>
-                <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px', '& > :not([data-hint])': { opacity: row.included ? 1 : 0.55 } }}>
-                  <Typography component="span" sx={{ fontSize: 15, fontWeight: 600, color: COLORS.ink }}>
-                    {name}
-                  </Typography>
+                  <ButtonBase
+                    role="checkbox"
+                    aria-checked={row.included}
+                    aria-label={`Carry over ${name}`}
+                    onClick={() => setEdits((e) => ({ ...e, [row.goal.id]: { ...e[row.goal.id], included: !row.included } }))}
+                    sx={{
+                      width: 24,
+                      height: 24,
+                      flexShrink: 0,
+                      borderRadius: '7px',
+                      color: '#FFFFFF',
+                      bgcolor: row.included ? COLORS.ink : 'transparent',
+                      border: row.included ? 'none' : `1.5px solid ${COLORS.control}`,
+                      '&.Mui-focusVisible': { outline: `2px solid ${COLORS.ink}`, outlineOffset: 2 },
+                    }}
+                  >
+                    {row.included && <CheckIcon size={14} />}
+                  </ButtonBase>
+                  <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px', '& > :not([data-hint])': { opacity: row.included ? 1 : 0.55 } }}>
+                    <Typography component="span" sx={{ fontSize: 15, fontWeight: 600, color: COLORS.ink }}>
+                      {name}
+                    </Typography>
+                    {editing ? (
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 0.5 }}>
+                        <TextField
+                          size="small"
+                          type="number"
+                          value={draft}
+                          error={draftError}
+                          onChange={(e) => {
+                            setDraft(e.target.value);
+                            setDraftError(false);
+                          }}
+                          onKeyDown={(e) => e.key === 'Enter' && saveEdit(row.goal.id)}
+                          inputProps={{ 'aria-label': `Target for ${name}`, min: 0, step: 'any', inputMode: 'decimal' }}
+                          helperText={draftError ? 'Enter a number above 0' : undefined}
+                          sx={{ width: 110 }}
+                        />
+                        <Typography component="span" sx={{ fontSize: 13, color: COLORS.muted }}>
+                          {getFrequencyLabel(row.goal.frequency_type, 0, row.goal.unit).replace(/^0 /, '')}
+                        </Typography>
+                      </Box>
+                    ) : (
+                      <>
+                        <Typography component="span" sx={{ fontSize: 13, color: COLORS.ink }}>
+                          {getFrequencyLabel(row.goal.frequency_type, row.target, row.goal.unit)}
+                        </Typography>
+                        <Typography component="span" data-hint sx={{ fontSize: 12, color: HINT_COLOR[row.kind] }}>
+                          {row.hint}
+                        </Typography>
+                      </>
+                    )}
+                  </Box>
                   {editing ? (
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 0.5 }}>
-                      <TextField
-                        size="small"
-                        type="number"
-                        value={draft}
-                        error={draftError}
-                        onChange={(e) => {
-                          setDraft(e.target.value);
-                          setDraftError(false);
-                        }}
-                        onKeyDown={(e) => e.key === 'Enter' && saveEdit(row.goal.id)}
-                        inputProps={{ 'aria-label': `Target for ${name}`, min: 0, step: 'any', inputMode: 'decimal' }}
-                        helperText={draftError ? 'Enter a number above 0' : undefined}
-                        sx={{ width: 110 }}
-                      />
-                      <Typography component="span" sx={{ fontSize: 13, color: COLORS.muted }}>
-                        {getFrequencyLabel(row.goal.frequency_type, 0, row.goal.unit).replace(/^0 /, '')}
-                      </Typography>
-                    </Box>
+                    <Button size="small" variant="contained" onClick={() => saveEdit(row.goal.id)} sx={{ height: 32 }}>
+                      Done
+                    </Button>
                   ) : (
-                    <>
-                      <Typography component="span" sx={{ fontSize: 13, color: COLORS.ink }}>
-                        {getFrequencyLabel(row.goal.frequency_type, row.target, row.goal.unit)}
-                      </Typography>
-                      <Typography component="span" data-hint sx={{ fontSize: 12, color: HINT_COLOR[row.kind] }}>
-                        {row.hint}
-                      </Typography>
-                    </>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      aria-label={`Edit target for ${name}`}
+                      onClick={() => startEdit(row.goal.id, row.target)}
+                      sx={{ height: 32, minWidth: 0, px: 1.25 }}
+                    >
+                      Edit
+                    </Button>
                   )}
                 </Box>
-                {editing ? (
-                  <Button size="small" variant="contained" onClick={() => saveEdit(row.goal.id)} sx={{ height: 32 }}>
-                    Done
-                  </Button>
-                ) : (
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    aria-label={`Edit target for ${name}`}
-                    onClick={() => startEdit(row.goal.id, row.target)}
-                    sx={{ height: 32, minWidth: 0, px: 1.25 }}
-                  >
-                    Edit
-                  </Button>
-                )}
-              </Box>
-            );
-          })}
+              );
+            })}
+          </Box>
         </Box>
-      </Box>
 
-      <Button variant="outlined" startIcon={<PlusIcon size={16} />} onClick={onAddGoal} sx={{ height: 44, borderStyle: 'dashed' }}>
-        Add a new goal
-      </Button>
+        <Button variant="outlined" startIcon={<PlusIcon size={16} />} onClick={onAddGoal} sx={{ height: 44, borderStyle: 'dashed' }}>
+          Add a new goal
+        </Button>
 
-      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, alignItems: 'stretch' }}>
-        <Button
-          variant="contained"
-          fullWidth
-          disabled={picked.length === 0 || carryOver.isPending}
-          onClick={start}
-          startIcon={carryOver.isPending ? <CircularProgress size={16} color="inherit" /> : undefined}
-          sx={{ height: 52, fontSize: 16 }}
-        >
-          Start {month} with {picked.length} {picked.length === 1 ? 'goal' : 'goals'}
-        </Button>
-        {theirs && (
-          <Typography sx={{ fontSize: 12, color: COLORS.muted, textAlign: 'center' }}>{theirs}</Typography>
-        )}
-        <Button variant="text" onClick={onDismiss} sx={{ height: 40, color: COLORS.muted }}>
-          Not now
-        </Button>
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, alignItems: 'stretch' }}>
+          <Button
+            variant="contained"
+            fullWidth
+            data-tour="new-month-start"
+            disabled={picked.length === 0 || carryOver.isPending}
+            onClick={start}
+            startIcon={carryOver.isPending ? <CircularProgress size={16} color="inherit" /> : undefined}
+            sx={{ height: 52, fontSize: 16 }}
+          >
+            Start {month} with {picked.length} {picked.length === 1 ? 'goal' : 'goals'}
+          </Button>
+          {theirs && (
+            <Typography sx={{ fontSize: 12, color: COLORS.muted, textAlign: 'center' }}>{theirs}</Typography>
+          )}
+          <Button variant="text" onClick={onDismiss} sx={{ height: 40, color: COLORS.muted }}>
+            Not now
+          </Button>
+        </Box>
       </Box>
     </Box>
   );

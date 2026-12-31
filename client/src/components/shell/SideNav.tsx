@@ -104,7 +104,7 @@ export default function SideNav({ onOpenNotifications }: { onOpenNotifications: 
         <NavItem to="/members" icon={<ShieldIcon size={20} />} badge={isAdmin ? pending : undefined}>
           {isAdmin ? 'Manage group' : 'Members'}
         </NavItem>
-        <ButtonBase onClick={onOpenNotifications} sx={{ ...itemSx, justifyContent: 'flex-start', fontFamily: FONTS.body }}>
+        <ButtonBase data-tour="nav-notifications" onClick={onOpenNotifications} sx={{ ...itemSx, justifyContent: 'flex-start', fontFamily: FONTS.body }}>
           <BellIcon size={20} />
           <Box component="span">My notifications</Box>
         </ButtonBase>

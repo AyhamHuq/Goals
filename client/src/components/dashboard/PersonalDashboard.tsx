@@ -384,6 +384,7 @@ export default function PersonalDashboard() {
           )}
           {selectedUser && (
             <ButtonBase
+              data-tour="profile"
               aria-label={`Profile and settings for ${selectedUser.display_name}`}
               onClick={shell.openProfile}
               sx={{ borderRadius: '50%' }}

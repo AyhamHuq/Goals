@@ -442,3 +442,36 @@ describe('GoalDetail looking ahead', () => {
     expect(screen.getAllByRole('button', { name: /cheer/i })).toHaveLength(1);
   });
 });
+
+describe('where the unit switch goes', () => {
+  const unitsOf = (...names: string[]) => ({
+    id: 'c1',
+    name: 'Reading',
+    units: names.map((name, i) => ({ id: name, name, to_base: 1 + i * 15, is_main: i === 0, sort_order: i })),
+  });
+  const unitSwitch = () => screen.getByRole('tablist', { name: 'Show in' });
+  /** The first line: the title with its buttons, or the phone's top bar */
+  const topLine = () => screen.getByTestId('detail-top');
+
+  it.each(['panel', 'sheet'] as const)('has a line of its own in the %s, so the title keeps its width', (variant) => {
+    renderDetail({ goal: makeGoal({ category: unitsOf('pages', 'chapters') }), variant, onClose: vi.fn(), readOnly: variant === 'sheet' });
+    expect(within(topLine()).getByRole('heading', { name: 'Read 300 pages' })).toBeInTheDocument();
+    expect(within(topLine()).getByRole('button', { name: variant === 'panel' ? 'Delete goal' : 'Close' })).toBeInTheDocument();
+    expect(topLine()).not.toContainElement(unitSwitch());
+  });
+
+  it('stays in the top bar of a phone for two short units', () => {
+    renderDetail({ goal: makeGoal({ category: unitsOf('pages', 'chapters') }) });
+    expect(topLine()).toContainElement(unitSwitch());
+  });
+
+  it.each([
+    ['three units', ['pages', 'chapters', 'audiobook hours']],
+    ['two long ones', ['pages', 'audiobook hours']],
+  ])('leaves the top bar for %s, which would push Edit and Delete off the screen', (_, names) => {
+    renderDetail({ goal: makeGoal({ category: unitsOf(...names) }) });
+    expect(topLine()).not.toContainElement(unitSwitch());
+    expect(within(topLine()).getByRole('button', { name: 'Edit goal' })).toBeInTheDocument();
+    expect(within(topLine()).getByRole('button', { name: 'Delete goal' })).toBeInTheDocument();
+  });
+});

@@ -359,8 +359,12 @@ export default function GoalDetail({
       options={unitOptions.map((u) => ({ value: u, label: u[0].toUpperCase() + u.slice(1) }))}
       value={displayUnit}
       onChange={setDisplayUnit}
+      // More units than fit on a line go on to the next
+      sx={{ maxWidth: '100%', boxSizing: 'border-box', flexWrap: 'wrap', borderRadius: '19px', '& > button': { whiteSpace: 'nowrap' } }}
     />
   ) : null;
+  // Two short names fit between Back and Edit on a 360px phone; more would push Delete off the screen
+  const toggleInBar = variant === 'page' && unitOptions.length === 2 && unitOptions.join('').length <= 16;
 
   const ownerActions = !readOnly ? (
     <Box sx={{ display: 'flex', gap: 0.5 }}>
@@ -617,14 +621,15 @@ export default function GoalDetail({
   if (variant === 'page') {
     body = (
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, pb: 'calc(96px + env(safe-area-inset-bottom, 0px))' }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mx: -1 }}>
+        <Box data-testid="detail-top" sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mx: -1 }}>
           <IconButton aria-label={backLabel} onClick={onBack} sx={{ width: 44, height: 44 }}>
             <BackIcon />
           </IconButton>
-          {unitToggle}
+          {toggleInBar && unitToggle}
           {ownerActions ?? <Box sx={{ width: 44 }} />}
         </Box>
         {heading('h1')}
+        {!toggleInBar && unitToggle}
         {figures}
         {chart}
         {breakdown}
@@ -658,13 +663,11 @@ export default function GoalDetail({
         aria-label={`Selected goal: ${title}`}
         sx={{ bgcolor: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: '22px', p: 2.5, display: 'flex', flexDirection: 'column', gap: 2 }}
       >
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 1.5 }}>
+        <Box data-testid="detail-top" sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 1.5 }}>
           {heading('h2')}
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}>
-            {unitToggle}
-            {ownerActions}
-          </Box>
+          <Box sx={{ flexShrink: 0 }}>{ownerActions}</Box>
         </Box>
+        {unitToggle}
         {figures}
         {chart}
         {breakdown}
@@ -674,17 +677,15 @@ export default function GoalDetail({
   } else {
     body = (
       <Box sx={{ px: 2.5, pt: { xs: 1, md: 3 }, pb: 3, display: 'flex', flexDirection: 'column', gap: 2 }}>
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 1 }}>
+        <Box data-testid="detail-top" sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 1 }}>
           {heading('h2')}
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-            {unitToggle}
-            {onClose && (
-              <IconButton aria-label="Close" onClick={onClose} sx={{ mr: -1 }}>
-                <CloseIcon size={20} />
-              </IconButton>
-            )}
-          </Box>
+          {onClose && (
+            <IconButton aria-label="Close" onClick={onClose} sx={{ mr: -1, flexShrink: 0 }}>
+              <CloseIcon size={20} />
+            </IconButton>
+          )}
         </Box>
+        {unitToggle}
         {figures}
         {chart}
         {breakdown}

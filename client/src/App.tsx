@@ -18,6 +18,9 @@ const ClaimPage = lazy(() => import('./components/auth/ClaimPage'));
 const JoinPage = lazy(() => import('./components/groups/JoinPage'));
 const ResetPasswordPage = lazy(() => import('./components/auth/ResetPasswordPage'));
 
+// Its page and chapters; the menus load it before going there (tour/useOpenTour.ts)
+const TourPage = lazy(() => import('./components/tour/TourPage'));
+
 /**
  * What "/" shows depends on who is signed in: the sign-in screen, onboarding (a login that is
  * not in a group: create one or join one), the waiting screen (join request sent), or - with a
@@ -85,6 +88,14 @@ function App() {
         <Route path="/dashboard" element={<TodayRoute />} />
         <Route path="/group" element={<GroupDashboard />} />
         <Route path="/history" element={<HistoryView />} />
+        <Route
+          path="/tour"
+          element={
+            <Suspense fallback={<PageLoader />}>
+              <TourPage />
+            </Suspense>
+          }
+        />
         <Route path="/members" element={<ManagePage />} />
         <Route path="/members/:section" element={<ManagePage />} />
         <Route path="/members/types/:kind/:id" element={<GoalTypeReviewPage />} />

@@ -154,7 +154,7 @@ export default function ProgressLogDialog({ open, onClose, goal, initialAmount }
       : `Log ${shown} ${logUnit}`;
 
   return (
-    <BottomSheet open={open} onClose={onClose} maxWidth="xs" ariaLabel={`${isMeasurement ? 'Log measurement' : 'Log progress'} for ${title}`}>
+    <BottomSheet open={open} onClose={onClose} maxWidth="xs" tour="log-sheet" ariaLabel={`${isMeasurement ? 'Log measurement' : 'Log progress'} for ${title}`}>
       <Box sx={{ px: 2.5, pt: { xs: 1, md: 3 }, pb: 3.5, display: 'flex', flexDirection: 'column', gap: 2.5 }}>
         <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
           <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' }}>
@@ -317,6 +317,7 @@ export default function ProgressLogDialog({ open, onClose, goal, initialAmount }
         )}
 
         <Button
+          data-tour="log-save"
           variant="contained"
           size="large"
           fullWidth

@@ -198,6 +198,8 @@ function ActiveGoalCard({
 
   return (
     <Card
+      data-tour="goal-card"
+      data-tour-id={goal.id}
       onClick={() => onOpen(goal.id)}
       sx={{
         cursor: 'pointer',

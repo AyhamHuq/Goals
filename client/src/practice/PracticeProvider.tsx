@@ -10,6 +10,8 @@ import { PracticeStage } from './PracticeStage';
 import type { PracticeSession } from './session';
 
 const START = '/dashboard';
+/** Where Leave goes: the chapters, in the real account */
+const TOUR = '/tour';
 
 interface Running {
   session: PracticeSession;
@@ -156,7 +158,7 @@ export function PracticeProvider({ client, children }: { client: QueryClient; ch
     <PracticeContext.Provider value={controls}>
       {!switching && (
         <QueryClientProvider client={shown}>
-          {running ? <PracticeStage onLeave={() => void leave()}>{children}</PracticeStage> : children}
+          {running ? <PracticeStage onLeave={() => void leave(TOUR)}>{children}</PracticeStage> : children}
         </QueryClientProvider>
       )}
     </PracticeContext.Provider>

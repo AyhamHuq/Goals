@@ -179,7 +179,7 @@ it('signing out only leaves practice', async () => {
   await enterPractice(NO_CHAPTER, '/group');
   await act(() => inside.signOut());
   expect(signOutCall).not.toHaveBeenCalled();
-  expect([inside.practice.on, window.location.pathname]).toEqual([false, '/dashboard']);
+  expect([inside.practice.on, window.location.pathname]).toEqual([false, '/tour']);
   expect(client.getQueryData(ME_QUERY_KEY)).toMatchObject({ member: { id: 'real-1' } });
   await act(() => inside.signOut());
   expect(signOutCall).toHaveBeenCalledTimes(1);

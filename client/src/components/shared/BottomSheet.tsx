@@ -13,6 +13,8 @@ interface BottomSheetProps {
   maxWidth?: 'xs' | 'sm' | 'md';
   /** Accessible name for the sheet */
   ariaLabel?: string;
+  /** The name the tour points at it by (data-tour) */
+  tour?: string;
 }
 
 /**
@@ -26,6 +28,7 @@ export default function BottomSheet({
   maxHeightVh = 92,
   maxWidth = 'sm',
   ariaLabel,
+  tour,
 }: BottomSheetProps) {
   const isDesktop = useIsDesktop();
 
@@ -38,6 +41,7 @@ export default function BottomSheet({
         PaperProps={{
           role: 'dialog',
           'aria-label': ariaLabel,
+          ...{ 'data-tour': tour },
           sx: {
             borderTopLeftRadius: 28,
             borderTopRightRadius: 28,
@@ -57,7 +61,7 @@ export default function BottomSheet({
   }
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth={maxWidth} fullWidth aria-label={ariaLabel}>
+    <Dialog open={open} onClose={onClose} maxWidth={maxWidth} fullWidth aria-label={ariaLabel} PaperProps={{ ...{ 'data-tour': tour } }}>
       {children}
     </Dialog>
   );

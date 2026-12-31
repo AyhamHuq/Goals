@@ -45,12 +45,12 @@ it('says nothing is saved, only in practice', async () => {
   expect(bar()).toHaveTextContent('Practice family. Nothing here is saved.');
 });
 
-it('Leave goes to the real account, also from under an open sheet', async () => {
+it('Leave goes to the real tour page, also from under an open sheet', async () => {
   await openLogSheet();
   // getByRole only finds it when no aria-hidden is on or above it
   await userEvent.click(leaveButton());
   await waitFor(() => expect(inside.practice.on).toBe(false));
-  expect(window.location.pathname).toBe('/dashboard');
+  expect(window.location.pathname).toBe('/tour');
   expect(document.getElementById('practice-host')).toBeNull();
 });
 

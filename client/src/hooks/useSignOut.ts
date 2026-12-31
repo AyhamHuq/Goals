@@ -15,7 +15,7 @@ export function useSignOut() {
   const { on: practising, leave } = usePractice();
 
   return useCallback(async () => {
-    if (practising) return leave();
+    if (practising) return leave('/tour');
     try {
       await authClient.signOut();
     } catch {

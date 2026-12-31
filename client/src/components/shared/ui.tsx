@@ -166,17 +166,21 @@ export function Pill({
   bg,
   fg,
   icon,
+  tour,
   sx,
 }: {
   children: React.ReactNode;
   bg: string;
   fg: string;
   icon?: React.ReactNode;
+  /** The name the tour points at it by (data-tour) */
+  tour?: string;
   sx?: SxProps<Theme>;
 }) {
   return (
     <Box
       component="span"
+      data-tour={tour}
       sx={[
         {
           display: 'inline-flex',

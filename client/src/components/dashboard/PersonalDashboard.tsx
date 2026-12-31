@@ -12,6 +12,7 @@ import { CARD_SX, COLORS, FONTS, SECTION_LABEL_SX } from '../../theme/tokens';
 import { useNewMonth, useWelcomeBack } from '../../hooks/useTodayScreens';
 import GoalCard from './GoalCard';
 import WelcomeBack from './WelcomeBack';
+import NewHere from '../tour/NewHere';
 import NewMonth from './NewMonth';
 import WeekStrip from './WeekStrip';
 import { MonthSummaryCard, MonthSummaryTiles } from './MonthSummary';
@@ -54,6 +55,7 @@ function CloseOutButton({
 }) {
   return (
     <ButtonBase
+      data-tour="close-out"
       onClick={onToggle}
       disabled={busy}
       sx={{
@@ -235,7 +237,7 @@ export default function PersonalDashboard() {
   );
 
   const goalList = (
-    <Box component="section" aria-label="Your goals" sx={{ display: 'flex', flexDirection: 'column', gap: 1.25, minWidth: 0 }}>
+    <Box component="section" aria-label="Your goals" data-tour="goal-list" sx={{ display: 'flex', flexDirection: 'column', gap: 1.25, minWidth: 0 }}>
       <Typography component="h2" sx={{ ...SECTION_LABEL_SX, mx: 0.5 }}>
         Your goals
       </Typography>
@@ -246,7 +248,10 @@ export default function PersonalDashboard() {
           <CardSkeleton />
         </>
       ) : goals.length === 0 ? (
-        emptyState
+        <>
+          {emptyState}
+          {isToday && !hasOtherGoals && !data?.last_logged_on && <NewHere />}
+        </>
       ) : (
         <>
           {goals.map((goal) => (
@@ -397,6 +402,7 @@ export default function PersonalDashboard() {
 
       {showCloseOut && (
         <Box
+          data-tour-bar
           sx={{
             position: 'fixed',
             left: 0,

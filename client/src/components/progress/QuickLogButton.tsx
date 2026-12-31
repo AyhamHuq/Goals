@@ -26,6 +26,7 @@ export default function QuickLogButton({ goal, day, compact = false }: QuickLogB
   return (
     <>
       <ButtonBase
+        data-tour="log-button"
         aria-label={`${verb} ${title}`}
         onClick={(e) => {
           e.stopPropagation();

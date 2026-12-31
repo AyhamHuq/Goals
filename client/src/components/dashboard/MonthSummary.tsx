@@ -76,7 +76,7 @@ export function MonthSummaryCard({ data, season, future }: SummaryProps) {
       {(data.streak > 0 || season || data.active_challenge) && (
         <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
           {data.streak > 0 && (
-            <Pill bg={COLORS.streak.bg} fg={COLORS.streak.fg} icon={<FlameIcon size={14} />}>
+            <Pill tour="streak" bg={COLORS.streak.bg} fg={COLORS.streak.fg} icon={<FlameIcon size={14} />}>
               {data.streak}-day streak
             </Pill>
           )}
@@ -94,9 +94,10 @@ export function MonthSummaryCard({ data, season, future }: SummaryProps) {
   );
 }
 
-function Tile({ label, children, tint }: { label: string; children: React.ReactNode; tint?: boolean }) {
+function Tile({ label, children, tint, tour }: { label: string; children: React.ReactNode; tint?: boolean; tour?: string }) {
   return (
     <Box
+      data-tour={tour}
       sx={{
         bgcolor: tint ? COLORS.challenge.bg : COLORS.surface,
         border: `1px solid ${tint ? COLORS.challenge.border : COLORS.border}`,
@@ -132,7 +133,7 @@ export function MonthSummaryTiles({ data, season, future }: SummaryProps) {
       <Tile label={future ? `On pace by ${formatShortDate(data.selected_day)}` : 'On pace'}>
         <Box component="span" sx={{ color: COLORS.pace.on }}>{onCount}</Box> of {total} goal{total === 1 ? '' : 's'}
       </Tile>
-      <Tile label="Streak">
+      <Tile label="Streak" tour="streak">
         {data.streak} day{data.streak === 1 ? '' : 's'}
       </Tile>
       <Tile label="Month so far">{avg}%</Tile>

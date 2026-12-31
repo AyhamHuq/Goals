@@ -9,7 +9,8 @@ import { usePractice } from '../../practice/PracticeContext';
 import { COLORS } from '../../theme/tokens';
 import { formatHour } from '../manage/format';
 import { InitialAvatar } from '../shared/ui';
-import { BellIcon, ShieldIcon, SignOutIcon } from './icons';
+import { useOpenTour } from '../tour/useOpenTour';
+import { BellIcon, CompassIcon, ShieldIcon, SignOutIcon } from './icons';
 
 /** Phone settings sheet opened from the avatar on Today: Manage group (admins), reminders, sign out. */
 export default function ProfileSheet({
@@ -25,6 +26,7 @@ export default function ProfileSheet({
   const { selectedUser } = useUserContext();
   const group = useCurrentGroup();
   const signOut = useSignOut();
+  const openTour = useOpenTour();
   const { on: practising } = usePractice();
   const isAdmin = selectedUser?.role === 'admin';
   const pending = useManageCounts(isAdmin).total;
@@ -107,6 +109,18 @@ export default function ProfileSheet({
           <Typography component="span" sx={{ fontSize: 13, color: COLORS.muted }}>
             {selectedUser.push_reminders_enabled ? formatHour(selectedUser.reminder_hour ?? 20) : 'Off'}
           </Typography>
+        </ListItemButton>
+        <ListItemButton
+          onClick={() => {
+            onClose();
+            void openTour();
+          }}
+          sx={{ minHeight: 48 }}
+        >
+          <ListItemIcon sx={{ minWidth: 36, color: COLORS.ink }}>
+            <CompassIcon size={20} />
+          </ListItemIcon>
+          <ListItemText primary="Take the tour" {...itemTextProps} />
         </ListItemButton>
         {/* Practice is left with its own bar, and stays signed in */}
         {!practising && (

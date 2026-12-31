@@ -209,7 +209,7 @@ export default function NotificationSettings({ open, onClose }: Props) {
         )}
 
         <Box component="section" aria-label="Timing" sx={{ ...CARD_SX, borderRadius: '18px', p: 1.75, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+          <Box data-tour="reminders" sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
             <Box sx={{ flex: 1 }}>
               <Typography id="reminders-label" sx={{ fontSize: 15, fontWeight: 600 }}>Reminders</Typography>
               <Typography sx={SUB_LABEL_SX}>
@@ -224,7 +224,7 @@ export default function NotificationSettings({ open, onClose }: Props) {
             />
           </Box>
 
-          <Box sx={DIVIDED_SX}>
+          <Box data-tour="smart-timing" sx={DIVIDED_SX}>
             <Box sx={{ flex: 1 }}>
               <Typography id="smart-label" sx={{ fontSize: 15, fontWeight: 600 }}>Smart timing</Typography>
               <Typography sx={SUB_LABEL_SX}>
@@ -270,7 +270,7 @@ export default function NotificationSettings({ open, onClose }: Props) {
             </Box>
           </Box>
 
-          <Box sx={DIVIDED_SX}>
+          <Box data-tour="most-per-day" sx={DIVIDED_SX}>
             <Typography sx={{ flex: 1, fontSize: 15, fontWeight: 600 }}>Most per day</Typography>
             <SegmentedControl
               ariaLabel="Most per day"
@@ -321,7 +321,7 @@ export default function NotificationSettings({ open, onClose }: Props) {
           )}
         </Box>
 
-        <Box component="section" aria-label="What to send" sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+        <Box component="section" aria-label="What to send" data-tour="what-to-send" sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
           <Typography component="h2" sx={{ ...SECTION_LABEL_SX, mx: 0.5 }}>What to send, and where</Typography>
           <Box component="ul" aria-label="What to send, and where" sx={{ ...CARD_SX, borderRadius: '18px', listStyle: 'none', m: 0, p: 0, '& > li + li': { borderTop: `1px solid ${COLORS.divider}` } }}>
             {ROWS.map((row) => {
@@ -341,7 +341,7 @@ export default function NotificationSettings({ open, onClose }: Props) {
           </Box>
         </Box>
 
-        <Box component="section" aria-label="This phone" sx={{ ...CARD_SX, borderRadius: '18px', p: 1.75, display: 'flex', alignItems: 'center', gap: 1.5 }}>
+        <Box component="section" aria-label="This phone" data-tour="this-phone" sx={{ ...CARD_SX, borderRadius: '18px', p: 1.75, display: 'flex', alignItems: 'center', gap: 1.5 }}>
           <Box sx={{ flex: 1 }}>
             <Typography id="device-label" sx={{ fontSize: 15, fontWeight: 600 }}>This phone</Typography>
             <Typography sx={{ ...SUB_LABEL_SX, color: deviceOn ? COLORS.pace.on : COLORS.muted }}>
@@ -365,7 +365,7 @@ export default function NotificationSettings({ open, onClose }: Props) {
   };
 
   return (
-    <BottomSheet open={open} onClose={onClose} maxWidth="xs" ariaLabel="My notifications">
+    <BottomSheet open={open} onClose={onClose} maxWidth="xs" tour="notification-settings" ariaLabel="My notifications">
       <DialogTitle sx={{ fontWeight: 600, fontSize: 20 }}>My notifications</DialogTitle>
       <DialogContent>{body()}</DialogContent>
       <DialogActions sx={{ px: 2.5, pb: 2.5, pt: 1 }}>

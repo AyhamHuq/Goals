@@ -95,19 +95,20 @@ function Ending({ chapter }: { chapter: Chapter }) {
 
 function Playing({ chapter, store, family }: { chapter: Chapter; store: PracticeStore; family: Family }) {
   const { leave } = usePractice();
-  const { host, card, index, step, ended, light, layout, said, next, back, doneBefore, visit } = useTour(chapter, { store, family, leave });
+  const { host, card, index, step, ended, light, layout, aside, said, next, back, doneBefore, visit } = useTour(chapter, { store, family, leave });
   const isDesktop = useIsDesktop();
   const about = useId();
   if (!host) return null;
 
   const { steps } = chapter;
   const compact = !!layout?.compact && !isDesktop;
-  const short = compact && layout.keyboard;
   const forward = !step?.do || doneBefore || light === 'lost' ? 'Next' : 'Skip this step';
 
   return createPortal(
     <>
-      <Light lit={layout?.lit ?? null} radius={layout?.radius ?? ''} ring={layout?.ring ?? null} ringRadius={layout?.ringRadius ?? ''} compact={!!layout?.compact} />
+      {!aside && (
+        <Light lit={layout?.lit ?? null} radius={layout?.radius ?? ''} ring={layout?.ring ?? null} ringRadius={layout?.ringRadius ?? ''} compact={!!layout?.compact} />
+      )}
       <Box
         ref={card}
         role="group"
@@ -131,7 +132,7 @@ function Playing({ chapter, store, family }: { chapter: Chapter; store: Practice
               ? { width: 440, left: '50%', top: '50%', transform: 'translate(-50%, -50%)', borderRadius: '28px', gap: 2.5, p: '28px 24px 24px' }
               : { left: 0, right: 0, bottom: 0, maxWidth: 560, mx: 'auto', maxHeight: 'calc(100% - var(--app-top) - 8px)', overflowY: 'auto', borderRadius: '28px 28px 0 0', gap: 2.5, p: '28px 24px calc(24px + env(safe-area-inset-bottom, 0px))' }),
         }}
-        style={ended ? undefined : (layout?.card ?? { left: 19, bottom: 24 })}
+        style={ended ? undefined : { ...(layout?.card ?? { left: 19, bottom: 24 }), visibility: aside ? 'hidden' : undefined }}
       >
         {step ? (
           <>
@@ -143,7 +144,7 @@ function Playing({ chapter, store, family }: { chapter: Chapter; store: Practice
               <Typography component="h2" sx={{ fontSize: compact ? 16 : 17, fontWeight: 600, lineHeight: 1.3 }}>
                 {step.title}
               </Typography>
-              <Typography sx={short ? visuallyHidden : { fontSize: 14, lineHeight: 1.5, color: TEXT }}>{step.text}</Typography>
+              <Typography sx={{ fontSize: 14, lineHeight: 1.5, color: TEXT }}>{step.text}</Typography>
             </Box>
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 }}>
               {index > 0 ? (

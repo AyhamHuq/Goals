@@ -260,7 +260,8 @@ Steps, briefly:
   ringed only while all of it is in view, so the text should say where it is. When doing part of a
   step brings up another target or ring, that one is scrolled into view.
 - `used` ends the step a moment after the last key, tap or drag. A slider counts when it is let go,
-  wherever that is; a text field when something is typed, not when it is tapped.
+  wherever that is; a text field when something is typed, not when it is tapped,
+  and on a phone not before its keyboard is closed.
 - `../names.ts` has ids several chapters point at: yesterday, tomorrow, the goal made last.
 - Give a goal type with minutes a second unit, or the app shows its goals in hours.
 - To have a relative act when a step comes up (an approval, a cheer), do it in the scenario: `store.on`

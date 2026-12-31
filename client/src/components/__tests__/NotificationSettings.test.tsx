@@ -122,10 +122,28 @@ describe('NotificationSettings', () => {
     const list = await screen.findByRole('list', { name: 'What to send, and where' });
     expect(within(list).getAllByRole('listitem')).toHaveLength(7);
     expect(within(list).queryByText(/group/i)).not.toBeInTheDocument();
-    const pace = within(list).getByText('Pace check-ins').closest('li') as HTMLElement;
-    expect(within(pace).getByRole('button', { name: 'Push' })).toHaveAttribute('aria-pressed', 'true');
-    await userEvent.click(within(pace).getByRole('button', { name: 'Email' }));
-    await waitFor(() => expect(updateNotificationPreferences).toHaveBeenCalledWith({ channels: { pace: { email: true } } }));
+    const planning = within(list).getByText('Goal planning').closest('li') as HTMLElement;
+    expect(within(planning).getByRole('button', { name: 'Push' })).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(within(planning).getByRole('button', { name: 'Email' }));
+    await waitFor(() => expect(updateNotificationPreferences).toHaveBeenCalledWith({ channels: { planning: { email: false } } }));
+  });
+
+  it.each([
+    ['Pace check-ins', ['Push']],
+    ['Streak at risk', ['Push']],
+    ['Milestones', ['Push']],
+    ['Family activity', ['Push']],
+    ['Goal planning', ['Push', 'Email']],
+    ['Weekly recap', ['Email']],
+    ['Welcome back', ['Push', 'Email']],
+  ])('%s offers only the channels that send something', async (name, channels) => {
+    renderSheet();
+    const list = await screen.findByRole('list', { name: 'What to send, and where' });
+    const row = within(list).getByText(name).closest('li') as HTMLElement;
+    const buttons = within(row).getAllByRole('button');
+    expect(buttons.map((b) => b.textContent)).toEqual(channels);
+    // Each channel keeps its own column, so a lone Email does not slide under Push
+    buttons.forEach((b) => expect(b).toHaveStyle({ gridColumn: b.textContent === 'Push' ? '2' : '3' }));
   });
 
   it('pauses reminders without unsubscribing the device', async () => {

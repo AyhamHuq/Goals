@@ -1,6 +1,7 @@
 import { pool } from '../db/pool';
 import { config } from '../config';
 import { appToday, daysBetween } from './appClock';
+import { arrivedBySql } from './goalDates';
 import { createClaimToken } from './claimService';
 import { deliver } from './notifications/dispatcher';
 import { composedEvent } from './notifications/events';
@@ -36,7 +37,8 @@ export async function listMembers(groupId: string, today: string = appToday()): 
             u.push_reminders_enabled AS reminders_on, u.reminder_hour,
             (SELECT COUNT(*)::int FROM push_subscriptions ps WHERE ps.user_id = u.id) AS devices,
             GREATEST(
-              (SELECT MAX(pe.logged_for) FROM progress_entries pe JOIN goals g ON g.id = pe.goal_id WHERE g.user_id = u.id),
+              (SELECT MAX(pe.logged_for) FROM progress_entries pe JOIN goals g ON g.id = pe.goal_id
+               WHERE g.user_id = u.id AND pe.logged_for <= ${arrivedBySql('u', '$2', '$3')}),
               (SELECT MAX(dc.completed_date) FROM daily_completions dc WHERE dc.user_id = u.id)
             )::text AS last_logged_on,
             EXISTS (SELECT 1 FROM notification_log nl
@@ -44,7 +46,7 @@ export async function listMembers(groupId: string, today: string = appToday()): 
      FROM users u
      WHERE u.group_id = $1
      ORDER BY u.sort_order ASC, u.display_name ASC`,
-    [groupId, today],
+    [groupId, today, config.timezone],
   );
 
   return rows.map((r) => {

@@ -46,7 +46,7 @@ export const lapseJourney: Trigger = {
 
   async build(user, now): Promise<Message[]> {
     const today = appToday(now);
-    const lastActive = await lastActiveDate(user.id);
+    const lastActive = await lastActiveDate(user.id, user.localDate);
     const quiet = daysQuiet(lastActive, today);
     if (lastActive === null || quiet === null) return [];
 

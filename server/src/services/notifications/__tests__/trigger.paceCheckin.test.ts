@@ -145,7 +145,7 @@ describe('paceCheckin.build', () => {
     const [msg] = await paceCheckin.build(kolkata, late);
     expect(mockLoggedToday).toHaveBeenCalledWith('u1', '2026-12-18', KOLKATA);
     expect(mockGoalFacts).toHaveBeenCalledWith('u1', '2026-12-17', { memberDay: '2026-12-18' });
-    expect(mockLastActive).toHaveBeenCalledWith('u1');
+    expect(mockLastActive).toHaveBeenCalledWith('u1', '2026-12-18');
     expect(msg.dedupeKey).toBe('pace_checkin:2026-12-18');
     expect(msg.sentFor).toBe('2026-12-18');
   });

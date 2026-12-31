@@ -50,7 +50,7 @@ export const paceCheckin: Trigger = {
 
     // Goal months and the quiet-day count stay on the group's clock, like the dashboard
     const today = appToday(now);
-    const quiet = daysQuiet(await lastActiveDate(user.id), today);
+    const quiet = daysQuiet(await lastActiveDate(user.id, user.localDate), today);
     if (quiet !== null && quiet >= LAPSE_AFTER_DAYS) return [];
 
     // A member with no goals has no focus goal, so nothing is sent

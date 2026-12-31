@@ -45,6 +45,14 @@ export const oneMonthGoalSql = (firstParam: string): string =>
   `g.season_id IS NULL AND g.start_date = ${firstParam}::date
    AND g.end_date = (${firstParam}::date + INTERVAL '1 month - 1 day')::date`;
 
+/**
+ * SQL: the last day that has come for the member in the table aliased `users`: the later of the
+ * group's today (`todayParam`) and their own. An entry dated after it was logged ahead: it counts
+ * on its day, not before.
+ */
+export const arrivedBySql = (users: string, todayParam: string, zoneParam: string): string =>
+  `GREATEST(${todayParam}::date, (NOW() AT TIME ZONE COALESCE(${users}.timezone, ${zoneParam}))::date)`;
+
 /** A goal row as node-pg returns it, with the dates selected as text. */
 export interface PlanRow {
   start_date: string;

@@ -17,9 +17,9 @@ describe('activity', () => {
 
   it('lastActiveDate reads the later of the last log and the last close-out', async () => {
     mockQuery.mockResolvedValueOnce({ rows: [{ last: '2026-12-04' }] }).mockResolvedValueOnce({ rows: [{ last: null }] });
-    await expect(lastActiveDate('u1')).resolves.toBe('2026-12-04');
-    await expect(lastActiveDate('u2')).resolves.toBeNull();
+    await expect(lastActiveDate('u1', '2026-12-06')).resolves.toBe('2026-12-04');
+    await expect(lastActiveDate('u2', '2026-12-06')).resolves.toBeNull();
     expect(mockQuery.mock.calls[0][0]).toMatch(/GREATEST/);
-    expect(mockQuery.mock.calls[0][1]).toEqual(['u1']);
+    expect(mockQuery.mock.calls[0][1]).toEqual(['u1', '2026-12-06']);
   });
 });

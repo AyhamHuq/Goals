@@ -160,12 +160,15 @@ export async function streakFacts(userId: string, date: string): Promise<StreakF
 
 /**
  * Whether the member logged anything, or closed out, on `localDate` on their own clock: a
- * `progress_entries.created_at` that falls on that date in `timeZone`, or a close-out for it.
+ * `progress_entries.created_at` that falls on that date in `timeZone`, or a close-out for it. An
+ * entry logged ahead counts on the day it is for, not on the day it was typed.
  */
 export async function loggedToday(userId: string, localDate: string, timeZone: string): Promise<boolean> {
   const { rows } = await pool.query(
     `SELECT 1 FROM progress_entries pe JOIN goals g ON g.id = pe.goal_id
-     WHERE g.user_id = $1 AND (pe.created_at AT TIME ZONE $3::text)::date = $2::date
+     WHERE g.user_id = $1
+       AND (((pe.created_at AT TIME ZONE $3::text)::date = $2::date AND pe.logged_for <= $2::date)
+         OR (pe.logged_for = $2::date AND (pe.created_at AT TIME ZONE $3::text)::date < $2::date))
      UNION ALL
      SELECT 1 FROM daily_completions WHERE user_id = $1 AND completed_date = $2::date
      LIMIT 1`,

@@ -1,7 +1,8 @@
+import { config } from '../config';
 import { pool } from '../db/pool';
 import { isMonthGoal, paceOf } from './goalPlan';
 import type { GoalSchedule, MonthProgress } from './goalPlan';
-import { GOAL_DATE_COLUMNS, goalValues, monthBounds, monthOf, overlapsSql, planGoalOf } from './goalDates';
+import { GOAL_DATE_COLUMNS, arrivedBySql, goalValues, monthBounds, monthOf, overlapsSql, planGoalOf } from './goalDates';
 import type { GoalValues, PlanRow } from './goalDates';
 import { getUserStreak } from './streakService';
 import { getActiveChallenge } from './challengeService';
@@ -11,11 +12,21 @@ import { CategoryUnit, FrequencyType, GoalStatus, GoalType } from '../types';
 
 /**
  * The calendar day a dashboard is for. Routes pass `reference_date` as UTC midnight; without one
- * it is today on the group's clock. `ref` is the same day as a Date, for the streak.
+ * it is today on the group's clock. It can be a day ahead.
  */
-function viewedDay(referenceDate?: Date): { ref: Date; selectedDay: string } {
-  const ref = referenceDate ?? new Date(`${appToday()}T00:00:00Z`);
-  return { ref, selectedDay: ref.toISOString().slice(0, 10) };
+function viewedDay(referenceDate?: Date): string {
+  return referenceDate ? referenceDate.toISOString().slice(0, 10) : appToday();
+}
+
+/** The day the streak is counted to: the viewed one, or today while looking ahead. */
+async function streakDay(userId: string, viewed: string): Promise<string> {
+  const groupToday = appToday();
+  if (viewed <= groupToday) return viewed;
+  // Perhaps not ahead for this member: their own clock can be a day past the group's
+  const { rows } = await pool.query<{ timezone: string | null }>('SELECT timezone FROM users WHERE id = $1', [userId]);
+  const own = appToday(new Date(), rows[0]?.timezone ?? config.timezone);
+  const today = own > groupToday ? own : groupToday;
+  return viewed < today ? viewed : today;
 }
 
 /** How long a goal that ended in the month before stays on Today. */
@@ -374,7 +385,7 @@ export async function getPersonalDashboard(
   options: { activeOnly?: boolean; history?: boolean } = {},
 ): Promise<PersonalDashboardResponse> {
   const { first, last } = monthBounds(periodKey);
-  const { ref, selectedDay: viewed } = viewedDay(referenceDate);
+  const viewed = viewedDay(referenceDate);
   // Looking back, nothing after the month counts
   const selectedDay = options.history && viewed > last ? last : viewed;
   const inMonth = clampDay(selectedDay, first, last);
@@ -418,7 +429,7 @@ export async function getPersonalDashboard(
   await addEntries(shown, selectedDay);
   await addLikes(shown, selectedDay);
 
-  const streak = await getUserStreak(userId, ref);
+  const streak = await getUserStreak(userId, new Date(`${await streakDay(userId, viewed)}T00:00:00Z`));
 
   // Check if user marked this day as done
   const completionResult = await pool.query(
@@ -431,15 +442,16 @@ export async function getPersonalDashboard(
   let activeChallengeInfo: ActiveChallengeInfo | null = null;
   // The same row also gives the last day anything was logged or closed out, in any month (the
   // "Welcome back" screen needs it whichever period is on screen); same rule as Manage group's
-  // days_since_log
+  // days_since_log. Entries logged ahead are not there yet.
   const userGroupResult = await pool.query(
-    `SELECT group_id,
+    `SELECT u.group_id,
             GREATEST(
-              (SELECT MAX(pe.logged_for) FROM progress_entries pe JOIN goals g ON g.id = pe.goal_id WHERE g.user_id = $1),
+              (SELECT MAX(pe.logged_for) FROM progress_entries pe JOIN goals g ON g.id = pe.goal_id
+               WHERE g.user_id = $1 AND pe.logged_for <= ${arrivedBySql('u', '$2', '$3')}),
               (SELECT MAX(dc.completed_date) FROM daily_completions dc WHERE dc.user_id = $1)
             )::text AS last_logged_on
-     FROM users WHERE id = $1`,
-    [userId],
+     FROM users u WHERE u.id = $1`,
+    [userId, appToday(), config.timezone],
   );
   const lastLoggedOn: string | null = userGroupResult.rows[0]?.last_logged_on ?? null;
   if (userGroupResult.rows.length > 0) {
@@ -484,7 +496,7 @@ export async function getGroupDashboard(
   referenceDate?: Date,
 ): Promise<GroupDashboardResponse> {
   const { first, last } = monthBounds(periodKey);
-  const { selectedDay } = viewedDay(referenceDate);
+  const selectedDay = viewedDay(referenceDate);
 
   const usersResult = await pool.query(
     `SELECT id, display_name, avatar_color FROM users WHERE group_id = $1 ORDER BY sort_order ASC`,

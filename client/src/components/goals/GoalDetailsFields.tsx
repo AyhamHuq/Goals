@@ -256,6 +256,7 @@ export default function GoalDetailsFields({
       <Box sx={{ position: 'relative', display: 'flex' }}>
         <TextInput
           id={targetId}
+          data-tour="goal-target"
           figure
           height={figureHeight}
           inputMode="decimal"
@@ -331,7 +332,7 @@ export default function GoalDetailsFields({
           {unitChips}
         </Box>
       ) : (
-        <>
+        <Box data-tour="goal-how-much" sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
           <Box component="fieldset" sx={{ border: 'none', m: 0, p: 0, minWidth: 0 }}>
             <Box component="legend" sx={{ fontSize: 13, fontWeight: 600, p: 0, mb: 1 }}>
               How often
@@ -349,7 +350,7 @@ export default function GoalDetailsFields({
             {notes}
             {unitChips}
           </Box>
-        </>
+        </Box>
       )}
 
       {newUnit}

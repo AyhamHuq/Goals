@@ -29,7 +29,7 @@ async function doStep(step: TourStep) {
     } else {
       const field = await reach(action.fill);
       const input = field.matches('input, textarea, select') ? field : field.querySelector('input, textarea, select')!;
-      fireEvent.change(input, { target: { value: action.with } });
+      fireEvent.input(input, { target: { value: action.with } });
     }
   }
   if (step.how) return;

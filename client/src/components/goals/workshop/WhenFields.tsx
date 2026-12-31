@@ -133,7 +133,7 @@ export default function WhenFields({
   ];
 
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+    <Box data-tour="goal-when" sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
       <Box component="fieldset" sx={{ border: 'none', m: 0, p: 0, minWidth: 0 }}>
         <Box component="legend" sx={{ fontSize: 13, fontWeight: 600, p: 0, mb: 1 }}>
           When
@@ -148,6 +148,7 @@ export default function WhenFields({
             return (
               <ButtonBase
                 key={t.key}
+                data-tour={`when-${t.kind}`}
                 role="radio"
                 aria-checked={checked}
                 onClick={t.pick}

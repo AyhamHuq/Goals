@@ -21,6 +21,7 @@ const CARD = {
 } as const;
 
 function TypeCard({
+  id,
   icon,
   name,
   detail,
@@ -28,6 +29,7 @@ function TypeCard({
   selected,
   onClick,
 }: {
+  id?: string;
   icon: string | null;
   name: string;
   detail: string;
@@ -37,6 +39,8 @@ function TypeCard({
 }) {
   return (
     <ButtonBase
+      data-tour="goal-type"
+      data-tour-id={id}
       onClick={onClick}
       aria-current={selected ? 'true' : undefined}
       sx={{
@@ -85,6 +89,7 @@ export default function TypeGrid({
         Your group&apos;s types
       </Box>
       <Box
+        data-tour="goal-types"
         sx={{
           display: 'grid',
           gridTemplateColumns: `repeat(${desktop ? 3 : 2}, minmax(0, 1fr))`,
@@ -94,6 +99,7 @@ export default function TypeGrid({
         {types.map((t) => (
           <TypeCard
             key={t.id}
+            id={t.id}
             icon={t.icon}
             name={t.name}
             detail={unitList(t)}
@@ -112,7 +118,7 @@ export default function TypeGrid({
           />
         )}
         {onPropose && (
-          <ButtonBase onClick={onPropose} sx={{ ...CARD, border: '1.5px dashed #CFCBC2' }}>
+          <ButtonBase data-tour="propose-type" onClick={onPropose} sx={{ ...CARD, border: '1.5px dashed #CFCBC2' }}>
             <Box
               component="span"
               aria-hidden="true"

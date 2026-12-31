@@ -325,7 +325,7 @@ export default function PersonalDashboard() {
           <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
             {weekStrip}
             {canAddGoal && (
-              <Button variant="outlined" startIcon={<PlusIcon size={16} />} onClick={shell.openNewGoal}>
+              <Button data-tour="new-goal" variant="outlined" startIcon={<PlusIcon size={16} />} onClick={shell.openNewGoal}>
                 New goal
               </Button>
             )}
@@ -375,6 +375,7 @@ export default function PersonalDashboard() {
         <Box sx={{ display: 'flex', gap: 1 }}>
           {canAddGoal && (
             <IconButton
+              data-tour="new-goal"
               aria-label="New goal"
               onClick={shell.openNewGoal}
               sx={{ width: 44, height: 44, border: `1px solid ${COLORS.control}`, bgcolor: COLORS.surface, '&:hover': { bgcolor: COLORS.surface } }}

@@ -1,12 +1,10 @@
-import { shiftDay } from '../../../practice/data';
 import type { Family } from '../../../practice/family';
 import type { PracticeEvent } from '../../../practice/store';
+import { tomorrow, yesterday } from '../names';
 import type { Chapter, TargetName } from '../types';
 
 const reading = (f: Family) => f.goals.reading;
 const logButton: TargetName = { name: 'log-button', of: reading };
-const yesterday = (f: Family) => shiftDay(f.today, -1);
-const tomorrow = (f: Family) => shiftDay(f.today, 1);
 const loggedFor = (event: PracticeEvent) => (event.type === 'logged' ? event.entry.logged_for : '');
 
 const logging: Chapter = {

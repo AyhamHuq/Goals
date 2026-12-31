@@ -29,7 +29,8 @@ async function doStep(step: TourStep) {
     } else {
       const field = await reach(action.fill);
       const input = field.matches('input, textarea, select') ? field : field.querySelector('input, textarea, select')!;
-      fireEvent.input(input, { target: { value: action.with } });
+      // A browser sends both for a list, and React listens to the second
+      (input.matches('select') ? fireEvent.change : fireEvent.input)(input, { target: { value: action.with } });
     }
   }
   if (step.how) return;
@@ -51,8 +52,8 @@ async function ended(chapter: Chapter) {
 }
 
 /**
- * Plays every chapter there is on one kind of screen: doing each step, skipping each step, and
- * going back from each step. A step whose data-tour is no longer on the screen fails it.
+ * Plays every chapter there is on one kind of screen: doing each step, skipping each step (on a
+ * phone), and going back from each step. A step whose data-tour is no longer on the screen fails it.
  *
  * Each test file runs in a process of its own, so the chapters are dealt out over a few of them
  * (play.phone.1.test.tsx and so on). A new file in chapters/ goes to one without a change here.
@@ -71,7 +72,8 @@ export function playChapters({ on, part, of }: { on: 'phone' | 'computer'; part:
   if (mine.length === 0) test.skip('no chapter for this part yet');
 
   describe.each(mine.map((c) => [c.name, c] as const))(`%s on a ${on}`, (_name, chapter) => {
-    it.each(['do', 'skip'] as const)('%s every step', async (how) => {
+    // Skipping goes the same way on both screens; what a member does by hand does not
+    it.each(on === 'phone' ? (['do', 'skip'] as const) : (['do'] as const))('%s every step', async (how) => {
       await startChapter(chapter, requests);
       for (const step of chapter.steps) {
         await stepShown(step.title);

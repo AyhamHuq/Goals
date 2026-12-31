@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Box, ButtonBase, Collapse, Skeleton, Typography } from '@mui/material';
 import { format, getDaysInMonth, parseISO } from 'date-fns';
 import { useGroupDashboard, usePersonalDashboard } from '../../hooks/useDashboard';
-import { usePeriodContext } from '../../context/PeriodContext';
+import { useSoFarPeriod } from '../../hooks/useSoFarPeriod';
 import { useUserContext } from '../../context/UserContext';
 import { GoalWithProgress, UserGoalSummary } from '../../types';
 import { formatPercentage, getMonthlyLabel } from '../../utils/frequency';
@@ -215,7 +215,7 @@ function PeopleGrid({
 
 export default function GroupDashboard() {
   const { selectedUser } = useUserContext();
-  const { periodKey, selectedDay, isToday } = usePeriodContext();
+  const { periodKey, selectedDay, isToday } = useSoFarPeriod();
   const isDesktop = useIsDesktop();
   const [view, setView] = useState<View>('people');
   const [openGoal, setOpenGoal] = useState<OpenGoal | null>(null);

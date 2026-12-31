@@ -13,6 +13,8 @@ interface MonthByMonthProps {
   entries: { value: number | string; logged_for: string; created_at?: string }[];
   /** The day on screen, YYYY-MM-DD */
   day: string;
+  /** The day is ahead of today */
+  future?: boolean;
   /** An amount or reading of the goal, in the unit on screen */
   show: (value: number) => string;
   /** As `show`, for a planned amount (rounded) */
@@ -23,7 +25,7 @@ interface MonthByMonthProps {
 }
 
 /** For a goal over several months: what was done of what was planned in each. */
-export default function MonthByMonth({ goal, entries, day, show, showPlanned, unit, onSchedule }: MonthByMonthProps) {
+export default function MonthByMonth({ goal, entries, day, future, show, showPlanned, unit, onSchedule }: MonthByMonthProps) {
   const isMeasurement = goal.goal_type === 'measurement';
   const months = goalMonths(goal);
   const sorted = [...entries]
@@ -64,7 +66,7 @@ export default function MonthByMonth({ goal, entries, day, show, showPlanned, un
           const pct = progress?.percentage ?? 0;
           const past = month < day.slice(0, 7);
           // A month still running is judged by the goal's pace, not by how much of the month is left
-          const color = !past ? paceColor(goal, day) : pct >= 100 ? COLORS.pace.on : pct >= 50 ? COLORS.pace.close : COLORS.pace.behind;
+          const color = !past ? paceColor(goal, day, { future }) : pct >= 100 ? COLORS.pace.on : pct >= 50 ? COLORS.pace.close : COLORS.pace.behind;
           const date = parseISO(`${month}-01`);
           let text = planned === null ? '' : planText(planned);
           if (!coming && progress && planned !== null) {

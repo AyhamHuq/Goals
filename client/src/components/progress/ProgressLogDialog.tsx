@@ -37,7 +37,7 @@ const DIRECTIONS = [
  */
 export default function ProgressLogDialog({ open, onClose, goal, initialAmount }: ProgressLogDialogProps) {
   const { showToast } = useToast();
-  const { selectedDay } = usePeriodContext();
+  const { selectedDay, isFuture } = usePeriodContext();
   const isMeasurement = goal.goal_type === 'measurement';
   const categoryUnits = goal.category?.units;
   // How the goal is logged: by its changes once one of its recent entries is one
@@ -131,7 +131,8 @@ export default function ProgressLogDialog({ open, onClose, goal, initialAmount }
         logged_for: selectedDay,
         note: note.trim() || undefined,
       });
-      showToast({ message: byReading ? 'Measurement saved' : 'Progress logged', severity: 'success' });
+      const saved = byReading ? 'Measurement saved' : 'Progress logged';
+      showToast({ message: isFuture ? `Logged ahead for ${dayLabel}` : saved, severity: 'success' });
       onClose();
     } catch (err) {
       // The goal's dates can move under an open sheet (another device, a season)
@@ -308,6 +309,12 @@ export default function ProgressLogDialog({ open, onClose, goal, initialAmount }
           InputLabelProps={{ shrink: true }}
           sx={{ '& .MuiOutlinedInput-root': { bgcolor: COLORS.inputBg } }}
         />
+
+        {isFuture && (
+          <Typography sx={{ mb: -1.5, textAlign: 'center', fontSize: 12, color: COLORS.muted }}>
+            Logging ahead: this counts on {dayLabel}, not before.
+          </Typography>
+        )}
 
         <Button
           variant="contained"

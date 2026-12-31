@@ -416,3 +416,29 @@ describe('a weight goal logged in calories', () => {
     );
   });
 });
+
+describe('GoalDetail looking ahead', () => {
+  const behind = () => makeGoal({ current_value: 100, expected_value: 200, percentage: 33, on_track: false });
+
+  it('says where the plan has the goal by then, not that it is behind or where it is heading', () => {
+    renderDetail({ goal: behind(), selectedDay: '2026-11-20', future: true });
+    expect(screen.getByText(/^Plan by Nov 20.*: 200 pages$/)).toBeInTheDocument();
+    expect(screen.getByText('10 pages that day')).toBeInTheDocument();
+    expect(screen.getByText('100 to be on pace')).toBeInTheDocument();
+    expect(screen.queryByText(/behind|Needs|Finishes/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Log pages' })).toBeInTheDocument();
+  });
+
+  it('still says a finished goal is finished', () => {
+    renderDetail({ goal: makeGoal({ current_value: 300, percentage: 100 }), selectedDay: '2026-11-20', future: true });
+    expect(screen.getByText('Target reached')).toBeInTheDocument();
+  });
+
+  it('marks entries logged ahead, and offers no cheer for them', () => {
+    entries = [{ ...pageEntries[0], id: 'later', logged_for: '2099-01-05' }, pageEntries[1]];
+    renderDetail({ readOnly: true, variant: 'sheet' });
+    expect(screen.getByText(/logged ahead/)).toBeInTheDocument();
+    // Only the entry that has happened can be cheered
+    expect(screen.getAllByRole('button', { name: /cheer/i })).toHaveLength(1);
+  });
+});

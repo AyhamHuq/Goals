@@ -579,6 +579,7 @@ Body: { goal_id, value, logged_for (YYYY-MM-DD), note?, logged_unit?, logged_val
 → 201 ProgressEntry  (404 unless it is my goal)
 → 409 { error: 'goal_not_active' } when the goal is waiting for approval or was refused (it cannot be logged)
 → 400 { error: 'outside_goal_dates', message } when logged_for is before the goal's start_date or after its end_date
+   (a day after today is fine: see Entries logged ahead)
 → After the entry is saved, and without delaying the response, the progress hook runs (see
   "Wins, family finishes and the weekly recap" under Personalized notifications): it clears the lapse pause and may send a
   milestone or "finished early" push. A hook failure is logged and never fails the request.
@@ -879,7 +880,7 @@ GET  /api/manage/exports/:id/download        → text/csv for one file, applicat
 }
 ```
 
-`last_logged_on` is the last day the member logged progress or closed out a day, in any month (`GREATEST(MAX(progress_entries.logged_for), MAX(daily_completions.completed_date))`, the same rule as Manage group's `days_since_log`), or `null` if never. It does not depend on `period_key` or `reference_date`; the client's Welcome back screen reads it (see [Welcome back and New month screens](#welcome-back-and-new-month-screens-client)).
+`last_logged_on` is the last day the member logged progress or closed out a day, in any month (`GREATEST(MAX(progress_entries.logged_for), MAX(daily_completions.completed_date))`, the same rule as Manage group's `days_since_log`), or `null` if never. Entries [logged ahead](#entries-logged-ahead) do not count until their day. It does not depend on `period_key` or `reference_date`; the client's Welcome back screen reads it (see [Welcome back and New month screens](#welcome-back-and-new-month-screens-client)).
 
 `upcoming`, `ended` and `just_ended` hold goals in the same shape as `goals`. `just_ended` is what ended with last month: Today keeps it for a week, but it has no part in this month's average. `created_at` is when the goal was made. `percentage`, `expected_value` and `on_track` are about the whole goal. `season` is `{ id, name }` or `null`. `month` is the goal's share of the requested month, `{ planned, done, percentage }`, and `null` for a goal that is exactly one calendar month (see [Goal dates and pace](#goal-dates-and-pace)).
 
@@ -1139,6 +1140,16 @@ A schedule changes the plan like this: the slider slides each day's weight from 
 
 **One log of anything keeps the streak.** A day counts when the member has either a `progress_entries.logged_for` on any of their goals (archived goals included) or a `daily_completions.completed_date` (a close-out). Closing out is not required. The two sources are merged with a SQL `UNION`, so a day with both counts once. Dates up to the reference day are walked backward, counting consecutive days. Computed on the fly, so no cached column is needed. (Before the notifications release only close-outs counted, so some members' streaks went up when this shipped.)
 
+### Entries logged ahead
+
+`POST /api/progress` takes any day inside the goal's dates, so an entry can be dated after today. **It counts on its day, not before.** A dashboard sums entries up to its `reference_date` only, so the amount shows from that day on. Everything that asks "what has this member done" stops at today:
+
+- the dashboard's `streak` is counted to today when `reference_date` is ahead;
+- `last_logged_on`, Manage group's `days_since_log` and `lastActiveDate` (lapse journey, check-in) skip entries after the member's today (`arrivedBySql`, `services/goalDates.ts`);
+- `loggedToday` counts an entry logged ahead on the day it is for, not on the day it was typed, so today's reminder still goes out after logging tomorrow.
+
+A latest-reading goal takes entries ahead too; a change's reading is chained in date order, so a weigh-in logged later for an earlier day moves it. Milestone messages are sent when an entry is made, so one crossed by an entry logged ahead is not announced. Daily close-outs still refuse future dates.
+
 **Grace period:** if a user was active yesterday but not yet today, the streak is still alive. It only resets when the last active day is 2+ days ago. The streak is included in the `PersonalDashboardResponse` as `streak: number` and displayed as a flame chip in the stats bar.
 
 ## Push Notification / Reminder Service
@@ -1238,7 +1249,7 @@ Goal dates, the quiet-day count and the streak day use the group clock (`appToda
 
 Two planner triggers (`triggers/lapseJourney.ts`, `triggers/planningJourney.ts`, helpers and SQL in `triggers/journeyQueries.ts`) that run before the pace check-in. Dates (the month, "the 3rd", quiet days) are on the group's clock, like goal dates; the hour is the member's own (`PlannerUser.localHour`). Each step uses a window of days rather than one day (`>=`, not `==`), so a member whose hour was missed (server down, a push held by the daily limit) still gets it on a later run; the dedupe key keeps it to once. Only the latest step of a lapse is built, so an earlier step never follows a later one.
 
-**Lapse journey** (`welcome_back`). Quiet days = whole days since `lastActiveDate` (last log or close-out); a member who never logged is not a lapse (that is the planning journey). It runs at the member's check-in hour (`smart_timing ? (usual_log_hour ?? reminder_hour) : reminder_hour`) and is skipped once `reminders_paused_at` is set.
+**Lapse journey** (`welcome_back`). Quiet days = whole days since `lastActiveDate` (last log or close-out, up to the member's today); a member who never logged is not a lapse (that is the planning journey). It runs at the member's check-in hour (`smart_timing ? (usual_log_hour ?? reminder_hour) : reminder_hour`) and is skipped once `reminders_paused_at` is set.
 
 | Quiet days | Message | Notes |
 |---|---|---|
@@ -1379,14 +1390,15 @@ Two screens can come before Today (`PersonalDashboard` renders them in place of 
 Every screen works from a goal's `start_date`, `end_date` and `utils/goalPlan.ts`. A goal that is exactly one calendar month (`isMonthGoal`) reads as it always has, including the "/month" labels; any other reads "600 pages by Mar 31", or "10 pages a day until Mar 9" for a daily or weekly goal.
 
 - **Today.** A card adds "day 41 of 90" and the viewed month's share (`goal.month`). `upcoming` and `ended` are quiet lists under the goals (`components/dashboard/GoalLists.tsx`), and `?goal=<id>` opens a goal from any of the three. `just_ended` joins the last list, which is then called "Recently ended".
-- **Logging** is offered only for a day inside the goal's dates and not in the future (`canLogOn`); the server's `outside_goal_dates` is shown as a sentence.
+- **Logging** is offered for any day inside the goal's dates (`canLogOn`); the server's `outside_goal_dates` is shown as a sentence.
+- **Looking ahead.** The week strip goes past today (`PeriodContext.isFuture`), and Today reads "planning ahead" with "Back to today". A day ahead shows what the plan asks of it and what is logged for it (`aheadDayText`), says "N to be on pace" instead of "behind" (`paceColor` / `paceDeltaText` with `future`), and on goal detail where the plan has the goal by then, with no projection. It cannot be closed out, the log sheet says the entry counts on that day, and a `?log=` reminder link goes back to today first. A month ahead offers "New goal". The Family views stay on today (`hooks/useSoFarPeriod.ts`).
 - **Anything about a month** (Month so far, History, Family averages) uses `monthPercentage` and leaves out goals with nothing planned that month (`monthStats`).
 - **Goal detail** runs over the goal's dates. `PaceChart` draws `planCurve` (a straight line for a steady one-month goal) with at most about 180 points a line, so a five-year goal stays light; `MonthByMonth` shows done against planned per month and links its owner to the schedule.
 - **The workshop's Schedule step** (`components/goals/workshop/schedule/`) sits between "how much" and the review; a one-month goal reaches it from "Set a schedule first". The slider with its curve, and under Advanced whatever the goal's kind takes.
 
 ### Time zones
 
-Each member's notifications run on their own clock: `users.timezone`, or `APP_TIMEZONE` while it is unset. The client sends `Intl.DateTimeFormat().resolvedOptions().timeZone` with `PATCH /api/users/:id/touch` (once per page load, from `UserContext`); the server saves it when `isValidTimeZone` passes and it differs from the stored value, so a member who travels or moves follows their phone. The planner (every 15 minutes, because some zones are on a :30 or :45 offset) reads each member's `localDate` and `localHour` through `appToday`/`appHour` with that zone. `appClock.ts` takes an optional zone: `appToday(now, tz)` and `appHour(now, tz)`. It also has `isValidTimeZone(tz)`, and `nextLocalHour(now, tz, hour)` for the next time that zone's clock reads `hour`:00, such as when quiet hours end; it handles :30/:45 offsets and DST. "Logged today" for a trigger means a `progress_entries.created_at` (or a close-out) on the member's local date. Which goals are running, the streak day and the dashboard's "today" stay on `APP_TIMEZONE`, so a notification never quotes a number the app doesn't show.
+Each member's notifications run on their own clock: `users.timezone`, or `APP_TIMEZONE` while it is unset. The client sends `Intl.DateTimeFormat().resolvedOptions().timeZone` with `PATCH /api/users/:id/touch` (once per page load, from `UserContext`); the server saves it when `isValidTimeZone` passes and it differs from the stored value, so a member who travels or moves follows their phone. The planner (every 15 minutes, because some zones are on a :30 or :45 offset) reads each member's `localDate` and `localHour` through `appToday`/`appHour` with that zone. `appClock.ts` takes an optional zone: `appToday(now, tz)` and `appHour(now, tz)`. It also has `isValidTimeZone(tz)`, and `nextLocalHour(now, tz, hour)` for the next time that zone's clock reads `hour`:00, such as when quiet hours end; it handles :30/:45 offsets and DST. "Logged today" for a trigger means a `progress_entries.created_at` on the member's local date for that day or an earlier one, an entry [logged ahead](#entries-logged-ahead) for that date, or a close-out for it. Which goals are running, the streak day and the dashboard's "today" stay on `APP_TIMEZONE`, so a notification never quotes a number the app doesn't show.
 
 ### Group defaults
 

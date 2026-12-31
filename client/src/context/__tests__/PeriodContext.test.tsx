@@ -80,3 +80,40 @@ describe('PeriodProvider across midnight', () => {
     expect(screen.getByTestId('current').textContent).toBe('true');
   });
 });
+
+function Stepper() {
+  const { selectedDay, isFuture, goToNextDay, goToToday } = usePeriodContext();
+  return (
+    <div>
+      <span data-testid="day">{selectedDay}</span>
+      <span data-testid="future">{String(isFuture)}</span>
+      <button onClick={goToNextDay}>next</button>
+      <button onClick={goToToday}>today</button>
+    </div>
+  );
+}
+
+describe('PeriodProvider looking ahead', () => {
+  it('steps past today, says so, and comes back', () => {
+    render(<PeriodProvider><Stepper /></PeriodProvider>);
+    expect(screen.getByTestId('future').textContent).toBe('false');
+
+    act(() => screen.getByText('next').click());
+    expect(day()).toBe('2026-12-03');
+    expect(screen.getByTestId('future').textContent).toBe('true');
+
+    act(() => screen.getByText('today').click());
+    expect(day()).toBe('2026-12-02');
+    expect(screen.getByTestId('future').textContent).toBe('false');
+  });
+
+  it('is not ahead any more once the day picked arrives', () => {
+    render(<PeriodProvider><Stepper /></PeriodProvider>);
+    act(() => screen.getByText('next').click());
+
+    nextMorning();
+
+    expect(day()).toBe('2026-12-03');
+    expect(screen.getByTestId('future').textContent).toBe('false');
+  });
+});

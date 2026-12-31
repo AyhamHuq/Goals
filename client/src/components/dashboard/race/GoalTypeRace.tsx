@@ -3,7 +3,7 @@ import { Box, ButtonBase, Skeleton, Typography } from '@mui/material';
 import { format, parseISO } from 'date-fns';
 import { useGroupCompare } from '../../../hooks/useDashboard';
 import { useSeasons } from '../../../hooks/useSeasons';
-import { usePeriodContext } from '../../../context/PeriodContext';
+import { useSoFarPeriod } from '../../../hooks/useSoFarPeriod';
 import { useUserContext } from '../../../context/UserContext';
 import type { CategoryUnit, GroupCompareResponse, SeasonSummary, UserGoalSummary } from '../../../types';
 import { CARD_SX, COLORS, FONTS, RADII } from '../../../theme/tokens';
@@ -216,7 +216,7 @@ export default function GoalTypeRace({
   onSeason?: (eyebrow: string | null) => void;
 }) {
   const { selectedUser } = useUserContext();
-  const { periodKey, selectedDay, isToday } = usePeriodContext();
+  const { periodKey, selectedDay, isToday } = useSoFarPeriod();
   const isDesktop = useIsDesktop();
 
   const [typeId, setTypeId] = useState<string>();

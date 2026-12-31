@@ -92,21 +92,24 @@ describe('WeekStrip', () => {
     expect(screen.getByRole('button', { name: 'Tuesday, November 17' })).toHaveAttribute('aria-current', 'date');
   });
 
-  it('disables days after today', () => {
-    render(<WeekStrip userId="u1" selectedDay="2026-11-17" today="2026-11-17" onSelect={vi.fn()} />);
-    expect(screen.getByRole('button', { name: 'Wednesday, November 18' })).toBeDisabled();
+  it('picks a day after today', async () => {
+    const onSelect = vi.fn();
+    render(<WeekStrip userId="u1" selectedDay="2026-11-17" today="2026-11-17" onSelect={onSelect} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Wednesday, November 18' }));
+    expect(onSelect).toHaveBeenCalledWith('2026-11-18');
   });
 
-  it('moves back a week, and forward again but never past today', async () => {
+  it('moves a week at a time, back and forward past today', async () => {
     const onSelect = vi.fn();
     const { rerender } = render(<WeekStrip userId="u1" selectedDay="2026-11-17" today="2026-11-17" onSelect={onSelect} />);
-    expect(screen.getByRole('button', { name: 'Next week' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Next week' }));
+    expect(onSelect).toHaveBeenLastCalledWith('2026-11-24');
     await userEvent.click(screen.getByRole('button', { name: 'Previous week' }));
     expect(onSelect).toHaveBeenLastCalledWith('2026-11-10');
 
     rerender(<WeekStrip userId="u1" selectedDay="2026-11-12" today="2026-11-17" onSelect={onSelect} />);
     await userEvent.click(screen.getByRole('button', { name: 'Next week' }));
-    expect(onSelect).toHaveBeenLastCalledWith('2026-11-17'); // the 19th would be in the future
+    expect(onSelect).toHaveBeenLastCalledWith('2026-11-19');
   });
 
   it('selects an earlier day', async () => {

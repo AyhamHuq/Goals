@@ -8,11 +8,10 @@ import { BackIcon, ChevronRightIcon } from '../shell/icons';
 
 const shiftWeek = (day: string, weeks: number) => format(addDays(parseISO(day), weeks * 7), 'yyyy-MM-dd');
 
-function WeekArrow({ label, disabled, onClick, children }: { label: string; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
+function WeekArrow({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
   return (
     <ButtonBase
       aria-label={label}
-      disabled={disabled}
       onClick={onClick}
       sx={{
         width: 28,
@@ -20,7 +19,6 @@ function WeekArrow({ label, disabled, onClick, children }: { label: string; disa
         borderRadius: '10px',
         color: COLORS.muted,
         '&:hover': { color: COLORS.ink },
-        '&.Mui-disabled': { color: COLORS.control },
         '&.Mui-focusVisible': { outline: `2px solid ${COLORS.ink}` },
       }}
     >
@@ -39,15 +37,14 @@ interface WeekStripProps {
 }
 
 /**
- * The week around the selected day; a dot marks each closed-out day. Future days are disabled,
- * and the arrows move a week at a time (never past today).
+ * The week around the selected day; a dot marks each closed-out day. Days ahead are quieter but can
+ * be picked, to see the plan for them or log ahead. The arrows move a week at a time.
  */
 export default function WeekStrip({ userId, selectedDay, today, onSelect, variant = 'mobile' }: WeekStripProps) {
   const days = weekDays(selectedDay, today);
   const { data: closed = [] } = useDayCompletions(userId, days[0].date, days[6].date);
   const closedSet = new Set(closed);
   const desktop = variant === 'desktop';
-  const nextWeekDay = shiftWeek(selectedDay, 1);
 
   return (
     <Box
@@ -67,7 +64,6 @@ export default function WeekStrip({ userId, selectedDay, today, onSelect, varian
         return (
           <ButtonBase
             key={d.date}
-            disabled={d.isFuture}
             onClick={() => onSelect(d.date)}
             aria-label={`${d.label}${isClosed ? ', closed out' : ''}`}
             aria-current={d.isSelected ? 'date' : undefined}
@@ -82,9 +78,8 @@ export default function WeekStrip({ userId, selectedDay, today, onSelect, varian
               gap: '3px',
               fontFamily: FONTS.body,
               bgcolor: d.isSelected ? COLORS.ink : 'transparent',
-              color: d.isSelected ? '#FFFFFF' : d.isFuture ? COLORS.faint : COLORS.ink,
+              color: d.isSelected ? '#FFFFFF' : d.isFuture ? COLORS.muted : COLORS.ink,
               '&:hover': d.isSelected ? {} : { bgcolor: COLORS.surface },
-              '&.Mui-disabled': { color: COLORS.faint },
               '&.Mui-focusVisible': { outline: `2px solid ${COLORS.ink}`, outlineOffset: 1 },
             }}
           >
@@ -102,11 +97,7 @@ export default function WeekStrip({ userId, selectedDay, today, onSelect, varian
           </ButtonBase>
         );
       })}
-      <WeekArrow
-        label="Next week"
-        disabled={days[6].date >= today}
-        onClick={() => onSelect(nextWeekDay > today ? today : nextWeekDay)}
-      >
+      <WeekArrow label="Next week" onClick={() => onSelect(shiftWeek(selectedDay, 1))}>
         <ChevronRightIcon size={18} />
       </WeekArrow>
     </Box>

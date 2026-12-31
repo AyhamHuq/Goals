@@ -7,9 +7,10 @@ interface PeriodContextValue {
   periodKey: string;           // derived: selectedDay.slice(0, 7)
   isCurrentPeriod: boolean;    // periodKey === current month
   isToday: boolean;            // selectedDay === today
+  isFuture: boolean;           // selectedDay is after today: looking ahead
   goToToday: () => void;
   goToPreviousDay: () => void;
-  goToNextDay: () => void;     // no-op if isToday
+  goToNextDay: () => void;
 }
 
 const PeriodContext = createContext<PeriodContextValue | undefined>(undefined);
@@ -50,6 +51,7 @@ export function PeriodProvider({ children }: { children: React.ReactNode }) {
   const periodKey = selectedDay.slice(0, 7);
   const isCurrentPeriod = periodKey === currentMonth;
   const isToday = selectedDay === todayStr;
+  const isFuture = selectedDay > todayStr;
 
   function goToToday() {
     setSelectedDay(todayKey());
@@ -62,19 +64,14 @@ export function PeriodProvider({ children }: { children: React.ReactNode }) {
   }
 
   function goToNextDay() {
-    if (isToday) return;
     const d = new Date(selectedDay + 'T00:00:00Z');
     d.setUTCDate(d.getUTCDate() + 1);
-    const next = d.toISOString().split('T')[0];
-    // Never allow navigating past today
-    if (next <= todayStr) {
-      setSelectedDay(next);
-    }
+    setSelectedDay(d.toISOString().split('T')[0]);
   }
 
   return (
     <PeriodContext.Provider
-      value={{ selectedDay, setSelectedDay, periodKey, isCurrentPeriod, isToday, goToToday, goToPreviousDay, goToNextDay }}
+      value={{ selectedDay, setSelectedDay, periodKey, isCurrentPeriod, isToday, isFuture, goToToday, goToPreviousDay, goToNextDay }}
     >
       {children}
     </PeriodContext.Provider>

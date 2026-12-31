@@ -80,7 +80,7 @@ function CloseOutButton({
 
 export default function PersonalDashboard() {
   const { selectedUser } = useUserContext();
-  const { selectedDay, setSelectedDay, periodKey, isCurrentPeriod, isToday } = usePeriodContext();
+  const { selectedDay, setSelectedDay, periodKey, isCurrentPeriod, isToday, isFuture, goToToday } = usePeriodContext();
   const isDesktop = useIsDesktop();
   const shell = useShell();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -103,7 +103,7 @@ export default function PersonalDashboard() {
   const weekday = format(day, 'EEEE');
   const dayCompleted = data?.day_completed ?? false;
   // A notification's "Log 12 pages" link: /dashboard?log=<goalId>&amount=<n>
-  const deepLinkLog = <DeepLinkLog goals={goals} day={selectedDay} loaded={!!data} />;
+  const deepLinkLog = <DeepLinkLog goals={goals} day={selectedDay} loaded={!!data} future={isFuture} onBackToToday={goToToday} />;
 
   // DeepLinkLog strips ?log= as it opens the sheet, but the visit still came from that link
   const [fromLogLink, setFromLogLink] = useState(() => searchParams.has('log'));
@@ -189,6 +189,7 @@ export default function PersonalDashboard() {
           goal={detailGoal}
           variant="page"
           selectedDay={selectedDay}
+          future={isFuture}
           onBack={closeGoal}
         />
         {deepLinkLog}
@@ -206,6 +207,15 @@ export default function PersonalDashboard() {
     />
   );
 
+  // A goal can be set for this month, or for one looked ahead to
+  const canAddGoal = isCurrentPeriod || isFuture;
+  // Today itself needs no way back to it
+  const backToToday = !isToday && (
+    <Button variant="text" size="small" onClick={goToToday} sx={{ minHeight: 32, my: -0.75, px: 1 }}>
+      Back to today
+    </Button>
+  );
+
   // Goals that start later or have ended are listed below, so this is only about today
   const hasOtherGoals = upcoming.length > 0 || ended.length > 0;
   const emptyState = (
@@ -216,7 +226,7 @@ export default function PersonalDashboard() {
       <Typography variant="body2" sx={{ maxWidth: 300 }}>
         {hasOtherGoals ? 'Set one for the month, or see your other goals below.' : 'Set a goal for the month, then log a little each day.'}
       </Typography>
-      {isCurrentPeriod && (
+      {canAddGoal && (
         <Button variant="contained" startIcon={<PlusIcon size={16} />} onClick={shell.openNewGoal} sx={{ mt: 1 }}>
           {hasOtherGoals || data?.last_logged_on ? 'New goal' : 'Create your first goal'}
         </Button>
@@ -246,6 +256,7 @@ export default function PersonalDashboard() {
                 onOpen={openGoal}
                 day={selectedDay}
                 isToday={isToday}
+                future={isFuture}
                 variant={isDesktop ? 'desktop' : 'mobile'}
                 selected={isDesktop && detailGoal?.id === goal.id}
                 onMove={(id) => setMovingId((current) => (current === id ? null : id))}
@@ -280,7 +291,8 @@ export default function PersonalDashboard() {
 
   const deleteDialog = deletingId && <DeleteGoalDialog open goalId={deletingId} onClose={() => setDeletingId(null)} onDeleted={() => setMovingId(null)} />;
   const hasActiveGoals = goals.some(isActive);
-  const showCloseOut = !isLoading && hasActiveGoals && !!selectedUser;
+  // A day that has not happened cannot be closed out
+  const showCloseOut = !isLoading && hasActiveGoals && !!selectedUser && !isFuture;
   const closeOut = (
     <CloseOutButton weekday={weekday} done={dayCompleted} busy={closeOutBusy} onToggle={toggleDone} fullWidth={!isDesktop} />
   );
@@ -293,17 +305,21 @@ export default function PersonalDashboard() {
         {deepLinkLog}
         <Box component="header" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 2 }}>
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-            <Typography component="span" sx={{ fontSize: 14, fontWeight: 600, color: COLORS.muted }}>
-              {weekday}
-              {data ? ` · day ${data.days_elapsed} of ${data.days_in_month}` : ''}
-            </Typography>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              <Typography component="span" sx={{ fontSize: 14, fontWeight: 600, color: COLORS.muted }}>
+                {weekday}
+                {data ? ` · day ${data.days_elapsed} of ${data.days_in_month}` : ''}
+                {isFuture ? ' · planning ahead' : ''}
+              </Typography>
+              {backToToday}
+            </Box>
             <Typography component="h1" variant="h4" sx={{ fontSize: 34 }}>
               {format(day, 'MMMM d')}
             </Typography>
           </Box>
           <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
             {weekStrip}
-            {isCurrentPeriod && (
+            {canAddGoal && (
               <Button variant="outlined" startIcon={<PlusIcon size={16} />} onClick={shell.openNewGoal}>
                 New goal
               </Button>
@@ -312,7 +328,7 @@ export default function PersonalDashboard() {
           </Box>
         </Box>
 
-        {data && hasActiveGoals && <MonthSummaryTiles data={data} season={season} />}
+        {data && hasActiveGoals && <MonthSummaryTiles data={data} season={season} future={isFuture} />}
 
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 3, alignItems: 'flex-start' }}>
           <Box sx={{ flex: '3 1 440px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
@@ -326,7 +342,7 @@ export default function PersonalDashboard() {
               (detailGoal.status === 'rejected' ? (
                 <MoveGoalPanel key={detailGoal.id} goal={detailGoal} />
               ) : (
-                <GoalDetail goal={detailGoal} variant="panel" selectedDay={selectedDay} />
+                <GoalDetail goal={detailGoal} variant="panel" selectedDay={selectedDay} future={isFuture} />
               ))}
           </Box>
         </Box>
@@ -343,13 +359,16 @@ export default function PersonalDashboard() {
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
           <Typography component="span" sx={{ fontSize: 13, fontWeight: 600, color: COLORS.muted, letterSpacing: '0.02em' }}>
             {weekday}
+            {isFuture ? ' · planning ahead' : ''}
           </Typography>
           <Typography component="h1" variant="h4">
             {format(day, 'MMMM d')}
           </Typography>
+          {/* Under the date: beside the weekday there is no room for it on a phone */}
+          {backToToday && <Box sx={{ alignSelf: 'flex-start', ml: -1, mt: 0.5 }}>{backToToday}</Box>}
         </Box>
         <Box sx={{ display: 'flex', gap: 1 }}>
-          {isCurrentPeriod && (
+          {canAddGoal && (
             <IconButton
               aria-label="New goal"
               onClick={shell.openNewGoal}
@@ -371,7 +390,7 @@ export default function PersonalDashboard() {
       </Box>
 
       {weekStrip}
-      {data && hasActiveGoals && <MonthSummaryCard data={data} season={season} />}
+      {data && hasActiveGoals && <MonthSummaryCard data={data} season={season} future={isFuture} />}
       <BigGoalsStrip userId={selectedUser?.id} />
       {goalList}
       {otherGoals}

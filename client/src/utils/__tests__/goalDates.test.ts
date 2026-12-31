@@ -126,10 +126,11 @@ describe('the month rule', () => {
 });
 
 describe('what can be logged and carried over', () => {
-  it('allows only days inside the dates and not in the future', () => {
+  it('allows any day inside the dates, ones ahead too', () => {
     expect(canLogOn(long(), '2027-02-10')).toBe(true);
+    expect(canLogOn(long(), '2027-02-11')).toBe(true);
     expect(canLogOn(long(), '2026-12-31')).toBe(false);
-    expect(canLogOn(long(), '2027-02-11')).toBe(false);
+    expect(canLogOn(long(), '2027-04-01')).toBe(false);
     expect(canLogOn(long({ end_date: '2027-02-01' }), '2027-02-02')).toBe(false);
     expect(canLogOn(long({ status: 'pending' }), '2027-02-10')).toBe(false);
   });

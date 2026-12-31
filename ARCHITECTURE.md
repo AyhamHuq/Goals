@@ -1274,7 +1274,7 @@ Two planner triggers (`triggers/lapseJourney.ts`, `triggers/planningJourney.ts`,
 
 ### Categories
 
-Each category is sent on fixed channels ("Sent by"), and My notifications has a button for those only: Push, Email, or both. A member turns each one on or off. Their choices are stored as overrides in `users.notification_channels`, for example `{"recap": {"push": true}}`, on top of these defaults:
+Each category is sent on fixed channels ("Sent by"), and My notifications has a button for those only: Push, Email, or both. A member turns each one on or off. Their choices are stored as overrides in `users.notification_channels`, for example `{"planning": {"email": false}}`, on top of these defaults:
 
 | Category | Sent by | Default | What goes in it (`NotificationKind`) | Counts toward the daily limit |
 |---|---|---|---|---|

@@ -212,6 +212,51 @@ The integration tests **truncate tables**, so a safety check only allows a datab
 in `_test`, and they read only `TEST_DATABASE_URL`, never `DATABASE_URL`. Pointing them at your dev
 data fails immediately with an explanatory error instead of wiping it.
 
+## Adding a tour chapter
+
+The tour (`/tour`) plays each chapter on the real screens, in a made-up family that lives in the
+browser's memory. A chapter is one file of data and, if it needs more than the usual family, one
+file that sets the family up. Both are found by their file names, so no shared list has to change.
+How it works inside: [ARCHITECTURE.md](../ARCHITECTURE.md#the-tour-and-the-practice-family-client).
+
+1. **Write the chapter** in `client/src/components/tour/chapters/<id>.ts`. `basics.ts` is an example
+   and `../types.ts` explains every field. `order` is its place in the list, from 1.
+2. **Set up the family**, if you need to, in `client/src/practice/scenarios/<id>.ts`. It gets the
+   store and the ids of what `practice/family.ts` built, and calls the store's own methods, as
+   whoever does the thing: `store.createGoal(people.basil, ...)`. Dates are counted from today
+   (`shiftDay(today, -3)`), never fixed. Keep everything invented: the repository is public.
+3. **Mark what the steps point at** with `data-tour="some-name"` on the element, in the phone and the
+   desktop layout. Use one name for one kind of thing. Goal cards also have `data-tour-id`, so
+   `{ name: 'log-button', of: (f) => f.goals.reading }` is the Log button of that one goal.
+   The tabs and the sidebar are `nav-today`, `nav-family` and `nav-history`.
+4. **Run** `npx vitest run src/components/tour` in `client/`. `chapters.test.tsx` already covers your
+   chapter: it does every step, skips every step and goes back from every step, on a phone and on a
+   computer, and fails when a target is missing or anything calls the server.
+5. **Look at it** in a browser at 360 px and at 1280 px, with the mouse and with the keyboard only.
+   Read each sentence next to what is on the screen.
+
+Steps, briefly:
+
+| The step | Write |
+| --- | --- |
+| only explains | `title`, `text` and usually `target` |
+| is tapping its target, which opens something | `do: { shows: 'log-sheet' }` |
+| happens in something an earlier step opened | `needs: 'log-sheet'`: closing it returns to the step that opens it |
+| ends with something saved | `do: { event: 'logged' }`, any event in `PracticeEvent` (`practice/store.ts`); `if` narrows it |
+| moves a slider or switches a unit | `do: { used: 'race-unit' }` |
+| opens a page | `do: { at: '/group' }`, and `path: '/group'` on the next step |
+| takes several actions | `how: [{ fill: 'goal-name', with: 'Read more' }, { click: 'save' }]`; the tests and Skip follow it |
+| changes something a later step needs | `skipDoesIt: true`, so skipping does it for the member |
+| differs between a phone and a computer | `target: ['row-in-the-menu', 'menu-button']`: the first one on the screen is lit |
+
+- A step without `needs` starts with every sheet closed, so give `needs` to each step that happens
+  in a sheet, a dialog or a goal's own page.
+- `path` holds for the steps after it too. Without one a chapter stays on Today.
+- During a step the member can tap only what is lit, and nothing while a step only explains. Light
+  something big enough to do the step in, and use `ring` for the button to press at the end.
+- To have a relative act when a step comes up (an approval, a cheer), do it in the scenario: `store.on`
+  hears what the member did, and `store.decide` or `store.cheer` answers. The screens refresh.
+
 ## Trying the monitoring stack
 
 The optional [monitoring stack](self-hosting.md#monitoring) (Grafana, Prometheus, Loki, Alloy) can run against a local app stack. It finds the app by Compose project name, so start the app as project `goals-prod`, with `NODE_ENV=development` and any `BETTER_AUTH_SECRET`:

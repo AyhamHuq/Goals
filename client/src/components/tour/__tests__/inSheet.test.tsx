@@ -24,11 +24,11 @@ const SHEET_TOP = 220;
 const cheer = family.steps.find((s) => s.title === 'Cheer an entry')!;
 
 /** jsdom lays nothing out: a sheet from SHEET_TOP down, and in it the entry and its heart. */
-function layOut() {
+function layOut(entryTop = window.innerHeight - 80) {
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     const box = (top: number, bottom: number) => new DOMRect(0, top, 360, bottom - top);
     if (this.matches('.MuiPaper-root')) return box(SHEET_TOP, window.innerHeight);
-    if (this.matches('[data-tour="entry"], [data-tour="cheer"]')) return box(window.innerHeight - 80, window.innerHeight - 10);
+    if (this.matches('[data-tour="entry"], [data-tour="cheer"]')) return box(entryTop, window.innerHeight - 10);
     return box(0, 0);
   });
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(150);
@@ -47,6 +47,14 @@ it('on a phone the card is over the sheet, not over what is above the lit part',
   layOut();
   await openGoal();
   await waitFor(() => expect(parseFloat(card().style.top)).toBe(SHEET_TOP - GAP - 150));
+});
+
+it('lights nothing that is scrolled out of the sheet', async () => {
+  layOut(SHEET_TOP - 100);
+  await openGoal();
+  const lit = document.querySelector<HTMLElement>('#practice-host > [aria-hidden="true"]')!;
+  // The light goes a pixel round what it is on
+  await waitFor(() => expect(parseFloat(lit.style.top)).toBe(SHEET_TOP - 1));
 });
 
 it('on a computer the card is beside what is lit, as on a page', async () => {

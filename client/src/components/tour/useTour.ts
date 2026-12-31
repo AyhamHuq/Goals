@@ -276,7 +276,9 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
       }
 
       const view = viewBox(host);
-      const lit = area && clip(boxOf(area), modal || lookOf(area).fixed ? view : pageBox(view, area));
+      const seen = area && clip(boxOf(area), modal || lookOf(area).fixed ? view : pageBox(view, area));
+      // Not what is scrolled out of its sheet
+      const lit = seen && sheet ? clip(seen, boxOf(sheet)) : seen;
       const ring = opened ? null : findTarget(step?.ring, family);
       const around = ring && lit && whole(boxOf(ring), lit);
       const plain = !!area && !around && lookOf(area).radius === '0px';

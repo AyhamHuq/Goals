@@ -71,8 +71,10 @@ describe('in practice', () => {
   it('carries over in the practice family, then shows Today with the new goal', async () => {
     await open('2026-12-31', NEW_MONTH);
     await tap('Start December with 1 goal');
-    await waitFor(() => expect(window.location.pathname).toBe('/dashboard'));
-    expect(await screen.findByText('Ten quiet minutes a day')).toBeInTheDocument();
+    // Today itself, not only its address: New month lists the same goal until it is gone
+    await heading('December 31');
+    await waitFor(() => expect(screen.getByText('Ten quiet minutes a day')).toBeInTheDocument());
+    expect(window.location.pathname).toBe('/dashboard');
     expect(screen.getByText('December goals are set')).toBeInTheDocument();
     const { data, meId } = inside.practice.store!;
     const made = data.goals.filter((g) => g.user_id === meId && isMonthGoal(g) && g.start_date === '2026-12-01');

@@ -1,4 +1,4 @@
-import type { GoalWithProgress } from '../types';
+import type { GoalWithProgress, ProgressEntry } from '../types';
 
 /** The last day of a YYYY-MM month, as YYYY-MM-DD. */
 const monthEnd = (month: string) => {
@@ -46,4 +46,47 @@ export function makeGoal(overrides: Partial<GoalWithProgress> = {}): GoalWithPro
     liked_by: [],
     ...overrides,
   };
+}
+
+/** An entry logged as a change: "500 calories down". */
+export const changeEntry = (logged_value: number, over: Partial<ProgressEntry> = {}): ProgressEntry => ({
+  id: 'e1', goal_id: 'g1', value: 179.8571, logged_for: '2027-01-04', note: null, logged_unit: 'calories', logged_value,
+  is_change: true, created_at: '2027-01-04T20:00:00Z', updated_at: '', ...over,
+});
+
+/** An entry logged as a reading. */
+export const readingEntry = (value: number, over: Partial<ProgressEntry> = {}): ProgressEntry => ({
+  ...changeEntry(0), id: 'e2', value, logged_unit: null, logged_value: null, is_change: false, ...over,
+});
+
+/** 180 pounds down to 176.6 in January, up to 177.6 before Ramadan, then down to 172.6, logged in calories. */
+export function makeWeightGoal(overrides: Partial<GoalWithProgress> = {}): GoalWithProgress & { id: string } {
+  return makeGoal({
+    title: 'Cut for Ramadan',
+    goal_type: 'measurement',
+    unit: 'pounds',
+    category_id: 'c1',
+    category: {
+      id: 'c1',
+      name: 'Weight Loss',
+      units: [
+        { id: 'u1', name: 'pounds', to_base: 1, is_main: true, sort_order: 0 },
+        { id: 'u2', name: 'calories', to_base: 0.0002857142857, is_main: false, sort_order: 1 },
+      ],
+    },
+    start_date: '2027-01-01',
+    end_date: '2027-03-08',
+    start_value: 180,
+    target_value: 172.6,
+    current_value: 179.7,
+    expected_value: 179.5613,
+    on_track: false,
+    percentage: 3,
+    schedule: {
+      front_load: 0, weekdays: null, month_amounts: null, days_off: [],
+      phases: [{ until: '2027-01-31', reading: 176.6 }, { until: '2027-02-07', reading: 177.6 }],
+    },
+    recent_entries: [changeEntry(-500)],
+    ...overrides,
+  });
 }

@@ -1,5 +1,5 @@
 import React from 'react';
-import { makeGoal as baseGoal } from '../../../test/makeGoal';
+import { changeEntry, makeGoal as baseGoal, makeWeightGoal } from '../../../test/makeGoal';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -376,5 +376,20 @@ describe('GoalCard of a smaller goal', () => {
   it("leaves it out on the big goal's own page", () => {
     renderCard(makeGoal({ category, big_goal: { id: 'b1', title: 'Sub-20 5K' } }), { hideBigGoal: true });
     expect(screen.getByText('Running')).toBeInTheDocument();
+  });
+});
+
+describe('a weight goal logged in calories', () => {
+  it('shows the weight in pounds, the pace in calories and what the day asks for', () => {
+    renderCard(makeWeightGoal(), { day: '2027-01-04' });
+    expect(screen.getByText('179.7')).toBeInTheDocument();
+    expect(screen.getByText('/ 176.6 pounds')).toBeInTheDocument();
+    expect(screen.getByText('485 calories behind pace')).toBeInTheDocument();
+    expect(screen.getByText('Plan today: 384 calories down')).toBeInTheDocument();
+  });
+
+  it('shows what was logged today', () => {
+    renderCard(makeWeightGoal({ day_entries: [changeEntry(-500)] }), { day: '2027-01-04' });
+    expect(screen.getByText('Today: 500 calories down (plan 384)')).toBeInTheDocument();
   });
 });

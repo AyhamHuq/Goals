@@ -1,17 +1,18 @@
 import React from 'react';
-import { makeGoal as baseGoal } from '../../../test/makeGoal';
+import { makeGoal as baseGoal, makeWeightGoal, readingEntry } from '../../../test/makeGoal';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { GoalWithProgress } from '../../../types';
 
 const mutateAsync = vi.fn();
+let selectedDay = '2026-11-17';
 
 vi.mock('../../../hooks/useProgress', () => ({
   useCreateProgress: () => ({ mutateAsync, isPending: false }),
 }));
 vi.mock('../../../context/PeriodContext', () => ({
-  usePeriodContext: () => ({ selectedDay: '2026-11-17' }),
+  usePeriodContext: () => ({ selectedDay }),
 }));
 const showToast = vi.fn();
 vi.mock('../../Toast', () => ({ useToast: () => ({ showToast }) }));
@@ -55,6 +56,7 @@ function makeGoal(overrides: Partial<GoalWithProgress> = {}): GoalWithProgress &
 }
 
 beforeEach(() => {
+  selectedDay = '2026-11-17';
   mutateAsync.mockReset();
   mutateAsync.mockResolvedValue({});
 });
@@ -128,5 +130,80 @@ describe('ProgressLogDialog and the goal dates', () => {
       message: "That day is outside this goal's dates (Nov 1 to Nov 30).",
       severity: 'error',
     });
+  });
+});
+
+describe('a weight goal logged in calories', () => {
+  const open = (goal = makeWeightGoal(), day = '2027-01-04') => {
+    selectedDay = day;
+    render(<ProgressLogDialog open onClose={vi.fn()} goal={goal} />);
+  };
+  const tab = (name: string) => screen.getByRole('tab', { name });
+
+  it('opens on a change with what the plan asks for, and shows where it leads', async () => {
+    open();
+    expect(tab('Change')).toHaveAttribute('aria-selected', 'true');
+    expect(tab('calories')).toHaveAttribute('aria-selected', 'true');
+    expect(tab('Down')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('spinbutton', { name: 'Amount (calories)' })).toHaveValue(385);
+    expect(screen.getByText('179.7 → 179.59 pounds')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '770 calories' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Log 385 calories down' }));
+    expect(mutateAsync).toHaveBeenCalledWith({ goal_id: 'g1', change: -385, logged_unit: 'calories', logged_for: '2027-01-04', note: undefined });
+  });
+
+  it('logs a day that went the other way', async () => {
+    open();
+    await userEvent.click(tab('Up'));
+    const amount = screen.getByRole('spinbutton');
+    await userEvent.clear(amount);
+    await userEvent.type(amount, '200');
+    await userEvent.click(screen.getByRole('button', { name: 'Log 200 calories up' }));
+    expect(mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ change: 200 }));
+  });
+
+  it('starts on Up in the week the plan goes up', () => {
+    open(makeWeightGoal(), '2027-02-04');
+    expect(tab('Up')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('spinbutton')).toHaveValue(500);
+  });
+
+  it('takes a weigh-in as a reading', async () => {
+    open();
+    await userEvent.click(tab('Weigh-in'));
+    // 500 calories as a weigh-in would be 0.14 pounds
+    expect(screen.queryByRole('tab', { name: 'calories' })).not.toBeInTheDocument();
+    const reading = screen.getByRole('spinbutton', { name: 'Current pounds' });
+    expect(reading).toHaveValue(179.7);
+    await userEvent.clear(reading);
+    await userEvent.type(reading, '179');
+    await userEvent.click(screen.getByRole('button', { name: 'Save 179 pounds' }));
+    expect(mutateAsync.mock.calls[0][0]).toMatchObject({ value: 179 });
+    expect(mutateAsync.mock.calls[0][0].change).toBeUndefined();
+  });
+
+  it('opens on the weigh-in for someone who logs weigh-ins, offering calories for a change', async () => {
+    open(makeWeightGoal({ recent_entries: [readingEntry(179.6)] }));
+    expect(tab('Weigh-in')).toHaveAttribute('aria-selected', 'true');
+    await userEvent.click(tab('Change'));
+    expect(tab('calories')).toHaveAttribute('aria-selected', 'true');
+    await userEvent.click(tab('pounds'));
+    expect(screen.getByRole('spinbutton', { name: 'Amount (pounds)' })).toHaveValue(0.1);
+  });
+
+  it('refuses an empty change', async () => {
+    open();
+    await userEvent.clear(screen.getByRole('spinbutton'));
+    await userEvent.click(screen.getByRole('button', { name: 'Log 0 calories' }));
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a goal without a start value', makeWeightGoal({ start_value: null, recent_entries: [] })],
+    ['a running total', makeGoal()],
+  ])('has no change for %s', (_label, goal) => {
+    open(goal);
+    expect(screen.queryByRole('tab', { name: 'Change' })).not.toBeInTheDocument();
   });
 });

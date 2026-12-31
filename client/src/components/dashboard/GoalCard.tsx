@@ -8,6 +8,7 @@ import { decisionAttribution, reviewSubject, statusEyebrow } from '../../utils/g
 import {
   currentPart, goalFigures, isResting, nextDayText, paceColor, paceDeltaText, paceTickPct, partPct, todayLoggedText,
 } from '../../utils/pace';
+import { dayChangeText } from '../../utils/readingChanges';
 import { monthShareText } from '../../utils/goalMonth';
 import { dayOfGoal, goalLength, isMonthGoal } from '../../utils/goalPlan';
 import { seasonBaseName } from '../../utils/seasons';
@@ -140,7 +141,8 @@ function ActiveGoalCard({
   const pct = part ? partPct(part, goal.current_value) : goal.percentage;
   // A season goal says where in the season the day is
   const where = goal.season ? `Day ${dayOfGoal(goal, day)} of ${goalLength(goal)}` : monthShareText(goal, day);
-  const share = resting ? nextDayText(goal, day) : (partText(goal, day) ?? where);
+  // A goal logged as changes says what the day asks for, or what was logged
+  const share = resting ? nextDayText(goal, day) : (dayChangeText(goal, day, isToday) ?? partText(goal, day) ?? where);
   const restPill = (
     <Pill bg={COLORS.track} fg={COLORS.muted} sx={{ height: 28, alignSelf: 'flex-start' }}>
       Rest day

@@ -2,9 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Box, Button, ButtonBase, CircularProgress, Typography } from '@mui/material';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { GoalWithProgress } from '../../types';
+import type { CreateProgressInput } from '../../api/progress';
 import { useUpdateNotificationPreferences } from '../../hooks/useNotifications';
 import { enableDevice, hasDeviceSubscription, needsHomeScreen, pushSupported } from '../../utils/pushDevice';
 import { fmtValue } from '../../utils/frequency';
+import { changeText } from '../../utils/readingChanges';
 import { COLORS, EYEBROW_SX, FONTS } from '../../theme/tokens';
 import BottomSheet from '../shared/BottomSheet';
 import HourChoice from '../manage/HourChoice';
@@ -31,10 +33,12 @@ function rememberDismissed(): void {
 }
 
 /** What was just logged, read from the cached dashboard: "Logged 18 pages" and the goal's title. */
-function describeLog(queryClient: QueryClient, goalId: string, value: number): { chip: string; goal: string | null } {
+function describeLog(queryClient: QueryClient, { goal_id, value, change, logged_unit }: CreateProgressInput): { chip: string; goal: string | null } {
   for (const [, data] of queryClient.getQueriesData<{ goals?: GoalWithProgress[] }>({ queryKey: ['dashboard'] })) {
-    const goal = data?.goals?.find((g) => g.id === goalId);
-    if (goal) return { chip: `Logged ${fmtValue(value)} ${goal.unit}`.trim(), goal: goal.title || null };
+    const goal = data?.goals?.find((g) => g.id === goal_id);
+    if (!goal) continue;
+    const what = change !== undefined ? changeText(change, logged_unit ?? goal.unit) : `${fmtValue(value ?? 0)} ${goal.unit}`;
+    return { chip: `Logged ${what}`.trim(), goal: goal.title || null };
   }
   return { chip: 'Logged', goal: null };
 }
@@ -68,7 +72,7 @@ export default function NotificationOptIn({ delayMs = 700 }: { delayMs?: number 
       const key = event.mutation.options.mutationKey;
       if (!key || key[0] !== 'progress' || key[1] !== 'create') return;
       if (checking.current || wasDismissed()) return;
-      const variables = event.mutation.state.variables as { goal_id: string; value: number } | undefined;
+      const variables = event.mutation.state.variables as CreateProgressInput | undefined;
       checking.current = true;
       void (async () => {
         try {
@@ -77,7 +81,7 @@ export default function NotificationOptIn({ delayMs = 700 }: { delayMs?: number 
             if (!pushSupported() || Notification.permission === 'denied') return;
             if (await hasDeviceSubscription()) return;
           }
-          const described = variables ? describeLog(queryClient, variables.goal_id, variables.value) : { chip: 'Logged', goal: null };
+          const described = variables ? describeLog(queryClient, variables) : { chip: 'Logged', goal: null };
           // Let the log sheet finish closing before this one slides up
           timer = setTimeout(() => {
             setHour(new Date().getHours());

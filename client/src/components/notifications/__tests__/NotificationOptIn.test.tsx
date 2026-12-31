@@ -31,18 +31,26 @@ vi.mock('../../../utils/pushDevice', () => ({
 vi.mock('../../Toast', () => ({ useToast: () => ({ showToast }) }));
 vi.mock('../../shell/shell', () => ({ useIsDesktop: () => true }));
 
+import type { GoalWithProgress } from '../../../types';
+import { makeWeightGoal } from '../../../test/makeGoal';
 import NotificationOptIn, { OPT_IN_DISMISSED_KEY } from '../NotificationOptIn';
 import { useCreateProgress } from '../../../hooks/useProgress';
 
 function LogButton() {
   const create = useCreateProgress();
   return (
-    <button onClick={() => create.mutate({ goal_id: 'g1', value: 18, logged_for: '2026-12-06' })}>log it</button>
+    <>
+      <button onClick={() => create.mutate({ goal_id: 'g1', value: 18, logged_for: '2026-12-06' })}>log it</button>
+      <button onClick={() => create.mutate({ goal_id: 'g1', change: -500, logged_unit: 'calories', logged_for: '2026-12-06' })}>
+        log a change
+      </button>
+    </>
   );
 }
 
-function renderApp() {
+function renderApp(goals: GoalWithProgress[] = []) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['dashboard'], { goals });
   return render(
     <QueryClientProvider client={client}>
       <LogButton />
@@ -78,6 +86,12 @@ describe('NotificationOptIn', () => {
     await logOnce();
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
     expect(screen.getByText('Want a check-in around this time?')).toBeInTheDocument();
+  });
+
+  it('says what was logged, a change included', async () => {
+    renderApp([makeWeightGoal()]);
+    await userEvent.click(screen.getByRole('button', { name: 'log a change' }));
+    expect(await screen.findByText('Logged 500 calories down')).toBeInTheDocument();
   });
 
   it('stays quiet when this device already has a subscription', async () => {

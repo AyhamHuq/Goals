@@ -3,7 +3,10 @@ import { ProgressEntry } from '../types';
 
 export interface CreateProgressInput {
   goal_id: string;
-  value: number;
+  /** An amount, or a reading. Give this or `change`. */
+  value?: number;
+  /** Latest-reading goals: a move from the reading before, up or (negative) down, in logged_unit */
+  change?: number;
   logged_for: string;
   note?: string;
   logged_unit?: string;

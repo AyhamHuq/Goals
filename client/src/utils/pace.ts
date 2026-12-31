@@ -3,6 +3,7 @@ import { GoalWithProgress } from '../types';
 import { COLORS } from '../theme/tokens';
 import { convertibleUnits, convertUnit } from '../constants/unitConversions';
 import { fmtValue, getMonthlyDisplay, MonthlyDisplay } from './frequency';
+import { changeUnitOf } from './readingChanges';
 import { dayOfGoal, goalLength, isRestDay, nextWorkDay, phaseOn, plannedOn, planTotal, progressOf, workDaysBetween } from './goalPlan';
 import type { PhaseInfo } from './goalPlan';
 
@@ -112,13 +113,20 @@ export function paceStatus(goal: GoalWithProgress, day: string): PaceStatus | nu
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
-/** How far from the plan the goal is, as its card shows it: to one decimal, in the unit it is shown in. */
-function shownDelta(goal: GoalWithProgress, day: string): { amount: number; ahead: boolean; unit: string } {
+/**
+ * How far from the plan the goal is, as its card shows it: to one decimal, in the unit it is shown
+ * in. A weight logged in calories is so many calories off: a tenth of a pound would be 350 of them.
+ */
+export function shownDelta(goal: GoalWithProgress, day: string): { amount: number; ahead: boolean; unit: string } {
   let delta: number;
   let unit: string;
   if (goal.goal_type === 'measurement') {
     delta = (goal.current_value - goal.expected_value!) * (legOn(goal, day).direction || 1);
-    unit = goal.unit;
+    unit = changeUnitOf(goal) ?? goal.unit;
+    if (unit !== goal.unit) {
+      delta = convertUnit(delta, goal.unit, unit, goal.category?.units);
+      if (Math.abs(delta) >= 10 || Math.abs(delta) < 0.5) delta = Math.round(delta);
+    }
   } else {
     // Same unit the card shows (goalFigures), e.g. minutes as hours
     const display = goalFigures(goal);
@@ -223,7 +231,7 @@ export function projectFinish(goal: GoalWithProgress, selectedDay: string): Fini
 }
 
 /** Rounds an amount to something people would type: steps of 5 from 10, whole numbers from 1, quarters below. */
-function niceAmount(x: number): number {
+export function niceAmount(x: number): number {
   if (x >= 10) return Math.round(x / 5) * 5;
   if (x >= 1) return Math.round(x);
   return Math.max(0.25, Math.round(x * 4) / 4);

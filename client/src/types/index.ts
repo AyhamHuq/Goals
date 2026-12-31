@@ -139,6 +139,8 @@ export interface ProgressEntry {
   note: string | null;
   logged_unit: string | null;
   logged_value: number | null;
+  /** Logged as a change ("500 calories down"): logged_value, signed, in logged_unit. `value` is the reading it led to. */
+  is_change: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -206,8 +208,8 @@ export interface GoalWithProgress {
   expected_value: number | null;
   percentage: number;
   on_track: boolean | null;
-  recent_entries: Pick<ProgressEntry, 'id' | 'value' | 'logged_for' | 'note' | 'logged_unit' | 'logged_value'>[];
-  day_entries: Pick<ProgressEntry, 'id' | 'value' | 'logged_for' | 'note' | 'logged_unit' | 'logged_value'>[];
+  recent_entries: Pick<ProgressEntry, 'id' | 'value' | 'logged_for' | 'note' | 'logged_unit' | 'logged_value' | 'is_change'>[];
+  day_entries: Pick<ProgressEntry, 'id' | 'value' | 'logged_for' | 'note' | 'logged_unit' | 'logged_value' | 'is_change'>[];
   day_entry_count: number;
   like_count: number;
   liked_by: string[];

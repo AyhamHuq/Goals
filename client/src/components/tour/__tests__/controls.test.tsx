@@ -7,7 +7,7 @@ import basics from '../chapters/basics';
 import newGoal from '../chapters/new-goal';
 import schedules from '../chapters/schedules';
 import type { Chapter } from '../types';
-import { endTest, press, startChapter, startTest, stepShown, title } from './setup';
+import { button, endTest, press, startChapter, startTest, stepShown, title } from './setup';
 
 /* Steps that end when a control has been used, by hand as people do it: play.tsx only sets values. */
 
@@ -130,4 +130,19 @@ it('a skipped form is gone before the next step counts as there', async () => {
   // It goes back through its own pages first, one at a time
   await stepShown('Coming up and Ended');
   expect(document.querySelector('[data-tour="goal-form"]')?.closest('.MuiModal-root:not([aria-hidden="true"])') ?? null).toBeNull();
+});
+
+it('a form that fills the phone starts under the card while all of it is lit', async () => {
+  const room = () => document.documentElement.style.getPropertyValue('--tour-form-top');
+  await startAt(schedules, 'Make it longer');
+  // Only a part of it: the card finds a place around that
+  expect(room()).toBe('');
+  await press('Skip this step');
+  await stepShown('Seasons');
+  await press('Next');
+  await stepShown('How much in all?');
+  // jsdom has no sizes, so this is a card of nothing with its margins
+  await waitFor(() => expect(room()).toBe('24px'));
+  await userEvent.click(button('Leave'));
+  await waitFor(() => expect(room()).toBe(''));
 });

@@ -30,6 +30,9 @@ const USED = 700;
 /** Used by typing: a tap only puts the cursor in it */
 const TYPED_IN = 'textarea, input:not([type="range"], [type="checkbox"], [type="radio"])';
 
+/** What the layout tells the page, for the styles in PracticeStage */
+const VARS = ['--view-top', '--view-bottom', '--tour-room', '--tour-form-top'];
+
 /** looking: still landing. none: points at nothing. lost: what it points at is not on the screen */
 export type Light = 'looking' | 'lit' | 'none' | 'lost';
 
@@ -327,11 +330,13 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
       const root = document.documentElement.style;
       // Sheets are kept short enough to leave the card its place above them
       const room = compact ? `${view.top + EDGE + size.height + GAP}px` : '';
-      const vars = [`${view.keyboard ? (window.visualViewport?.offsetTop ?? 0) : 0}px`, `${view.keyboard}px`, room];
+      // With all of a phone's form lit there is no place around it, so the form makes one
+      const formTop = area && area === sheet && sheet.matches('.MuiDialog-paperFullScreen') ? `${EDGE + size.height + GAP}px` : '';
+      const vars = [`${view.keyboard ? (window.visualViewport?.offsetTop ?? 0) : 0}px`, `${view.keyboard}px`, room, formTop];
       if (vars.join() !== lastVars) {
         lastVars = vars.join();
         // Setting one to nothing takes it off
-        ['--view-top', '--view-bottom', '--tour-room'].forEach((name, i) => root.setProperty(name, vars[i]));
+        VARS.forEach((name, i) => root.setProperty(name, vars[i]));
       }
       // The keyboard, or the card, just took some of the sheet: keep what is being typed in view
       const taken = view.keyboard ? `${view.keyboard} ${size.height}` : '';
@@ -429,7 +434,7 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
     return () => {
       kinds.forEach((kind) => document.removeEventListener(kind, guard, true));
       setReach('page');
-      ['--view-top', '--view-bottom', '--tour-room'].forEach((name) => document.documentElement.style.removeProperty(name));
+      VARS.forEach((name) => document.documentElement.style.removeProperty(name));
     };
   }, [host, setReach]);
 

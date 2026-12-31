@@ -136,13 +136,16 @@ CREATE INDEX idx_goals_big_goal ON goals (big_goal_id) WHERE big_goal_id IS NOT 
 CREATE TABLE IF NOT EXISTS progress_entries (
     id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     goal_id      UUID NOT NULL REFERENCES goals(id) ON DELETE CASCADE,
-    value        NUMERIC(10,2) NOT NULL,
+    value        NUMERIC(12,4) NOT NULL,  -- in the goal's unit: an amount, or the reading (021: four decimals)
     logged_for   DATE NOT NULL,
     note         VARCHAR(500),
     logged_unit  VARCHAR(50),    -- original unit entered by user (if different from goal unit)
     logged_value NUMERIC(10,2),  -- original value entered by user before conversion
+    is_change    BOOLEAN NOT NULL DEFAULT FALSE,  -- 021: logged_value (signed) in logged_unit is a change from the
+                                                  -- reading before; value is the reading it leads to
     created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT progress_entries_change_has_amount CHECK (NOT is_change OR (logged_value IS NOT NULL AND logged_unit IS NOT NULL))
 );
 CREATE INDEX IF NOT EXISTS idx_progress_goal ON progress_entries(goal_id);
 CREATE INDEX IF NOT EXISTS idx_progress_logged_for ON progress_entries(goal_id, logged_for);
@@ -570,6 +573,9 @@ GET /api/progress?goal_id=<uuid>
 
 POST /api/progress
 Body: { goal_id, value, logged_for (YYYY-MM-DD), note?, logged_unit?, logged_value? }
+   or { goal_id, change, logged_for, note?, logged_unit? }: a latest-reading goal with a start value, logged by how far
+      it moved (`change: -500, logged_unit: 'calories'`; the goal's unit without one). See Changes below.
+→ 400 for both or neither of value and change, a change of 0, or a change on any other goal
 → 201 ProgressEntry  (404 unless it is my goal)
 → 409 { error: 'goal_not_active' } when the goal is waiting for approval or was refused (it cannot be logged)
 → 400 { error: 'outside_goal_dates', message } when logged_for is before the goal's start_date or after its end_date
@@ -580,6 +586,8 @@ Body: { goal_id, value, logged_for (YYYY-MM-DD), note?, logged_unit?, logged_val
   units of the goal's type with a rate)
 
 PUT /api/progress/:id
+Body for an entry logged as a change: { change?, logged_unit?, logged_for?, note? }  (400 for value or logged_value, and
+      for change on any other entry)
 Body: { value?, logged_for?, note?, logged_unit?, logged_value? }  (logged_unit and logged_value take null to go back to
       the goal's own unit; `value` is always in the goal's unit)
 → ProgressEntry  (404 unless the entry is on my goal)
@@ -590,6 +598,8 @@ Body: { value?, logged_for?, note?, logged_unit?, logged_value? }  (logged_unit 
 DELETE /api/progress/:id
 → 204  (404 unless the entry is on my goal)
 ```
+
+**Changes** (`services/readingChain.ts`). A latest-reading goal's entry is a reading or, with `is_change`, a change from the reading before it, so a weight goal in pounds can be logged as "500 calories down". `value` holds the reading for both, and nothing that reads entries tells them apart. `rebuildReadings` walks the goal's entries by day and time logged, from `start_value`: a reading stays as it is, a change adds its amount (converted with the type's unit rates) to the one before. It runs in the same transaction, with the goal's row locked, after every create, edit, move and delete, and when `start_value` changes, so filling in a missed day moves the days after it, up to the next real reading. A goal with changes logged keeps its type and unit (400 from `PUT /api/goals/:id`).
 
 ### Seasons
 
@@ -1117,6 +1127,7 @@ A schedule changes the plan like this: the slider slides each day's weight from 
 - `paceDeltaText`: "12 pages ahead of pace" / "0.4 lbs behind pace", in the same unit the card shows (`goalFigures`: the goal's own unit when its category's units (`goal.category.units`) convert to each other, otherwise the readable scaling such as minutes → hours).
 - `projectFinish`: the finish date at the average daily rate so far ("Finishes around Nov 28"), or the per-day amount still needed. `progressSeries` builds the goal detail chart line from the goal's entries.
 - `quickAmounts`: the preset chips in the log sheet (half, one and two days of pace, or of what a schedule plans for the day; ± a small step for measurement goals).
+- **Changes** (`utils/readingChanges.ts`): the log sheet of a latest-reading goal has a switch, **Weigh-in** (**New reading** for anything that is not a weight) or **Change**, with Down / Up, the unit, and chips from what the plan asks of the day. Once one of a goal's five most recent entries is a change (`changeUnitOf`), the sheet opens on Change in that unit and its pace, daily plan and entries are said in it ("485 calories behind pace", "Today: 500 calories down (plan 384)"), while the reading stays in the goal's own unit. A weight reading is only offered in weight units (`readingUnits`).
 - **Rest days** (`isResting`): a day the schedule leaves free has no pace status or delta and a neutral bar, the card and the Family page say "Rest day" with the next working day, and "On pace with X of Y" counts the goal as on pace. Logging stays open.
 - **Turning points** (`currentPart`): the card heads for the end of the part the day is in ("/ 150 lbs", "until Mar 31"), with the bar and tick measured within it; the goal page lists the parts and the chart marks each turning point.
 

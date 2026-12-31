@@ -39,7 +39,8 @@ function legacyCalcProgress(
     const expected = startValue + (targetValue - startValue) * (daysElapsed / daysInMonth);
     return {
       percentage: (Math.abs(startValue - currentValue) / span) * 100,
-      expected: round(expected),
+      // Kept to two decimals until readings could be logged as changes in a finer unit
+      expected: Math.round(expected * 1e4) / 1e4,
       onTrack: targetValue < startValue ? currentValue <= expected : currentValue >= expected,
     };
   }
@@ -275,5 +276,18 @@ describe('monthProgress', () => {
     // April starts from the turning point, whatever March ended on
     const april = monthProgress(g, '2027-04', 150, 152.5, '2027-04-30')!;
     expect(april.percentage).toBeCloseTo((2.5 / ((10 * 30) / 122)) * 100, 0);
+  });
+});
+
+describe('a weight goal logged in calories', () => {
+  const cut = goal({
+    goal_type: 'measurement', start_date: '2027-01-01', end_date: '2027-03-08', start_value: 180, target_value: 172.6,
+    schedule: { ...STEADY, phases: [{ until: '2027-01-31', reading: 176.6 }, { until: '2027-02-07', reading: 177.6 }] },
+  });
+
+  it('is on pace right on the plan, though its readings are rounded when stored', () => {
+    expect(paceOf(cut, 177.1714, '2027-02-04').onTrack).toBe(true);
+    expect(paceOf(cut, 179.8904, '2027-01-01').onTrack).toBe(true);
+    expect(paceOf(cut, 177.16, '2027-02-04').onTrack).toBe(false);
   });
 });

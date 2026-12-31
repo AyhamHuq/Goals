@@ -23,6 +23,7 @@ import { appToday } from '../services/appClock';
 import { ownsBigGoal } from '../services/bigGoalService';
 import { getRecentPace } from '../services/recentPaceService';
 import { inTransaction } from '../db/transaction';
+import { rebuildReadings } from '../services/readingChain';
 
 const router = Router();
 
@@ -106,6 +107,8 @@ const carryOverSchema = z.object({
 
 /** A stored goal as PUT reads it. */
 interface CurrentGoal extends PlanRow {
+  /** Something was logged as a change, not a reading */
+  has_changes: boolean;
   category_id: string | null;
   unit: string;
 }
@@ -476,6 +479,7 @@ router.put(
         (loaded ??= pool
           .query<CurrentGoal>(
             `SELECT g.category_id, g.unit, g.start_value, g.schedule, g.frequency_type, g.goal_type, g.target_value,
+                    EXISTS (SELECT 1 FROM progress_entries pe WHERE pe.goal_id = g.id AND pe.is_change) AS has_changes,
                     ${GOAL_DATE_COLUMNS}
              FROM goals g WHERE g.id = $1 AND g.user_id = $2`,
             [id, me.id],
@@ -505,6 +509,11 @@ router.put(
           categoryId !== current.category_id ||
           unit.toLowerCase() !== String(current.unit).toLowerCase()
         ) {
+          // Its readings are in its unit, and its changes convert with its type's rates
+          if (current.has_changes) {
+            res.status(400).json({ error: 'This goal has changes logged, so its type and unit stay' });
+            return;
+          }
           const resolved = await resolveGoalType(me, categoryId, unit, { allowOwnPending: false });
           if (resolved.status !== 'ok') {
             res.status(400).json({ error: unknownTypeError(resolved.status) });
@@ -622,11 +631,21 @@ router.put(
       setClauses.push(`updated_at = NOW()`);
       values.push(id, me.id);
 
-      const result = await pool.query(
-        `UPDATE goals g SET ${setClauses.join(', ')}
-         WHERE g.id = $${paramIdx} AND g.user_id = $${paramIdx + 1} RETURNING *, ${GOAL_DATE_COLUMNS}`,
-        values,
-      );
+      const update = (db: Pick<PoolClient, 'query'>) =>
+        db.query(
+          `UPDATE goals g SET ${setClauses.join(', ')}
+           WHERE g.id = $${paramIdx} AND g.user_id = $${paramIdx + 1} RETURNING *, ${GOAL_DATE_COLUMNS}`,
+          values,
+        );
+      // Changes logged before the first reading count from the start value
+      const result =
+        'start_value' in changed
+          ? await inTransaction(async (client) => {
+              const updated = await update(client);
+              if (updated.rows.length > 0) await rebuildReadings(client, id);
+              return updated;
+            })
+          : await update(pool);
 
       if (result.rows.length === 0) {
         res.status(404).json({ error: 'Goal not found' });

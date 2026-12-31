@@ -60,7 +60,7 @@ const cleanFloat = (n: number) => Math.round(n * 1e6) / 1e6;
 
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
-function rateOf(name: string, units: readonly CategoryUnit[] | null | undefined): number | null {
+function rateOf(name: string, units: readonly Pick<CategoryUnit, 'name' | 'to_base'>[] | null | undefined): number | null {
   return units?.find((u) => sameName(u.name, name))?.to_base ?? null;
 }
 
@@ -72,7 +72,7 @@ function rateOf(name: string, units: readonly CategoryUnit[] | null | undefined)
 export function toMainUnit(
   value: number,
   unit: string,
-  units: readonly CategoryUnit[] | null | undefined,
+  units: readonly Pick<CategoryUnit, 'name' | 'to_base'>[] | null | undefined,
 ): number | null {
   const rate = rateOf(unit, units);
   return rate === null ? null : value * rate;

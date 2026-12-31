@@ -257,6 +257,17 @@ Steps, briefly:
 - To have a relative act when a step comes up (an approval, a cheer), do it in the scenario: `store.on`
   hears what the member did, and `store.decide` or `store.cheer` answers. The screens refresh.
 
+Where the practice family is not like the server:
+
+- "Today" is the date on the member's device, not the server's `APP_TIMEZONE`.
+- A test notification always answers "sent" and none arrives, and the browser is never asked about
+  push. Do not tell the member to look for one.
+- A call the practice family does not know gets a 404, "Not part of the practice family". Left
+  out on purpose are managing the group, claim links, joining a group and push. If a step needs an
+  endpoint that is missing, add it to `practice/adapter.ts` and `practice/store.ts` with the server's rules.
+- A screen that crashes in a chapter is reported to the server log with the chapter's file name as
+  `practice`, so name the file with small letters, digits and hyphens, 40 at most.
+
 ## Trying the monitoring stack
 
 The optional [monitoring stack](self-hosting.md#monitoring) (Grafana, Prometheus, Loki, Alloy) can run against a local app stack. It finds the app by Compose project name, so start the app as project `goals-prod`, with `NODE_ENV=development` and any `BETTER_AUTH_SECRET`:

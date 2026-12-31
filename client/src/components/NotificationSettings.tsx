@@ -16,16 +16,27 @@ interface Props {
   onClose: () => void;
 }
 
-/** The rows of "What to send, and where". Group events (join requests, challenges) are always on and not listed. */
-const ROWS: Array<{ category: UserCategory; name: string; hint: string }> = [
-  { category: 'pace', name: 'Pace check-ins', hint: 'When a goal slips behind' },
-  { category: 'streak', name: 'Streak at risk', hint: 'Once, before your day closes' },
-  { category: 'milestone', name: 'Milestones', hint: 'Halfway, 80%, done' },
-  { category: 'family', name: 'Family activity', hint: 'Cheers and who finished today' },
-  { category: 'planning', name: 'Goal planning', hint: 'New month and early finishes' },
-  { category: 'recap', name: 'Weekly recap', hint: 'Sundays, 6 PM' },
-  { category: 'welcome_back', name: 'Welcome back', hint: 'After a few quiet days' },
+type Channel = 'push' | 'email';
+
+/**
+ * The rows of "What to send, and where". Group events (join requests, challenges) are always on and not listed.
+ * `channels` are the ones the server really sends on: see the "Sent by" column under Categories in ARCHITECTURE.md.
+ */
+const ROWS: Array<{ category: UserCategory; name: string; hint: string; channels: Channel[] }> = [
+  { category: 'pace', name: 'Pace check-ins', hint: 'When a goal slips behind', channels: ['push'] },
+  { category: 'streak', name: 'Streak at risk', hint: 'Once, before your day closes', channels: ['push'] },
+  { category: 'milestone', name: 'Milestones', hint: 'Halfway, 80%, done', channels: ['push'] },
+  { category: 'family', name: 'Family activity', hint: 'Cheers and who finished today', channels: ['push'] },
+  { category: 'planning', name: 'Goal planning', hint: 'New month and early finishes', channels: ['push', 'email'] },
+  { category: 'recap', name: 'Weekly recap', hint: 'Sundays, 6 PM', channels: ['email'] },
+  { category: 'welcome_back', name: 'Welcome back', hint: 'After a few quiet days', channels: ['push', 'email'] },
 ];
+
+/** Each channel has its own grid column, so the buttons line up down the list even where a row has only one. */
+const CHANNEL_BUTTON: Record<Channel, { label: string; column: number }> = {
+  push: { label: 'Push', column: 2 },
+  email: { label: 'Email', column: 3 },
+};
 
 const TEST_RESULT: Record<DeliveryOutcome, { message: string; severity: 'success' | 'info' | 'error' }> = {
   sent: { message: 'Test notification sent', severity: 'success' },
@@ -59,12 +70,14 @@ function browserTimeZone(): string | null {
 }
 
 /** A small Push / Email on-off pill for one row of the grid. */
-function ChannelButton({ label, on, onClick }: { label: string; on: boolean; onClick: () => void }) {
+function ChannelButton({ channel, on, onClick }: { channel: Channel; on: boolean; onClick: () => void }) {
+  const { label, column } = CHANNEL_BUTTON[channel];
   return (
     <ButtonBase
       aria-pressed={on}
       onClick={onClick}
       sx={{
+        gridColumn: column,
         height: 32,
         px: 1.25,
         borderRadius: '10px',
@@ -165,7 +178,7 @@ export default function NotificationSettings({ open, onClose }: Props) {
     }
   };
 
-  const flip = (category: UserCategory, channel: 'push' | 'email') => {
+  const flip = (category: UserCategory, channel: Channel) => {
     if (!prefs) return;
     void save({ channels: { [category]: { [channel]: !prefs.channels[category][channel] } } });
   };
@@ -312,15 +325,16 @@ export default function NotificationSettings({ open, onClose }: Props) {
           <Typography component="h2" sx={{ ...SECTION_LABEL_SX, mx: 0.5 }}>What to send, and where</Typography>
           <Box component="ul" aria-label="What to send, and where" sx={{ ...CARD_SX, borderRadius: '18px', listStyle: 'none', m: 0, p: 0, '& > li + li': { borderTop: `1px solid ${COLORS.divider}` } }}>
             {ROWS.map((row) => {
-              const channel = prefs.channels[row.category];
+              const saved = prefs.channels[row.category];
               return (
-                <Box key={row.category} component="li" sx={{ display: 'flex', alignItems: 'center', gap: 1.25, px: 1.75, py: 1.5 }}>
-                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Box key={row.category} component="li" sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 56px 56px', alignItems: 'center', columnGap: 1.25, px: 1.75, py: 1.5 }}>
+                  <Box sx={{ gridColumn: 1 }}>
                     <Typography sx={{ fontSize: 15, fontWeight: 600 }}>{row.name}</Typography>
                     <Typography sx={SUB_LABEL_SX}>{row.hint}</Typography>
                   </Box>
-                  <ChannelButton label="Push" on={channel.push} onClick={() => flip(row.category, 'push')} />
-                  <ChannelButton label="Email" on={channel.email} onClick={() => flip(row.category, 'email')} />
+                  {row.channels.map((channel) => (
+                    <ChannelButton key={channel} channel={channel} on={saved[channel]} onClick={() => flip(row.category, channel)} />
+                  ))}
                 </Box>
               );
             })}

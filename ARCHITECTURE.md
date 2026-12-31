@@ -1274,18 +1274,18 @@ Two planner triggers (`triggers/lapseJourney.ts`, `triggers/planningJourney.ts`,
 
 ### Categories
 
-A member chooses Push and/or Email per category in My notifications. Their choices are stored as overrides in `users.notification_channels`, for example `{"recap": {"push": true}}`, on top of these defaults:
+Each category is sent on fixed channels ("Sent by"), and My notifications has a button for those only: Push, Email, or both. A member turns each one on or off. Their choices are stored as overrides in `users.notification_channels`, for example `{"recap": {"push": true}}`, on top of these defaults:
 
-| Category | Default | What goes in it (`NotificationKind`) | Counts toward the daily limit |
-|---|---|---|---|
-| `pace` | push | `pace_checkin` | yes |
-| `streak` | push | `streak_at_risk` | yes |
-| `milestone` | push | `milestone` (50%, 80%, done) | yes |
-| `family` | push | `like`, `nudge`, `family_finishes` | yes |
-| `planning` | push + email | `planning_joined`, `planning_month_end`, `planning_no_goals`, `planning_email`, `finished_early` | yes (push) |
-| `recap` | email | `weekly_recap` | no (email) |
-| `welcome_back` | push + email | `lapse_d3`, `lapse_d7`, `lapse_d14` | yes (push) |
-| `group` | push, can't be turned off | `join_request`, `goal_type_proposal`, `goal_type_decision`, `challenge_*`, `test` | no |
+| Category | Sent by | Default | What goes in it (`NotificationKind`) | Counts toward the daily limit |
+|---|---|---|---|---|
+| `pace` | push | push | `pace_checkin` | yes |
+| `streak` | push | push | `streak_at_risk` | yes |
+| `milestone` | push | push | `milestone` (50%, 80%, done) | yes |
+| `family` | push | push | `like`, `nudge`, `family_finishes` | yes |
+| `planning` | push and email | push + email | `planning_joined`, `planning_month_end`, `planning_no_goals`, `planning_email`, `finished_early` | yes (push) |
+| `recap` | email | email | `weekly_recap` | no (email) |
+| `welcome_back` | push and email | push + email | `lapse_d3`, `lapse_d7`, `lapse_d14` | yes (push) |
+| `group` | push | push, can't be turned off | `join_request`, `goal_type_proposal`, `goal_type_decision`, `challenge_*`, `test` | no |
 
 ### Dedupe keys
 
@@ -1323,7 +1323,7 @@ The service worker shows `title`, `body`, `tag` (a newer notification with the s
 
 | Piece | What it does |
 |---|---|
-| `NotificationSettings.tsx` | **My notifications**, a sheet on `GET/PATCH /api/notifications/preferences` (`api/notifications.ts`, `hooks/useNotifications.ts`). A **Reminders** switch (`push_reminders_enabled`); **Smart timing** with the learned hour (`usual_log_hour`), or a fixed-hour picker (`HourChoice`) when it is off; quiet hours; **Most per day** (1-3); the Push / Email grid for the seven member categories (`group` is not a row); an editable time zone; and **This phone** (the device subscription switch and **Send a test**, `POST /api/notifications/test`). Turning reminders off never unsubscribes the device. |
+| `NotificationSettings.tsx` | **My notifications**, a sheet on `GET/PATCH /api/notifications/preferences` (`api/notifications.ts`, `hooks/useNotifications.ts`). A **Reminders** switch (`push_reminders_enabled`); **Smart timing** with the learned hour (`usual_log_hour`), or a fixed-hour picker (`HourChoice`) when it is off; quiet hours; **Most per day** (1-3); a Push and/or Email button for each of the seven member categories, only for the channels it is sent on (`group` is not a row); an editable time zone; and **This phone** (the device subscription switch and **Send a test**, `POST /api/notifications/test`). Turning reminders off never unsubscribes the device. |
 | `notifications/NotificationOptIn.tsx` | "Want a check-in around this time?" Shown after a successful log (a `['progress','create']` mutation) on a device with no push subscription, unless dismissed before (`localStorage` `goals.notifOptInDismissed`, wrapped in try/catch). **Turn on check-ins** subscribes the device, then PATCHes `reminder_hour` (the current local hour, changeable) and `push_reminders_enabled: true`. On iPhone in Safari (not installed) it explains Add to Home Screen instead. |
 | `utils/pushDevice.ts` | Device helpers shared by both: `pushSupported`, `needsHomeScreen`, `hasDeviceSubscription`, `enableDevice`, `disableDevice`. |
 

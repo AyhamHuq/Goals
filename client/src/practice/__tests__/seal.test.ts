@@ -22,7 +22,10 @@ import type { Family } from '../family';
 import { dropPracticeLink, isPractice, setPractice } from '../practiceMode';
 import { setToday, watchNetwork, wholeFamily } from './helpers';
 
-/** With practice on, nothing may reach the network, by any way out of the app. */
+/**
+ * With practice on, nothing may reach the network, by any way out of the app. One thing is let
+ * through on purpose: the report of a screen that crashed.
+ */
 
 const { server, requests } = watchNetwork();
 const TODAY = '2026-12-15';
@@ -37,7 +40,7 @@ beforeEach(() => {
   setToday(TODAY);
   f = wholeFamily();
   me = f.people.me;
-  setPractice(practiceAdapterFor(f.store));
+  setPractice(practiceAdapterFor(f.store), 'basics');
   setAuthLostHandler(authLost);
   authLost.mockReset();
   requests.length = 0;
@@ -195,7 +198,7 @@ describe('what does not go through apiClient', () => {
 
   it('dismissals are not kept on the device', () => {
     writeDismissal('goals.newMonth.dismissed.real', '2026-12');
-    setPractice(practiceAdapterFor(f.store));
+    setPractice(practiceAdapterFor(f.store), 'basics');
     expect(readDismissal('goals.newMonth.dismissed.real')).toBeNull();
     writeDismissal('goals.newMonth.dismissed.practice-1', '2026-12');
     expect(readDismissal('goals.newMonth.dismissed.practice-1')).toBe('2026-12');
@@ -204,14 +207,16 @@ describe('what does not go through apiClient', () => {
     expect(readDismissal('goals.newMonth.dismissed.practice-1')).toBeNull();
   });
 
-  it('crashes are not reported', () => {
-    const beacon = vi.fn(() => true);
-    Object.defineProperty(navigator, 'sendBeacon', { value: beacon, configurable: true });
+  it('a crashed screen sends its report, past the practice adapter, and nothing else', async () => {
+    // Without a beacon it goes out by fetch, where it can be seen
+    Object.defineProperty(navigator, 'sendBeacon', { value: undefined, configurable: true });
+    reportError({ kind: 'error', message: 'boom' });
+    reportError({ kind: 'unhandledrejection', message: 'boom' });
+    reportError({ kind: 'api', message: 'boom', status: 500 });
     reportError({ kind: 'render', message: 'boom' });
-    expect(beacon).not.toHaveBeenCalled();
-    setPractice(null);
-    reportError({ kind: 'render', message: 'boom' });
-    expect(beacon).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(requests).toEqual(['POST /api/client-errors']));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(requests).toEqual(['POST /api/client-errors']);
   });
 });
 
@@ -227,7 +232,7 @@ describe('the edges', () => {
     setPractice(null);
     const real = apiClient.get('/goals', {
       adapter: async (config) => {
-        setPractice(practiceAdapterFor(f.store));
+        setPractice(practiceAdapterFor(f.store), 'basics');
         const { AxiosError } = await import('axios');
         throw new AxiosError('gone', '401', config, null, { status: 401, statusText: '', headers: {}, config, data: {} });
       },

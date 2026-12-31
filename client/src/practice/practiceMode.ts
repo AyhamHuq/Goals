@@ -9,6 +9,8 @@ import type { InternalAxiosRequestConfig, AxiosResponse } from 'axios';
 export type PracticeAdapter = (config: InternalAxiosRequestConfig) => Promise<AxiosResponse>;
 
 interface Practice {
+  /** The chapter being played, for crash reports (see utils/errorReporter.ts) */
+  chapter: string;
   /** Answers every API call from memory (see api/client.ts) */
   adapter: PracticeAdapter;
   /** What would be kept on the device: gone when practice ends */
@@ -18,14 +20,17 @@ interface Practice {
 let practice: Practice | null = null;
 
 export const isPractice = (): boolean => practice !== null;
+export const practiceChapter = (): string | null => practice?.chapter ?? null;
 export const practiceAdapter = (): PracticeAdapter | null => practice?.adapter ?? null;
 
 /** Where practice keeps what the app would keep in localStorage; null outside practice. */
 export const practiceMemory = (): Map<string, string> | null => practice?.memory ?? null;
 
 /** Turns practice on (each time with an empty memory) or off. Only PracticeProvider calls this. */
-export function setPractice(adapter: PracticeAdapter | null): void {
-  practice = adapter && { adapter, memory: new Map() };
+export function setPractice(adapter: PracticeAdapter, chapter: string): void;
+export function setPractice(off: null): void;
+export function setPractice(adapter: PracticeAdapter | null, chapter = ''): void {
+  practice = adapter && { chapter, adapter, memory: new Map() };
 }
 
 /** What every id in the practice family starts with. */

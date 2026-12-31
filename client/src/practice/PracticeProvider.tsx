@@ -109,7 +109,7 @@ export function PracticeProvider({ client, children }: { client: QueryClient; ch
             await client.cancelQueries();
           }
           pushPath(path);
-          setPractice(session.adapter);
+          setPractice(session.adapter, session.chapter);
           return { session, client: practice, visitor };
         });
       } finally {

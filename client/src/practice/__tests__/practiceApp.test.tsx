@@ -1,10 +1,11 @@
-import React from 'react';
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import React, { useEffect, useState } from 'react';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { QueryClient } from '@tanstack/react-query';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import NotificationSettings from '../../components/NotificationSettings';
 import { ME_QUERY_KEY } from '../../hooks/useMe';
+import { resetErrorReporter } from '../../utils/errorReporter';
 import { isPractice } from '../practiceMode';
 import type { PracticeEvent } from '../store';
 import * as app from './app';
@@ -16,6 +17,13 @@ import { setToday, watchNetwork } from './helpers';
 const { server, requests } = watchNetwork();
 const signOutCall = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/authClient', () => ({ authClient: { signOut: signOutCall } }));
+
+const readBlob = (blob: Blob) =>
+  new Promise<string>((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.readAsText(blob);
+  });
 
 let client: QueryClient;
 /** The real app on Today, then practice; clears what the real one asked for. */
@@ -183,6 +191,49 @@ it('signing out only leaves practice', async () => {
   expect(client.getQueryData(ME_QUERY_KEY)).toMatchObject({ member: { id: 'real-1' } });
   await act(() => inside.signOut());
   expect(signOutCall).toHaveBeenCalledTimes(1);
+});
+
+describe('when a screen crashes', () => {
+  const beacon = vi.fn<(url: string, body: Blob) => boolean>(() => true);
+  function Fragile() {
+    const [crashed, setCrashed] = useState(false);
+    useEffect(() => {
+      const crash = () => setCrashed(true);
+      window.addEventListener('test-crash', crash);
+      return () => window.removeEventListener('test-crash', crash);
+    }, []);
+    if (crashed) throw new Error('the card fell over');
+    return null;
+  }
+  beforeEach(() => {
+    beacon.mockClear();
+    resetErrorReporter();
+    Object.defineProperty(navigator, 'sendBeacon', { value: beacon, configurable: true });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => vi.mocked(console.error).mockRestore());
+
+  it('in practice, says so with a way back to the real account, and reports it', async () => {
+    await enterPractice('basics', undefined, <Fragile />);
+    act(() => void window.dispatchEvent(new Event('test-crash')));
+    expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
+    expect(screen.getByText(/only the practice family/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reload page' })).not.toBeInTheDocument();
+    // Not only that button: the bar is outside what crashed
+    expect(screen.getByRole('button', { name: 'Leave' })).toBeInTheDocument();
+    expect(beacon).toHaveBeenCalledTimes(1);
+    expect(beacon.mock.calls[0][0]).toBe('/api/client-errors');
+    expect(JSON.parse(await readBlob(beacon.mock.calls[0][1]))).toMatchObject({
+      kind: 'render', message: 'the card fell over', path: '/dashboard', practice: 'basics',
+    });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Back to my account' }));
+    await waitFor(() => expect(inside.practice.on).toBe(false));
+    expect(window.location.pathname + window.location.search).toBe('/dashboard');
+    expect(screen.queryByText('Something went wrong')).not.toBeInTheDocument();
+    expect(await screen.findByText('No goals for December yet')).toBeInTheDocument();
+    expect(requests).not.toContain('POST /api/client-errors');
+  });
 });
 
 it('does not offer a check-in after a practice log', async () => {

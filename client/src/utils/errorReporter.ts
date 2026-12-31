@@ -8,8 +8,12 @@
  *
  * It must never make things worse: reportError never throws, sends each distinct error once per
  * page load, stops after MAX_REPORTS_PER_PAGE, and does not report its own failures.
+ *
+ * In the practice family (the tour) only a crashed screen is reported, marked with the chapter:
+ * it is the app's own screen that broke, on made-up data. It is the one thing that leaves
+ * practice, and goes out from here directly, not through apiClient, which answers from memory.
  */
-import { isPractice } from '../practice/practiceMode';
+import { practiceChapter } from '../practice/practiceMode';
 
 export type ClientErrorKind = 'render' | 'error' | 'unhandledrejection' | 'api';
 
@@ -28,6 +32,8 @@ export interface ReportInput {
 
 export const REPORT_ENDPOINT = '/api/client-errors';
 export const MAX_REPORTS_PER_PAGE = 20;
+/** Practice has its own, so a chapter that keeps crashing cannot use up the real account's. */
+export const MAX_PRACTICE_REPORTS_PER_PAGE = 5;
 
 const MAX_MESSAGE = 1000;
 const MAX_STACK = 8000;
@@ -35,13 +41,13 @@ const MAX_COMPONENT_STACK = 4000;
 const MAX_PATH = 500;
 const MAX_APP_VERSION = 64;
 
-const seen = new Set<string>();
-let sent = 0;
+/** The distinct errors sent since the page loaded, on the real account and in practice. */
+const sent = { real: new Set<string>(), practice: new Set<string>() };
 
 /** Forget what was reported. For tests. */
 export function resetErrorReporter(): void {
-  seen.clear();
-  sent = 0;
+  sent.real.clear();
+  sent.practice.clear();
 }
 
 /**
@@ -124,15 +130,16 @@ function send(json: string): void {
 
 export function reportError(input: ReportInput): void {
   try {
-    // Nothing leaves the practice family, and it must not use up the page's reports
-    if (isPractice()) return;
-    if (sent >= MAX_REPORTS_PER_PAGE) return;
+    const practice = practiceChapter();
+    if (practice !== null && input.kind !== 'render') return;
+    const seen = practice === null ? sent.real : sent.practice;
+    if (seen.size >= (practice === null ? MAX_REPORTS_PER_PAGE : MAX_PRACTICE_REPORTS_PER_PAGE)) return;
     const path = pathOnly(input.path ?? window.location.pathname);
     const key = `${input.kind}\n${input.message}\n${path}`;
     if (seen.has(key)) return;
     seen.add(key);
-    sent += 1;
-    send(JSON.stringify(buildPayload(input, path)));
+    const payload = buildPayload(input, path);
+    send(JSON.stringify(practice === null ? payload : { ...payload, practice }));
   } catch {
     // Never throw from an error handler.
   }

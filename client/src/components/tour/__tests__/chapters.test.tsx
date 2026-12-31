@@ -67,6 +67,8 @@ it('has chapters, each with its own place, id and name', () => {
   for (const key of ['order', 'id', 'name'] as const) {
     expect(new Set(chapters.map((c) => c[key])).size).toBe(chapters.length);
   }
+  // What the server takes as `practice` in a crash report (server/src/routes/clientErrors.ts)
+  for (const { id } of chapters) expect(id).toMatch(/^[a-z0-9-]{1,40}$/);
 });
 
 describe.each([['phone', false], ['computer', true]])('on a %s', (_, desktop) => {

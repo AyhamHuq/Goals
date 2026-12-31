@@ -193,11 +193,12 @@ export class PracticeStore {
     return type;
   }
 
-  proposeUnit(by: string, typeId: string, input: { name: string; to_base: number }): UnitRow {
+  proposeUnit(by: string, typeId: string, input: { name: string; to_base?: number }): UnitRow {
     const type = has(this.data.types.find((t) => t.id === typeId && t.status === 'approved'), 'Goal type not found');
     if (type.units.some((u) => u.status !== 'rejected' && sameName(u.name, input.name.trim()))) {
-      throw new Refusal(409, 'This goal type already has a unit with that name');
+      throw new Refusal(409, 'That unit already exists on this goal type');
     }
+    if (!input.to_base) throw new Refusal(400, 'to_base is required: how many main units one of these is');
     const unit: UnitRow = {
       id: this.newId(),
       name: input.name.trim(),

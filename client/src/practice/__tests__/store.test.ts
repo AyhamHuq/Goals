@@ -161,7 +161,8 @@ describe('proposals', () => {
   it('cannot reuse a name', () => {
     const again = { name: 'reading', icon: 'book', goal_type: 'accumulation' as const, units: [{ name: 'pages' }] };
     expect(refusal(() => f.store.proposeType(f.me, again))).toBe('409 A goal type with that name already exists');
-    expect(refusal(() => f.store.proposeUnit(f.me, reading, { name: 'Pages', to_base: 2 }))).toMatch(/^409/);
+    expect(refusal(() => f.store.proposeUnit(f.me, reading, { name: 'Pages', to_base: 2 }))).toBe('409 That unit already exists on this goal type');
+    expect(refusal(() => f.store.proposeUnit(f.me, reading, { name: 'verses' }))).toMatch(/^400.*to_base is required/);
   });
 });
 

@@ -2,7 +2,7 @@ import { addDays, format, parseISO } from 'date-fns';
 import { GoalWithProgress } from '../types';
 import { COLORS } from '../theme/tokens';
 import { convertibleUnits, convertUnit } from '../constants/unitConversions';
-import { fmtPlanned, fmtValue, getMonthlyDisplay, MonthlyDisplay } from './frequency';
+import { fmtPlanned, fmtValue, getMonthlyDisplay, MonthlyDisplay, ownFigures } from './frequency';
 import { changeUnitOf } from './readingChanges';
 import { dayOfGoal, goalLength, isRestDay, nextWorkDay, phaseOn, plannedOn, planTotal, progressOf, workDaysBetween } from './goalPlan';
 import type { PhaseInfo } from './goalPlan';
@@ -29,22 +29,12 @@ export const PACE_LABEL: Record<PaceStatus, string> = {
 };
 
 /**
- * The figures a goal is shown with: the monthly view from getMonthlyDisplay, but kept in the
- * goal's own unit when its category can convert units (300 pages, not 15 juz). Goals without
- * a conversion keep the readable scaling (900 minutes shown as 15 hours).
+ * The figures a goal is shown with: in its own unit, to the number, when its category can convert
+ * that to another (the member can switch). Goals without a conversion get the readable scaling
+ * (900 minutes shown as 15 hours).
  */
 export function goalFigures(goal: GoalWithProgress): MonthlyDisplay {
-  const m = getMonthlyDisplay(goal);
-  const units = goal.category?.units;
-  if (m.unit === goal.unit || !convertibleUnits(goal.unit, units).some((u) => u.toLowerCase() === m.unit.toLowerCase())) return m;
-  const back = (v: number) => convertUnit(v, m.unit, goal.unit, units);
-  return {
-    ...m,
-    target: Math.round(back(m.target) * 100) / 100,
-    current: back(m.current),
-    expected: m.expected !== null ? back(m.expected) : null,
-    unit: goal.unit,
-  };
+  return convertibleUnits(goal.unit, goal.category?.units).length > 1 ? ownFigures(goal) : getMonthlyDisplay(goal);
 }
 
 /** An amount of the goal (in its own unit) as goalFigures would show it. */

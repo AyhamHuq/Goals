@@ -1,5 +1,4 @@
-import { CategoryUnit, GoalWithProgress } from '../types';
-import { convertibleUnits, convertUnit } from '../constants/unitConversions';
+import { GoalWithProgress } from '../types';
 import { isMonthGoal, planTotal } from './goalPlan';
 import { formatShortDate } from './dates';
 import { amountText } from './units';
@@ -57,33 +56,6 @@ function scaleMinutesToHours(
   return { value, unit };
 }
 
-/**
- * Auto-scale a value to a more readable unit using the category's units.
- * Picks the largest unit the value converts to as >= 1.
- * Falls back to scaleMinutesToHours when the unit has nothing to convert to.
- */
-function scaleForDisplay(
-  value: number,
-  unit: string,
-  units: readonly CategoryUnit[] | undefined,
-): { value: number; unit: string } {
-  const candidates = convertibleUnits(unit, units);
-  if (candidates.length < 2) return scaleMinutesToHours(value, unit);
-
-  // Smallest unit first (a unit's rate is how many main units it is), so the last match is the largest
-  const rate = (name: string) => units!.find((u) => u.name === name)!.to_base as number;
-  const bySize = [...candidates].sort((a, b) => rate(a) - rate(b));
-
-  let best = { value, unit };
-  for (const candidate of bySize) {
-    const candidateValue = convertUnit(value, unit, candidate, units);
-    if (candidateValue >= 1) {
-      best = { value: Math.round(candidateValue * 10) / 10, unit: candidate };
-    }
-  }
-  return best;
-}
-
 /** Format a display number: integer when whole, 1 decimal otherwise. */
 export function fmtValue(n: number): string {
   if (n === Math.floor(n)) return String(n);
@@ -96,7 +68,7 @@ export function fmtPlanned(n: number): string {
 }
 
 export interface MonthlyDisplay {
-  /** The whole target (a month's for a one-month goal), possibly scaled (e.g. minutes → hours). */
+  /** The whole target (a month's for a one-month goal), possibly scaled (minutes → hours). */
   target: number;
   /** Current value in the same (possibly scaled) unit. */
   current: number;
@@ -108,38 +80,38 @@ export interface MonthlyDisplay {
   isApprox: boolean;
 }
 
+/** Weeks over custom dates are fractions: "~324 miles", not "~323.6". */
+const wholeFrom10 = (n: number) => (n >= 10 ? Math.round(n) : Math.round(n * 100) / 100);
+
 /**
- * Returns values normalised for a "single point of comparison":
- * - daily/weekly goals scale to a monthly total (to the whole total over their own dates when the
- *   goal is not exactly one month)
- * - minutes scale to hours when the monthly total ≥ 60
- * - measurement goals pass through unchanged
+ * The figures of a goal in its own unit, for a "single point of comparison": daily/weekly goals as
+ * a monthly total, or as the whole total over their own dates when the goal is not exactly one
+ * month. Measurement goals pass through unchanged.
  */
-export function getMonthlyDisplay(goal: GoalWithProgress): MonthlyDisplay {
-  if (goal.goal_type === 'measurement') {
-    return {
-      target: goal.target_value,
-      current: goal.current_value,
-      expected: goal.expected_value,
-      unit: goal.unit,
-      isApprox: false,
-    };
-  }
+export function ownFigures(goal: GoalWithProgress): MonthlyDisplay {
+  const { current_value: current, expected_value: expected, unit } = goal;
+  if (goal.goal_type === 'measurement') return { target: goal.target_value, current, expected, unit, isApprox: false };
 
   const oneMonth = isMonthGoal(goal);
-  const raw = oneMonth ? getMonthlyTotal(goal.frequency_type, goal.target_value) : planTotal(goal);
-  const { value, unit } = scaleForDisplay(raw, goal.unit, goal.category?.units);
+  const total = oneMonth ? getMonthlyTotal(goal.frequency_type, goal.target_value) : planTotal(goal);
   const isApprox = goal.frequency_type !== 'total';
+  return { target: isApprox && !oneMonth ? wholeFrom10(total) : Math.round(total * 100) / 100, current, expected, unit, isApprox };
+}
 
-  // If unit changed (minutes → hours), scale current and expected by the same factor
-  const scale = value / raw;
+/** ownFigures, with minutes as hours when the total is an hour or more. Any other unit stays as it is. */
+export function getMonthlyDisplay(goal: GoalWithProgress): MonthlyDisplay {
+  const own = ownFigures(goal);
+  if (goal.goal_type === 'measurement') return own;
+  const { value, unit } = scaleMinutesToHours(own.target, own.unit);
+  if (unit === own.unit) return own;
+  // Current and expected by the same factor
+  const scale = value / own.target;
   return {
-    // Weeks over custom dates are fractions: "~324 miles", not "~323.6"
-    target: !oneMonth && isApprox && value >= 10 ? Math.round(value) : value,
-    current: goal.current_value * scale,
-    expected: goal.expected_value !== null ? goal.expected_value * scale : null,
+    ...own,
+    target: own.isApprox && !isMonthGoal(goal) ? wholeFrom10(value) : value,
+    current: own.current * scale,
+    expected: own.expected !== null ? own.expected * scale : null,
     unit,
-    isApprox,
   };
 }
 

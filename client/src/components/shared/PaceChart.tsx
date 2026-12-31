@@ -19,6 +19,8 @@ interface PaceChartProps {
   /** The plan's value at the end of each day; a straight line from start to target without it */
   plan?: number[];
   planLabel: string;
+  /** Whose line it is, under the chart */
+  lineLabel: string;
   /** Days before each month line (longer goals) */
   monthLines?: number[];
   /** Turning points of a goal that changes direction: marked, labelled, and the scale shown */
@@ -47,7 +49,7 @@ function thin<T>(items: T[], max = MAX_POINTS): T[] {
  * scale runs from the start towards the target (and whatever the plan passes on the way), so it
  * works for goals that count up and goals that count down alike.
  */
-export default function PaceChart({ points, days, start, target, plan, planLabel, monthLines = [], turns = [], color, projection, aim, ariaLabel, labels }: PaceChartProps) {
+export default function PaceChart({ points, days, start, target, plan, planLabel, lineLabel, monthLines = [], turns = [], color, projection, aim, ariaLabel, labels }: PaceChartProps) {
   const rising = target >= start;
   const daily = plan?.map((value, i) => ({ day: i + 1, value }));
   // Thinning must not cut a corner off: the turning points stay in the line
@@ -66,7 +68,7 @@ export default function PaceChart({ points, days, start, target, plan, planLabel
 
   const last = points[points.length - 1] ?? { day: 0, value: start };
   const todayX = x(last.day);
-  // Before the goal starts there is nothing of yours to draw
+  // Before the goal starts there is no line to draw
   const started = last.day > 0;
 
   let projectionEnd: { x: number; y: number } | null = null;
@@ -138,10 +140,10 @@ export default function PaceChart({ points, days, start, target, plan, planLabel
         )}
         <Box component="span" sx={{ position: 'absolute', right: 0 }}>{labels.end}</Box>
       </Box>
-      <Box sx={{ display: 'flex', gap: 2, mt: 1, fontSize: 12, color: COLORS.muted }}>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 2, mt: 1, fontSize: 12, color: COLORS.muted }}>
         <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
           <Box component="span" sx={{ width: 14, height: 3, borderRadius: 2, bgcolor: color }} />
-          You
+          {lineLabel}
         </Box>
         <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
           <Box component="span" sx={{ width: 14, borderTop: `2px dashed ${COLORS.faint}` }} />

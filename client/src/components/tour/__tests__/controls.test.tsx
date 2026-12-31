@@ -1,8 +1,9 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from 'vitest';
-import { fireEvent, waitFor } from '@testing-library/react';
+import { act, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { it } from '../../../practice/__tests__/app';
+import { inside, it, TODAY } from '../../../practice/__tests__/app';
 import { watchNetwork } from '../../../practice/__tests__/helpers';
+import basics from '../chapters/basics';
 import newGoal from '../chapters/new-goal';
 import schedules from '../chapters/schedules';
 import type { Chapter } from '../types';
@@ -96,4 +97,29 @@ it('what the step points at next is brought into view, once', async () => {
   await wait(200);
   expect(scrolled).toEqual(['weekdays']);
   Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+});
+
+it('a slow phone gets longer to close a form by itself', async () => {
+  await startAt(basics, 'Pick an amount, or type your own');
+  const escapes = vi.fn();
+  document.addEventListener('keydown', escapes, true);
+  let frames = 0;
+  // Every frame takes half a second
+  vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) =>
+    window.setTimeout(() => {
+      const from = performance.now();
+      while (performance.now() - from < 500);
+      frames += 1;
+      frame(performance.now());
+    }));
+  // Saved, and the sheet is still there
+  const { store } = inside.practice;
+  await act(() => inside.log({ goal_id: store!.data.goals[0].id, value: 12, logged_for: TODAY }));
+  await waitFor(() => expect(title()).toBe('Close out your day'));
+  frames = 0;
+  await waitFor(() => expect(frames).toBeGreaterThan(3));
+  expect(escapes).not.toHaveBeenCalled();
+  // but not for ever
+  await waitFor(() => expect(escapes).toHaveBeenCalled());
+  document.removeEventListener('keydown', escapes, true);
 });

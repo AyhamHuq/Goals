@@ -18,6 +18,8 @@ import type { Chapter, Done, TourStep } from './types';
 /** How long a sheet that is closing by itself gets before the tour closes it, in ms */
 const SHEET_GRACE = 400;
 const SHEET_TRIES = 4;
+/** A frame counts for no more than this: on a slow phone a form that is saving can take longer than the grace */
+const LONG_FRAME = 50;
 /** After this a target counts as not there: the step goes on without a light */
 const GIVE_UP = 2500;
 /** How long something may be gone (while the app refreshes, say) before the step starts over */
@@ -189,6 +191,8 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
     let stopped = false;
     let settled = false;
     let tries = 0;
+    let sheetOpenFor = 0;
+    let lastLook = began;
     let armed = false;
     let everNeeded = false;
     let everLit = false;
@@ -225,8 +229,10 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
       }
       const target = findTarget(step?.target, family);
       const modal = topModal();
+      sheetOpenFor += Math.min(now - lastLook, LONG_FRAME);
+      lastLook = now;
       if (modal && !step?.needs && !(target && modal.contains(target)) && tries < SHEET_TRIES) {
-        if (waited >= at.grace + tries * SHEET_GRACE) {
+        if (sheetOpenFor >= at.grace + tries * SHEET_GRACE) {
           tries += 1;
           closeTopModal();
         }

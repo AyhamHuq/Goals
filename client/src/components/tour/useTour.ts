@@ -187,6 +187,7 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
     let lastVars = '';
     let lastTaken = '';
     const lookOf = makeLookOf();
+    let sheetHeight = 0;
     open.current = null;
     setReach(null);
 
@@ -266,6 +267,14 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
       setReach(open.current);
       setLight(!step?.target ? 'none' : area ? 'lit' : 'lost');
 
+      // As a step lands its sheet is still opening, and making room for the card. The target is kept
+      // in view until that is over; after that the member scrolls as they like.
+      const sheet = area ? modal?.querySelector<HTMLElement>('.MuiPaper-root') : null;
+      if (sheet && sheet.clientHeight !== sheetHeight) {
+        sheetHeight = sheet.clientHeight;
+        if (area !== sheet) [area, findTarget(step?.ring, family)].forEach((el) => el?.scrollIntoView?.({ block: 'nearest' }));
+      }
+
       const view = viewBox(host);
       const lit = area && clip(boxOf(area), modal || lookOf(area).fixed ? view : pageBox(view, area));
       const ring = opened ? null : findTarget(step?.ring, family);
@@ -279,7 +288,8 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
         radius: plain ? '16px' : area ? lookOf(area).radius : '',
         ring: around,
         ringRadius: around && ring ? lookOf(ring).radius : '',
-        card: placeCard(lit, size, view),
+        // On a phone it has its place over the sheet, whichever part of that is lit
+        card: placeCard(sheet?.matches('.MuiDrawer-paperAnchorBottom') ? clip(boxOf(sheet), view) : lit, size, view),
         compact,
         keyboard: view.keyboard > 0,
       };

@@ -131,6 +131,25 @@ describe('getMonthlyLabel', () => {
     expect(getMonthlyLabel(makeGoal({ ...dates, frequency_type: 'daily', target_value: 10, unit: 'pages' }))).toBe('10 pages a day until Mar 9');
     expect(getMonthlyLabel(makeGoal({ ...dates, frequency_type: 'weekly', target_value: 90, unit: 'minutes' }))).toBe('90 minutes a week until Mar 9');
   });
+
+  describe('with units that convert to each other', () => {
+    const unit = (name: string, to_base: number, is_main = false) => ({ id: `u-${name}`, name, to_base, is_main, sort_order: 0 });
+    const READING = { id: 'c1', name: 'Reading', units: [unit('pages', 1, true), unit('chapters', 15), unit('audiobook hours', 30)] };
+    const FITNESS = { id: 'c2', name: 'Fitness', units: [unit('minutes', 1, true), unit('hours', 60)] };
+
+    it('names the goal in the unit it was made in, not in the biggest one', () => {
+      expect(getMonthlyLabel(makeGoal({ category: READING, target_value: 300, unit: 'pages' }))).toBe('300 pages/month');
+      expect(getMonthlyLabel(makeGoal({ category: READING, target_value: 10, unit: 'pages', frequency_type: 'daily' }))).toBe('~300 pages/month');
+      expect(getMonthlyLabel(makeGoal({ category: READING, target_value: 20, unit: 'chapters' }))).toBe('20 chapters/month');
+      const dates = { start_date: '2027-02-08', end_date: '2027-05-09' };
+      expect(getMonthlyLabel(makeGoal({ ...dates, category: READING, target_value: 900, unit: 'pages' }))).toBe('900 pages by May 9');
+    });
+
+    it('still reads many minutes as hours', () => {
+      expect(getMonthlyLabel(makeGoal({ category: FITNESS, target_value: 600, unit: 'minutes' }))).toBe('10 hours/month');
+      expect(getMonthlyLabel(makeGoal({ category: FITNESS, target_value: 45, unit: 'minutes' }))).toBe('45 minutes/month');
+    });
+  });
 });
 
 // ── getMonthlyDisplay ───────────────────────────────────────────────────────
@@ -166,6 +185,12 @@ describe('getMonthlyDisplay', () => {
     expect(display.target).toBe(15); // 900 / 60 = 15 hours
     expect(display.current).toBe(7.5); // 450 * (15/900) = 7.5 hours
     expect(display.isApprox).toBe(true);
+  });
+
+  it('shows whole hours for an amount a week over own dates', () => {
+    // 300 minutes a week for 30 days: 1285.7 minutes, 21.4 hours
+    const goal = makeGoal({ start_date: '2027-02-08', end_date: '2027-03-09', frequency_type: 'weekly', target_value: 300, unit: 'minutes' });
+    expect(getMonthlyDisplay(goal)).toMatchObject({ unit: 'hours', target: 21, isApprox: true });
   });
 
   it('does not scale minutes when monthly total < 60', () => {
@@ -215,7 +240,7 @@ describe('getMonthlyDisplay', () => {
       units: [unit('minutes', 1, true, 0), unit('hours', 60, false, 1), unit('steps', null, false, 2)],
     };
 
-    it('scales to the biggest unit the monthly total reaches (minutes to hours)', () => {
+    it('scales minutes to hours', () => {
       const goal = makeGoal({
         category: FITNESS, frequency_type: 'daily', target_value: 30, unit: 'minutes', current_value: 450, expected_value: 300,
       });
@@ -229,9 +254,9 @@ describe('getMonthlyDisplay', () => {
       expect(getMonthlyDisplay(goal)).toMatchObject({ unit: 'minutes', target: 30 });
     });
 
-    it('scales down to a smaller unit when the target is below one of the goal unit', () => {
+    it('keeps a target below one in its own unit', () => {
       const goal = makeGoal({ category: FITNESS, target_value: 0.5, unit: 'hours', current_value: 0.25 });
-      expect(getMonthlyDisplay(goal)).toMatchObject({ unit: 'minutes', target: 30, current: 15 });
+      expect(getMonthlyDisplay(goal)).toMatchObject({ unit: 'hours', target: 0.5, current: 0.25 });
     });
 
     it('does not scale a unit that has no rate', () => {

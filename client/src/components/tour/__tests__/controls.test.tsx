@@ -66,3 +66,21 @@ it('a field is used by typing in it, not by tapping it', async () => {
   await stepShown('Is it realistic?');
   expect(field).toHaveValue('600');
 });
+
+/** The outer edge of the light: the first thing painted under the card. */
+const litBox = () => {
+  const { left, top, width, height } = document.querySelector<HTMLElement>('#practice-host > [aria-hidden="true"]')!.style;
+  return { left, top, width, height };
+};
+const boxed = (el: Element, left: number, top: number, width: number, height: number) => {
+  el.getBoundingClientRect = () => new DOMRect(left, top, width, height);
+};
+
+it('the light stops where the form stops scrolling, short of its buttons', async () => {
+  await startAt(newGoal, 'How much?');
+  boxed(on('goal-form'), 0, 0, 360, 760);
+  boxed(on('goal-amount'), 0, 100, 360, 440);
+  boxed(on('goal-how-much'), 20, 300, 320, 400);
+  // To 540, where the button's place begins, and a pixel of air
+  await waitFor(() => expect(litBox()).toEqual({ left: '19px', top: '299px', width: '322px', height: '242px' }));
+});

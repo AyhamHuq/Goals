@@ -61,6 +61,8 @@ interface Look {
   /** Pinned to the screen, so that scrolling the page does not move it */
   fixed: boolean;
   radius: string;
+  /** What it scrolls in, such as the middle of a dialog; null for the page itself */
+  scroller: HTMLElement | null;
 }
 
 /**
@@ -78,8 +80,13 @@ function makeLookOf(): (el: HTMLElement) => Look {
     let look = seen.get(el);
     if (!look) {
       let fixed = false;
-      for (let at: HTMLElement | null = el; at && !fixed; at = at.parentElement) fixed = getComputedStyle(at).position === 'fixed';
-      look = { fixed, radius: getComputedStyle(el).borderRadius };
+      let scroller: HTMLElement | null = null;
+      for (let at: HTMLElement | null = el; at && at !== document.body && !fixed; at = at.parentElement) {
+        const { position, overflowY } = getComputedStyle(at);
+        fixed = position === 'fixed';
+        if (!scroller && at !== el && /auto|scroll/.test(overflowY)) scroller = at;
+      }
+      look = { fixed, radius: getComputedStyle(el).borderRadius, scroller };
       seen.set(el, look);
     }
     return look;
@@ -279,8 +286,9 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
 
       const view = viewBox(host);
       const seen = area && clip(boxOf(area), modal || lookOf(area).fixed ? view : pageBox(view, area));
-      // Not what is scrolled out of its sheet
-      const lit = seen && sheet ? clip(seen, boxOf(sheet)) : seen;
+      // Not what is scrolled out of its sheet, or under the buttons of a dialog
+      const scroller = area && lookOf(area).scroller;
+      const lit = seen && scroller ? clip(seen, boxOf(scroller)) : seen;
       const ring = opened ? null : findTarget(step?.ring, family);
       const around = ring && lit && whole(boxOf(ring), lit);
       const plain = !!area && !around && lookOf(area).radius === '0px';

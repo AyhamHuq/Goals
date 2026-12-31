@@ -36,7 +36,7 @@ const logging: Chapter = {
     },
     {
       title: 'Add a note and save',
-      text: 'A note is optional. It stays with the entry, and your family can read it. Then tap the Log button.',
+      text: 'A note is optional, and your family can read it. Tap the Log button to save.',
       needs: 'log-sheet',
       target: 'log-sheet',
       ring: 'log-save',
@@ -61,7 +61,7 @@ const logging: Chapter = {
     },
     {
       title: 'Look ahead',
-      text: 'Tap a day to come. Each goal shows what the plan asks for that day.',
+      text: 'Tap a later day. Each goal shows what the plan asks for that day.',
       target: 'week',
       do: { shows: 'day-ahead' },
       // On a Saturday tomorrow is in the week after
@@ -77,7 +77,7 @@ const logging: Chapter = {
     },
     {
       title: 'Come back to today',
-      text: 'Back to today takes you to the current day from anywhere.',
+      text: 'Tap Back to today. It works from any day.',
       target: ['back-to-today', 'day'],
       do: { hides: 'back-to-today' },
       skipDoesIt: true,

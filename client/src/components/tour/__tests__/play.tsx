@@ -51,6 +51,9 @@ async function ended(chapter: Chapter) {
   expect(button('All chapters', card())).toBeInTheDocument();
 }
 
+/** How many steps one test goes back from */
+const BACK_FROM = 5;
+
 /**
  * Plays every chapter there is on one kind of screen: doing each step, skipping each step (on a
  * phone), and going back from each step. A step whose data-tour is no longer on the screen fails it.
@@ -84,12 +87,15 @@ export function playChapters({ on, part, of }: { on: 'phone' | 'computer'; part:
       expect(requests).toEqual([]);
     });
 
-    it('back from every step lands on one that works', async () => {
+    // A few steps to a test: Back can lead to the start of the chapter, and then it is a long way here again
+    const firsts = chapter.steps.map((_, i) => i).filter((i) => i % BACK_FROM === 1);
+    it.each(firsts)('back from step %i, counted from 0, and those after it lands on one that works', async (first) => {
       await startChapter(chapter, requests);
       const titles = chapter.steps.map((s) => s.title);
       for (const [i, step] of chapter.steps.entries()) {
         await stepShown(step.title);
-        if (i > 0) {
+        if (i === first + BACK_FROM) break;
+        if (i >= first) {
           await press('Back');
           await waitFor(() => expect(titles.indexOf(title()!)).toBeLessThan(i));
           // and on from there, by the button, to where we were
@@ -103,9 +109,9 @@ export function playChapters({ on, part, of }: { on: 'phone' | 'computer'; part:
           }
           await stepShown(step.title);
         }
-        await forward(step, 'do');
+        await forward(step, i < first ? 'skip' : 'do');
       }
-      await ended(chapter);
+      if (first + BACK_FROM >= titles.length) await ended(chapter);
       expect(requests).toEqual([]);
     });
   });

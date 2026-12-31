@@ -1,13 +1,20 @@
 import { expect, vi } from 'vitest';
-import { act, cleanup, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { act, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import type { SetupServer } from 'msw/node';
 import { isPractice } from '../../../practice/practiceMode';
 import { bodyEnded, enterPractice, inside, renderSignedIn, serveRealAccount, setDesktop, TODAY } from '../../../practice/__tests__/app';
 import { setToday } from '../../../practice/__tests__/helpers';
 import type { Chapter } from '../types';
 
+/**
+ * jsdom has no frames to paint but offers 60 a second, and the tour looks at the page on each. That is
+ * nothing to a browser and a third of a test's work in jsdom, so here it looks less often.
+ */
+const FRAME = 40;
+
 export function startTest(server: SetupServer) {
+  vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => window.setTimeout(() => frame(performance.now()), FRAME));
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => window.clearTimeout(id));
   setToday(TODAY);
   setDesktop(false);
   window.history.replaceState(null, '', '/tour');
@@ -22,6 +29,7 @@ export async function endTest(server: SetupServer) {
   server.resetHandlers();
   localStorage.clear();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 }
 
 /*
@@ -56,7 +64,10 @@ export function button(name: string | RegExp, area?: ParentNode): HTMLElement {
 /** The step on the card, and whether it found what it points at */
 export const title = () => card().querySelector('h2')!.textContent;
 export const light = () => card().dataset.light;
-export const press = (name: string | RegExp) => userEvent.click(button(name, card()));
+/** A button on the card. Only the click, which is quicker than a whole mouse moving there and pressing. */
+export async function press(name: string | RegExp) {
+  fireEvent.click(button(name, card()));
+}
 
 /** Waits for a step to be on the card and settled. */
 export async function stepShown(name: string) {

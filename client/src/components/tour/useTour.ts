@@ -320,7 +320,7 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
         ring: around,
         ringRadius: around && ring ? lookOf(ring).radius : '',
         // On a phone it has its place over the sheet, whichever part of that is lit
-        card: placeCard(sheet?.matches('.MuiDrawer-paperAnchorBottom') ? clip(boxOf(sheet), view) : lit, size, view),
+        card: placeCard(sheet?.matches('.MuiDrawer-paperAnchorBottom') ? clip(boxOf(sheet), view) : lit, size, view, ring && boxOf(ring)),
         compact,
         keyboard: view.keyboard > 0,
       };

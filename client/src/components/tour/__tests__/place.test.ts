@@ -67,6 +67,16 @@ describe('where the card goes', () => {
     }
   });
 
+  it('off the control to use, when it has to lie over what is around that', () => {
+    const plan = { left: 20, top: 200, right: 340, bottom: 660 };
+    const slider = (top: number) => ({ left: 20, top, right: 340, bottom: top + 60 });
+    expect(placeCard(plan, card, phone).top).toBe(740 - 180 - 8);
+    expect(placeCard(plan, card, phone, slider(560)).top).toBe(52);
+    // Also once it is scrolled out under the edge, so that the card does not jump about
+    expect(placeCard(plan, card, phone, slider(735)).top).toBe(52);
+    expect(placeCard(plan, card, phone, slider(210)).top).toBe(740 - 180 - 8);
+  });
+
   it('in the middle without a target', () => {
     const at = placeCard(null, card, phone);
     expect(at.left).toBe(20);

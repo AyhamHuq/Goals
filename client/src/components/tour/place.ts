@@ -32,10 +32,11 @@ const between = (n: number, low: number, high: number) => Math.max(low, Math.min
 /**
  * Where the card goes: under what it points at, else over it, else beside it. When none fits it lies
  * over the end of the target that matters least: a sheet's button is at its bottom, so there it is
- * the top; on a page it is the bottom. On a wide screen it also moves to the side where it covers
- * less, away from the buttons of a dialog. In the middle without a target.
+ * the top; on a page it is the bottom, unless `ring`, what the member is to use, is there. On a wide
+ * screen it also moves to the side where it covers less, away from the buttons of a dialog. In the
+ * middle without a target.
  */
-export function placeCard(target: Box | null, card: { width: number; height: number }, view: Box): { left: number; top: number } {
+export function placeCard(target: Box | null, card: { width: number; height: number }, view: Box, ring: Box | null = null): { left: number; top: number } {
   const maxLeft = view.right - card.width - EDGE;
   const maxTop = view.bottom - card.height - EDGE;
   const middle = Math.round((view.left + view.right - card.width) / 2);
@@ -50,7 +51,8 @@ export function placeCard(target: Box | null, card: { width: number; height: num
   if (target.right + GAP <= maxLeft) return { left: Math.round(target.right + GAP), top: beside };
   if (target.left - GAP - card.width >= view.left + EDGE) return { left: Math.round(target.left - GAP - card.width), top: beside };
   const atBottom = target.bottom >= view.bottom - 1 && target.top <= view.top + GAP + EDGE;
-  if (!wide) return { left, top: atBottom ? view.top + EDGE : maxTop };
+  const onRing = !!ring && ring.bottom > maxTop && ring.top >= view.top + EDGE + card.height;
+  if (!wide) return { left, top: atBottom || onRing ? view.top + EDGE : maxTop };
   const overLeft = view.left + EDGE + card.width - target.left;
   const overRight = target.right - maxLeft;
   return { left: overLeft <= overRight ? view.left + EDGE : maxLeft, top: maxTop };

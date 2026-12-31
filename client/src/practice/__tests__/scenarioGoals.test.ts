@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { phaseOn } from '../../utils/goalPlan';
 import { shiftDay } from '../data';
 import { personalDashboard, streakOn } from '../figures';
 import { startPractice } from '../session';
@@ -40,5 +41,18 @@ describe.each(DAYS)('on %s', (today) => {
     expect([...now.ended, ...now.just_ended!].map((g) => g.title)).toEqual(['Stretch 200 minutes']);
     expect([...now.ended, ...now.just_ended!][0].percentage).toBe(100);
     expect(now.streak).toBe(8);
+  });
+
+  it('readings: the member has a weight goal in its first part, logged by weigh-ins', () => {
+    const { store, family, mine } = start('readings');
+    const weight = () => mine().goals.find((g) => g.category_id === family.types.weight)!;
+    expect(weight()).toMatchObject({ start_value: 160, current_value: 156.9, on_track: true });
+    expect(phaseOn(weight(), today)).toMatchObject({ index: 0, count: 2, direction: -1 });
+    expect(weight().recent_entries!.some((e) => e.is_change)).toBe(false);
+    expect(mine().streak).toBe(8);
+    store.log(store.meId, { goal_id: weight().id!, change: -500, logged_unit: 'calories', logged_for: today });
+    expect(weight().current_value).toBeCloseTo(156.757, 2);
+    store.logAmount(store.meId, weight().id!, today, 156.5);
+    expect(weight().current_value).toBe(156.5);
   });
 });

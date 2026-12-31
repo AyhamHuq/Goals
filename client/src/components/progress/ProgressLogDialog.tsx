@@ -29,7 +29,7 @@ interface ProgressLogDialogProps {
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 const DIRECTIONS = [
-  { value: 'down' as const, label: 'Down' },
+  { value: 'down' as const, label: 'Down', tour: 'log-down' },
   { value: 'up' as const, label: 'Up' },
 ];
 
@@ -178,8 +178,8 @@ export default function ProgressLogDialog({ open, onClose, goal, initialAmount }
           <SegmentedControl
             ariaLabel="Log by"
             options={[
-              { value: 'reading', label: readingName(goal.unit) },
-              { value: 'change', label: 'Change' },
+              { value: 'reading', label: readingName(goal.unit), tour: 'log-by-reading' },
+              { value: 'change', label: 'Change', tour: 'log-by-change' },
             ]}
             value={byChange ? 'change' : 'reading'}
             onChange={logBy}

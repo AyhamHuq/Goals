@@ -29,7 +29,7 @@ export default function PhaseList({ goal, day }: { goal: GoalWithProgress; day: 
   };
 
   return (
-    <Box component="ul" aria-label="Parts of this goal" sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+    <Box component="ul" data-tour="goal-parts" aria-label="Parts of this goal" sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
       {parts.map((part) => {
         const current = part.index === now?.index;
         return (

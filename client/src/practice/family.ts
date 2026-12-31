@@ -69,7 +69,8 @@ export function buildFamily(person: PracticePerson | null): Family {
     reading: type('Reading', 'book', [['pages', 1], ['chapters', 15], ['audiobook hours', 30]]),
     fitness: type('Fitness', 'pulse', [['minutes', 1], ['hours', 60]]),
     languages: type('Languages', 'speech', [['minutes', 1], ['lessons', 10]]),
-    mindfulness: type('Mindfulness', 'leaf', [['minutes', 1]]),
+    // The second unit also keeps the figures in minutes: without one the app turns them into hours
+    mindfulness: type('Mindfulness', 'leaf', [['minutes', 1], ['sittings', 10]]),
     weight: type('Weight', 'scale', [['pounds', 1], ['kilograms', 2.2046226218], ['calories', 0.0002857142857]], 'measurement'),
   };
 

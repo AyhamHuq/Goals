@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { inNewMonthWindow } from '../../utils/newMonth';
-import { paceStatus } from '../../utils/pace';
+import { goalFigures, paceStatus } from '../../utils/pace';
 import { needsFreshPlan } from '../../utils/welcomeBack';
 import { compareGroup } from '../compare';
 import { groupDashboard, historyPeriods, personalDashboard, seasonSummaries } from '../figures';
@@ -43,6 +43,14 @@ describe.each(DAYS)('the practice family on %s', (today) => {
     expect(mine.goals.flatMap((g) => g.day_entries)).toEqual([]);
     expect(mine).toMatchObject({ streak: 8, day_completed: false, upcoming: [], ended: [] });
     expect(mine.active_challenge).toMatchObject({ days_remaining: 10, total_days: 21, leader_name: 'Clover', leader_set_by_name: 'Juniper' });
+  });
+
+  it('shows each goal in the unit its title names', () => {
+    const { store, people } = family();
+    for (const goal of personalDashboard(store.data, people.me, month, today).goals) {
+      expect(goal.title).toMatch(/page|minute/);
+      expect([goal.title, goalFigures(goal).unit]).toEqual([goal.title, goal.title!.includes('page') ? 'pages' : 'minutes']);
+    }
   });
 
   it('opens on Today, not on New month or Welcome back', () => {

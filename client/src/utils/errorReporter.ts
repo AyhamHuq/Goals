@@ -9,6 +9,7 @@
  * It must never make things worse: reportError never throws, sends each distinct error once per
  * page load, stops after MAX_REPORTS_PER_PAGE, and does not report its own failures.
  */
+import { isPractice } from '../practice/practiceMode';
 
 export type ClientErrorKind = 'render' | 'error' | 'unhandledrejection' | 'api';
 
@@ -123,6 +124,8 @@ function send(json: string): void {
 
 export function reportError(input: ReportInput): void {
   try {
+    // Nothing leaves the practice family, and it must not use up the page's reports
+    if (isPractice()) return;
     if (sent >= MAX_REPORTS_PER_PAGE) return;
     const path = pathOnly(input.path ?? window.location.pathname);
     const key = `${input.kind}\n${input.message}\n${path}`;

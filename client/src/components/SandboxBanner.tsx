@@ -3,20 +3,25 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
 import Typography from '@mui/material/Typography';
+import { usePractice } from '../practice/PracticeContext';
 
 export function SandboxBanner() {
   const [isSandbox, setIsSandbox] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [resetting, setResetting] = useState(false);
 
+  // Its reset is of the real data, and neither call goes through apiClient
+  const { on: practising } = usePractice();
+
   useEffect(() => {
+    if (practising) return;
     fetch('/health')
       .then(r => r.json())
       .then(data => { if (data.sandbox) setIsSandbox(true); })
       .catch(() => {});
-  }, []);
+  }, [practising]);
 
-  if (!isSandbox) return null;
+  if (!isSandbox || practising) return null;
 
   const handleReset = () => {
     if (!confirming) {

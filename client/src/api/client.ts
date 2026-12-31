@@ -1,4 +1,5 @@
 import axios, { type AxiosError } from 'axios';
+import { isPractice, practiceAdapter } from '../practice/practiceMode';
 import { reportError } from '../utils/errorReporter';
 
 const apiClient = axios.create({
@@ -53,11 +54,26 @@ function reportApiFailure(error: AxiosError): void {
   }
 }
 
+/**
+ * In the practice family every call, known to it or not, is answered from memory and none reaches
+ * the network. Synchronous, so a call belongs to the side it was made on.
+ */
+apiClient.interceptors.request.use(
+  (config) => {
+    const adapter = practiceAdapter();
+    if (adapter) config.adapter = adapter;
+    return config;
+  },
+  null,
+  { synchronous: true },
+);
+
 apiClient.interceptors.response.use(
   (response) => response,
   (error: unknown) => {
     if (axios.isAxiosError(error)) reportApiFailure(error);
-    if (axios.isAxiosError(error) && onAuthLost) {
+    // A real call that fails after practice began must not sign the practice member out
+    if (axios.isAxiosError(error) && onAuthLost && !isPractice()) {
       const path = error.config?.url ?? '';
       const skip = SKIP_PATHS.some((p) => path === p || path.startsWith(`${p}/`));
       const status = error.response?.status;

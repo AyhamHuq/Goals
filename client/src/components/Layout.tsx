@@ -11,6 +11,7 @@ import ProfileSheet from './shell/ProfileSheet';
 import { ShellActions, useIsDesktop } from './shell/shell';
 import { useUserContext } from '../context/UserContext';
 import { usePeriodContext } from '../context/PeriodContext';
+import { usePractice } from '../practice/PracticeContext';
 import { COLORS } from '../theme/tokens';
 
 /** Max width of the phone layout's column, so tablets get a comfortable centred page. */
@@ -20,6 +21,7 @@ export default function Layout() {
   const isDesktop = useIsDesktop();
   const { selectedUser } = useUserContext();
   const { periodKey } = usePeriodContext();
+  const { on: practising } = usePractice();
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const [newGoalOpen, setNewGoalOpen] = useState(false);
@@ -93,7 +95,8 @@ export default function Layout() {
             />
           )}
           <NotificationSettings open={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
-          <NotificationOptIn />
+          {/* It asks the browser about this phone, and remembers the answer for good */}
+          {!practising && <NotificationOptIn />}
           {!isDesktop && (
             <ProfileSheet
               open={profileOpen}

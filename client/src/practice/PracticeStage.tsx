@@ -48,6 +48,8 @@ function PracticeBar({ onLeave }: { onLeave: () => void }) {
         top: 'var(--view-top, 0px)',
         left: 0,
         right: 0,
+        // On a phone, a page too wide for the screen widens what is pinned to it: Leave stays in view
+        maxWidth: '100vw',
         zIndex: 1460,
         minHeight: PRACTICE_BAR_HEIGHT,
         pt: 'env(safe-area-inset-top, 0px)',

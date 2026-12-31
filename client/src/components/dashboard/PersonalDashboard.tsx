@@ -287,11 +287,11 @@ export default function PersonalDashboard() {
     onOpen: openGoal,
     selectedId: isDesktop ? detailGoal?.id : undefined,
   };
-  const otherGoals = (
-    <>
+  const otherGoals = hasOtherGoals && (
+    <Box data-tour="other-goals" sx={{ display: 'flex', flexDirection: 'column', gap: isDesktop ? 3 : 2.5, minWidth: 0 }}>
       <ComingUp goals={upcoming} {...listProps} />
       <EndedThisMonth goals={ended} title={justEnded.length > 0 ? 'Recently ended' : undefined} {...listProps} />
-    </>
+    </Box>
   );
 
   const deleteDialog = deletingId && <DeleteGoalDialog open goalId={deletingId} onClose={() => setDeletingId(null)} onDeleted={() => setMovingId(null)} />;

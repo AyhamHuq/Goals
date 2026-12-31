@@ -62,7 +62,7 @@ export default function ScheduleStep({
         alignItems: 'start',
       }}
     >
-      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+      <Box data-tour="schedule-pace" sx={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
         <Box sx={{ ...CARD_SX, p: 2, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
           <Box aria-live="polite">
             <Typography component="h3" sx={{ m: 0, fontFamily: FONTS.display, fontSize: 20, fontWeight: 600 }}>
@@ -73,7 +73,7 @@ export default function ScheduleStep({
           <ScheduleCurve goal={goal} typed={slides && !reading ? draft.months : null} />
         </Box>
         {slides && (
-          <Box sx={{ px: 1.75 }}>
+          <Box data-tour="schedule-slider" sx={{ px: 1.75, borderRadius: '12px' }}>
             <Slider
               min={0}
               max={1}

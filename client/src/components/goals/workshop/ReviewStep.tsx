@@ -140,6 +140,7 @@ export default function ReviewStep({
       {plan && points.length > 1 && (
         <Box
           component="section"
+          data-tour="goal-checkpoints"
           aria-label="Where you should be"
           sx={{ ...CARD_SX, p: 2, display: 'flex', flexDirection: 'column', gap: 1, flexShrink: 0 }}
         >

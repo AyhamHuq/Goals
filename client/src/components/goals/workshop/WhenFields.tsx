@@ -183,13 +183,13 @@ export default function WhenFields({
       </Box>
 
       {when.kind === 'season' && chosen && (
-        <Box component="span" sx={{ fontSize: 13, color: COLORS.muted, lineHeight: 1.45 }}>
+        <Box component="span" data-tour="when-dates" sx={{ fontSize: 13, color: COLORS.muted, lineHeight: 1.45 }}>
           Your admin set these dates. If {seasonBaseName(chosen.name)} moves by a day, this goal moves with it.
         </Box>
       )}
 
       {when.kind === 'months' && (
-        <>
+        <Box data-tour="when-dates" sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
           <DateChips
             label="Starts"
             days={when.starts}
@@ -201,11 +201,11 @@ export default function WhenFields({
             }}
           />
           <DateChips label="Ends" days={ends} value={when.end} today={today} onPick={(end) => onChange({ end })} />
-        </>
+        </Box>
       )}
 
       {when.kind === 'own' && (
-        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1.25 }}>
+        <Box data-tour="when-dates" sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1.25 }}>
           <Field label="Starts">
             <TextInput
               type="date"

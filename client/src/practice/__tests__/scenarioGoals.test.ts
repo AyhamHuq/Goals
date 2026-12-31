@@ -32,4 +32,13 @@ describe.each(DAYS)('on %s', (today) => {
       expect(data.entries.some((e) => e.goal_id === cheer.goal_id && e.logged_for === cheer.day)).toBe(true);
     }
   });
+
+  it('schedules: one goal still to start and one just over, and the rest as it was', () => {
+    const { mine } = start('schedules');
+    const now = mine();
+    expect(now.upcoming!.map((g) => g.title)).toEqual(['Swim 20 hours']);
+    expect([...now.ended, ...now.just_ended!].map((g) => g.title)).toEqual(['Stretch 200 minutes']);
+    expect([...now.ended, ...now.just_ended!][0].percentage).toBe(100);
+    expect(now.streak).toBe(8);
+  });
 });

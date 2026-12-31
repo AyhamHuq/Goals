@@ -291,10 +291,13 @@ export default function GoalDetail({
     captionRight = workDay ? `now ${fmtValue(round1(workDay.made))}` : `now ${fmtValue(round1(projection.perDay))} a day`;
   }
   const ownPlan = !oneMonth || !!goal.schedule;
+  // Someone else's goal carries their name; not every screen that opens one passes it
+  const owner = readOnly ? (ownerName ?? people.get(goal.user_id)?.display_name) : undefined;
+  const whosePlan = !readOnly ? 'Your plan' : owner ? `${owner}'s plan` : 'Their plan';
   const chartTarget = part ? `${turns.map((t) => fmtValue(t.value)).join(', then ')}, then ` : '';
   const chartLabel =
     `${isMeasurement ? 'Readings' : 'Running total'} by day for ${title}, compared with ` +
-    `${ownPlan ? 'your plan' : 'the steady pace'} to reach ${chartTarget}${fmtValue(goal.target_value)} ${goal.unit} by ` +
+    `${!ownPlan ? 'the steady pace' : owner ? whosePlan : whosePlan.toLowerCase()} to reach ${chartTarget}${fmtValue(goal.target_value)} ${goal.unit} by ` +
     `${oneMonth ? `the end of ${monthName}` : formatShortDate(goal.end_date)}. ${caption}.`;
   // A one-month steady goal is a straight line; the rest follow the plan day by day
   const plan = useMemo(() => (ownPlan ? planCurve(goal) : undefined), [goal, ownPlan]);
@@ -441,7 +444,8 @@ export default function GoalDetail({
         start={isMeasurement ? (goal.start_value ?? goal.current_value) : 0}
         target={isMeasurement ? goal.target_value : planTotal(goal)}
         plan={plan}
-        planLabel={ownPlan ? 'Your plan' : 'Steady pace'}
+        planLabel={ownPlan ? whosePlan : 'Steady pace'}
+        lineLabel={!readOnly ? 'You' : (owner ?? 'Progress')}
         monthLines={oneMonth || part ? [] : monthLines}
         turns={turns}
         color={color}

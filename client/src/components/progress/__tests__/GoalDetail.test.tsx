@@ -265,7 +265,39 @@ describe('GoalDetail for a longer goal', () => {
     expect(screen.getByText('Oct 1')).toBeInTheDocument();
     expect(screen.getByText('Dec 29')).toBeInTheDocument();
     expect(screen.getAllByTestId('month-line')).toHaveLength(2);
+    expect(screen.getByText('You')).toBeInTheDocument();
     expect(screen.getByText('Your plan')).toBeInTheDocument();
+  });
+
+  describe("someone else's chart", () => {
+    const theirs = (overrides: Partial<GoalWithProgress> = {}) => ({ goal: long({ user_id: 'layla', ...overrides }), readOnly: true });
+
+    it('names them on the line and on the plan', () => {
+      renderDetail({ ...theirs(), variant: 'sheet', ownerName: 'Layla' });
+      expect(screen.getByText('Layla')).toBeInTheDocument();
+      expect(screen.getByText("Layla's plan")).toBeInTheDocument();
+      expect(screen.queryByText('You')).not.toBeInTheDocument();
+      expect(screen.queryByText('Your plan')).not.toBeInTheDocument();
+      expect(screen.getByRole('img', { name: /compared with Layla's plan to reach 900 pages/ })).toBeInTheDocument();
+    });
+
+    it('finds the name itself when the screen does not pass one', () => {
+      renderDetail({ ...theirs(), variant: 'panel' });
+      expect(screen.getByText('Layla')).toBeInTheDocument();
+      expect(screen.getByText("Layla's plan")).toBeInTheDocument();
+    });
+
+    it('says neither you nor a name for someone it does not know', () => {
+      renderDetail(theirs({ user_id: 'gone' }));
+      expect(screen.getByText('Progress')).toBeInTheDocument();
+      expect(screen.getByText('Their plan')).toBeInTheDocument();
+    });
+
+    it('keeps the steady pace of a one-month goal', () => {
+      renderDetail({ goal: makeGoal({ user_id: 'layla' }), readOnly: true });
+      expect(screen.getByText('Layla')).toBeInTheDocument();
+      expect(screen.getByText('Steady pace')).toBeInTheDocument();
+    });
   });
 
   it('shows each month against its share', () => {

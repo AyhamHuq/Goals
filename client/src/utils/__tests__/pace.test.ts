@@ -231,10 +231,18 @@ describe('goalFigures', () => {
   });
 
   it('keeps a convertible goal in its own unit when it is not the main unit', () => {
-    // 15 juz is the biggest unit that reaches 1, so the goal's own unit is what the card shows
     const f = goalFigures(makeGoal({ category: QURAN, unit: 'juz', target_value: 15, current_value: 9, expected_value: 8 }));
     expect(f).toMatchObject({ unit: 'juz', target: 15 });
     expect(f.current).toBeCloseTo(9);
+  });
+
+  it('shows the exact numbers, not ones rounded in a bigger unit', () => {
+    const pages = goalFigures(makeGoal({ category: QURAN, target_value: 333, current_value: 333, expected_value: 111 }));
+    expect(pages).toMatchObject({ unit: 'pages', target: 333, current: 333, expected: 111 });
+
+    const FITNESS = { id: 'c2', name: 'Fitness', units: [unit('minutes', 1, true), unit('hours', 60)] };
+    const minutes = goalFigures(makeGoal({ category: FITNESS, unit: 'minutes', target_value: 100, current_value: 40, expected_value: 50 }));
+    expect(minutes).toMatchObject({ unit: 'minutes', target: 100, current: 40, expected: 50 });
   });
 
   it('keeps the readable scaling when the category has no conversion', () => {

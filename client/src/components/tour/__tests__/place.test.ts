@@ -44,6 +44,15 @@ describe('where the card goes', () => {
     expect(at.left + 380).toBeLessThanOrEqual(1280);
   });
 
+  it('at the side of the screen when a wide dialog leaves too little room, over as little of it as it can', () => {
+    const tall = { width: 380, height: 180 };
+    for (const [left, right] of [[360, 920], [180, 1100]]) {
+      expect(placeCard({ left, top: 76, right, bottom: 768 }, tall, desktop)).toEqual({ left: 8, top: 800 - 180 - 8 });
+    }
+    // A panel on the left leaves more room on the right
+    expect(placeCard({ left: 100, top: 60, right: 900, bottom: 790 }, tall, desktop).left).toBe(1280 - 380 - 8);
+  });
+
   it('stays on screen whatever it points at, and off it when it can', () => {
     for (const view of [phone, desktop]) {
       for (let top = 44; top < view.bottom - 40; top += 37) {

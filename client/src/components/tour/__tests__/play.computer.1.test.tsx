@@ -1,3 +1,3 @@
 import { playChapters } from './play';
 
-playChapters({ on: 'computer', part: 1, of: 3 });
+playChapters({ on: 'computer', part: 1, of: 5 });

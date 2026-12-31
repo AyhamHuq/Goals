@@ -84,3 +84,16 @@ it('the light stops where the form stops scrolling, short of its buttons', async
   // To 540, where the button's place begins, and a pixel of air
   await waitFor(() => expect(litBox()).toEqual({ left: '19px', top: '299px', width: '322px', height: '242px' }));
 });
+
+it('what the step points at next is brought into view, once', async () => {
+  await startAt(schedules, 'Add a rest day');
+  const scrolled: string[] = [];
+  HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+    scrolled.push(this.dataset.tour!);
+  };
+  await userEvent.click(on('schedule-advanced-open'));
+  await waitFor(() => expect(scrolled).toEqual(['weekdays']));
+  await wait(200);
+  expect(scrolled).toEqual(['weekdays']);
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+});

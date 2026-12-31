@@ -116,6 +116,9 @@ function pageBox(view: Box, target: HTMLElement | null): Box {
   return { ...view, bottom: Math.min(view.bottom, ...tops) };
 }
 
+/** Tells one thing pointed at from another. Not by the element: a refresh can put a new one in its place. */
+const nameOf = (el: HTMLElement) => `${el.dataset.tour} ${el.closest<HTMLElement>('[data-tour-id]')?.dataset.tourId}`;
+
 const here = () => window.location.pathname + window.location.search;
 
 /** Whether a step is finished by what is on the screen now; null for one finished by something happening. */
@@ -197,6 +200,7 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
     let lastTaken = '';
     const lookOf = makeLookOf();
     let sheetHeight = 0;
+    let pointedAt = '';
     open.current = null;
     setReach(null);
 
@@ -284,12 +288,19 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
         if (area !== sheet) [area, findTarget(step?.ring, family)].forEach((el) => el?.scrollIntoView?.({ block: 'nearest' }));
       }
 
+      const ring = opened ? null : findTarget(step?.ring, family);
+      // What the member did brought up the next thing to use, perhaps out of view
+      const point = opened ? null : (ring ?? target);
+      if (target && point && nameOf(point) !== pointedAt) {
+        if (pointedAt) bringIntoView(target);
+        pointedAt = nameOf(point);
+      }
+
       const view = viewBox(host);
       const seen = area && clip(boxOf(area), modal || lookOf(area).fixed ? view : pageBox(view, area));
       // Not what is scrolled out of its sheet, or under the buttons of a dialog
       const scroller = area && lookOf(area).scroller;
       const lit = seen && scroller ? clip(seen, boxOf(scroller)) : seen;
-      const ring = opened ? null : findTarget(step?.ring, family);
       const around = ring && lit && whole(boxOf(ring), lit);
       const plain = !!area && !around && lookOf(area).radius === '0px';
       const size = { width: card.current?.offsetWidth ?? 0, height: card.current?.offsetHeight ?? 0 };

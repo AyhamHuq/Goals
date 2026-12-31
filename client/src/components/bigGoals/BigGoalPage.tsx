@@ -138,7 +138,7 @@ export default function BigGoalPage({ id }: { id: string }) {
           )}
         </Box>
 
-        <Box component="header" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+        <Box component="header" data-tour="big-goal-head" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
           <Box component="span" sx={EYEBROW_SX}>
             {bigGoal.target_date ? `Big goal · by ${formatShortDate(bigGoal.target_date)}` : 'Big goal'}
           </Box>
@@ -195,7 +195,7 @@ export default function BigGoalPage({ id }: { id: string }) {
             </Box>
           )
         ) : running.length > 0 ? (
-          <Box component="section" aria-label="Smaller goals" sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+          <Box component="section" data-tour="smaller-goals" aria-label="Smaller goals" sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
             <Typography component="h2" sx={{ ...SECTION_LABEL_SX, mx: 0.5 }}>
               Smaller goals
             </Typography>
@@ -232,7 +232,7 @@ export default function BigGoalPage({ id }: { id: string }) {
 
         {mine && (
           <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1, mt: 'auto', pt: 2 }}>
-            <Button variant="outlined" size="large" fullWidth disabled={update.isPending} onClick={() => void setAchieved(achieved ? null : today)}>
+            <Button data-tour="big-goal-achieved" variant="outlined" size="large" fullWidth disabled={update.isPending} onClick={() => void setAchieved(achieved ? null : today)}>
               {achieved ? 'Undo' : 'Mark as achieved'}
             </Button>
             {!achieved && <Typography sx={{ fontSize: 13, color: COLORS.muted }}>You decide when it&apos;s done.</Typography>}

@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { matchBreakdown, resolveSuggestion } from '../../constants/goalBreakdowns';
+import type { Category } from '../../types';
 import { phaseOn } from '../../utils/goalPlan';
 import { shiftDay } from '../data';
 import { personalDashboard, streakOn } from '../figures';
@@ -54,5 +56,13 @@ describe.each(DAYS)('on %s', (today) => {
     expect(weight().current_value).toBeCloseTo(156.757, 2);
     store.logAmount(store.meId, weight().id!, today, 156.5);
     expect(weight().current_value).toBe(156.5);
+  });
+
+  it('big-goals: no big goal yet, and every suggestion for a 5K has its type', () => {
+    const { data } = start('big-goals');
+    expect(data.bigGoals).toEqual([]);
+    const types = data.types as unknown as Category[];
+    const { suggestions } = matchBreakdown('Run a sub-20 5K')!;
+    expect(suggestions.map((s) => resolveSuggestion(s, types).categoryId)).not.toContain(null);
   });
 });

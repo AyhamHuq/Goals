@@ -6,9 +6,10 @@ import { FieldError, TextInput } from '../goals/fields';
 import { unitFor } from '../../utils/units';
 
 /** A number box inside a suggestion card. */
-function Amount({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+function Amount({ label, value, tour, onChange }: { label: string; value: string; tour?: string; onChange: (v: string) => void }) {
   return (
     <TextInput
+      data-tour={tour}
       figure
       height={44}
       inputMode="decimal"
@@ -94,7 +95,7 @@ export default function SuggestionCard({
           {numbers.reading ? (
             <>
               <span>From</span>
-              <Amount label={`${heading}: from`} value={numbers.values.from} onChange={(from) => numbers.onChange({ from })} />
+              <Amount tour="suggestion-from" label={`${heading}: from`} value={numbers.values.from} onChange={(from) => numbers.onChange({ from })} />
               <span>to</span>
               <Amount label={`${heading}: to`} value={numbers.values.to} onChange={(to) => numbers.onChange({ to })} />
               <span>{unit(numbers.values.to)}</span>

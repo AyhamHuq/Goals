@@ -1,7 +1,7 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from 'vitest';
+import { waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { inside, setDesktop } from '../../../practice/__tests__/app';
+import { inside, it, setDesktop } from '../../../practice/__tests__/app';
 import { watchNetwork } from '../../../practice/__tests__/helpers';
 import family from '../chapters/family';
 import { GAP } from '../place';
@@ -82,5 +82,5 @@ it('keeps the lit part in view while the sheet makes room for the card, and leav
   await waitFor(() => expect(scrolled).toEqual([findTarget('entry', inside.practice.family!), heart]));
   await userEvent.click(heart);
   await stepShown('Race by goal type');
-  expect(screen.queryByRole('dialog')).toBeNull();
+  await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
 });

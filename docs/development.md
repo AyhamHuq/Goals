@@ -229,7 +229,7 @@ How it works inside: [ARCHITECTURE.md](../ARCHITECTURE.md#the-tour-and-the-pract
    desktop layout. Use one name for one kind of thing. Goal cards also have `data-tour-id`, so
    `{ name: 'log-button', of: (f) => f.goals.reading }` is the Log button of that one goal.
    The tabs and the sidebar are `nav-today`, `nav-family` and `nav-history`.
-4. **Run** `npx vitest run src/components/tour` in `client/`. `chapters.test.tsx` already covers your
+4. **Run** `npx vitest run src/components/tour` in `client/`. `play.tsx` already covers your
    chapter: it does every step, skips every step and goes back from every step, on a phone and on a
    computer, and fails when a target is missing or anything calls the server.
 5. **Look at it** in a browser at 360 px and at 1280 px, with the mouse and with the keyboard only.

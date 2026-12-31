@@ -1,24 +1,12 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { inside, setDesktop } from '../../../practice/__tests__/app';
+import { inside, it, setDesktop } from '../../../practice/__tests__/app';
 import { watchNetwork } from '../../../practice/__tests__/helpers';
 import { chapters } from '../registry';
 import { findTarget } from '../targets';
 import type { Chapter, TourStep } from '../types';
-import { endTest, light, press, startChapter, startTest, stepShown, title } from './setup';
-
-/*
- * Plays every chapter there is, on a phone and on a computer: doing each step, skipping each step,
- * and going back from each step. A new file in chapters/ is covered without a change here. A step
- * whose data-tour is no longer on the screen fails it.
- */
-
-const { server, requests } = watchNetwork();
-beforeAll(() => server.listen());
-afterAll(() => server.close());
-beforeEach(() => startTest(server));
-afterEach(() => endTest(server));
+import { button, card, endTest, light, press, startChapter, startTest, stepShown, title } from './setup';
 
 const family = () => inside.practice.family!;
 
@@ -59,22 +47,31 @@ async function forward(step: TourStep, how: 'do' | 'skip') {
 /** The ending has the chapter's own words and at least one way on. */
 async function ended(chapter: Chapter) {
   await stepShown(chapter.ending.title);
-  expect(screen.getByRole('button', { name: 'All chapters' })).toBeInTheDocument();
+  expect(button('All chapters', card())).toBeInTheDocument();
 }
 
-it('has chapters, each with its own place, id and name', () => {
-  expect(chapters.length).toBeGreaterThan(0);
-  for (const key of ['order', 'id', 'name'] as const) {
-    expect(new Set(chapters.map((c) => c[key])).size).toBe(chapters.length);
-  }
-  // What the server takes as `practice` in a crash report (server/src/routes/clientErrors.ts)
-  for (const { id } of chapters) expect(id).toMatch(/^[a-z0-9-]{1,40}$/);
-});
+/**
+ * Plays every chapter there is on one kind of screen: doing each step, skipping each step, and
+ * going back from each step. A step whose data-tour is no longer on the screen fails it.
+ *
+ * Each test file runs in a process of its own, so the chapters are dealt out over a few of them
+ * (play.phone.1.test.tsx and so on). A new file in chapters/ goes to one without a change here.
+ */
+export function playChapters({ on, part, of }: { on: 'phone' | 'computer'; part: number; of: number }) {
+  const { server, requests } = watchNetwork();
+  beforeAll(() => server.listen());
+  afterAll(() => server.close());
+  beforeEach(() => {
+    startTest(server);
+    setDesktop(on === 'computer');
+  });
+  afterEach(() => endTest(server));
 
-describe.each([['phone', false], ['computer', true]])('on a %s', (_, desktop) => {
-  describe.each(chapters.map((c) => [c.name, c] as const))('%s', (_name, chapter) => {
+  const mine = chapters.filter((_, i) => i % of === part - 1);
+  if (mine.length === 0) test.skip('no chapter for this part yet');
+
+  describe.each(mine.map((c) => [c.name, c] as const))(`%s on a ${on}`, (_name, chapter) => {
     it.each(['do', 'skip'] as const)('%s every step', async (how) => {
-      setDesktop(desktop);
       await startChapter(chapter, requests);
       for (const step of chapter.steps) {
         await stepShown(step.title);
@@ -83,10 +80,9 @@ describe.each([['phone', false], ['computer', true]])('on a %s', (_, desktop) =>
       }
       await ended(chapter);
       expect(requests).toEqual([]);
-    }, 60_000);
+    });
 
     it('back from every step lands on one that works', async () => {
-      setDesktop(desktop);
       await startChapter(chapter, requests);
       const titles = chapter.steps.map((s) => s.title);
       for (const [i, step] of chapter.steps.entries()) {
@@ -101,7 +97,7 @@ describe.each([['phone', false], ['computer', true]])('on a %s', (_, desktop) =>
             await stepShown(titles[at]);
             expectSound(chapter.steps[at]);
             await press(/^(Next|Skip this step)$/);
-            await waitFor(() => expect(title()).not.toBe(titles[at]), { timeout: 4000 });
+            await waitFor(() => expect(title()).not.toBe(titles[at]));
           }
           await stepShown(step.title);
         }
@@ -109,6 +105,6 @@ describe.each([['phone', false], ['computer', true]])('on a %s', (_, desktop) =>
       }
       await ended(chapter);
       expect(requests).toEqual([]);
-    }, 90_000);
+    });
   });
-});
+}

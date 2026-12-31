@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, vi } from 'vitest';
 import type { QueryClient } from '@tanstack/react-query';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -9,7 +9,7 @@ import { resetErrorReporter } from '../../utils/errorReporter';
 import { isPractice } from '../practiceMode';
 import type { PracticeEvent } from '../store';
 import * as app from './app';
-import { inside, NO_CHAPTER, TODAY } from './app';
+import { bodyEnded, inside, it, NO_CHAPTER, TODAY } from './app';
 import { setToday, watchNetwork } from './helpers';
 
 /* The whole app, wrapped as main.tsx wraps it, going in and out of practice. */
@@ -57,6 +57,7 @@ beforeEach(() => {
 afterEach(async () => {
   if (isPractice()) await act(() => inside.practice.leave());
   cleanup();
+  await bodyEnded();
   server.resetHandlers();
   localStorage.clear();
   vi.useRealTimers();

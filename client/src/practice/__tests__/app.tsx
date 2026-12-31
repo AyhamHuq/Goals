@@ -1,8 +1,8 @@
 /* eslint-disable react-refresh/only-export-components -- a test helper, never hot-reloaded */
 import React from 'react';
-import { expect, vi } from 'vitest';
+import { expect, it as vitestIt, vi } from 'vitest';
 import { QueryClient, useQueryClient } from '@tanstack/react-query';
-import { act, render, waitFor } from '@testing-library/react';
+import { act, configure, render, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import type { SetupServer } from 'msw/node';
 import { BrowserRouter, useNavigate } from 'react-router-dom';
@@ -21,6 +21,39 @@ import type { PracticeControls } from '../PracticeContext';
 import { PracticeProvider } from '../PracticeProvider';
 
 /* The whole app for tests, wrapped as main.tsx wraps it, on the made-up account of an admin. */
+
+// Limits for a test that hangs, not for one that is slow: a busy machine can take many times as long.
+// One wait gives up well before its test does, so the failure names what was waited for.
+const WAIT = 15_000;
+const TEST = 90_000;
+configure({ asyncUtilTimeout: WAIT });
+vi.setConfig({ testTimeout: TEST, hookTimeout: TEST });
+
+/** The body of the running test, and whether vitest is done with it */
+let body: Promise<unknown> = Promise.resolve();
+let over = false;
+type Body<A extends unknown[]> = (...args: A) => void | Promise<void>;
+const kept = <A extends unknown[]>(fn: Body<A>): Body<A> => async (...args) => {
+  over = false;
+  const run = (async () => fn(...args))();
+  body = run.catch(() => {});
+  return run;
+};
+
+/**
+ * vitest's `it` for tests that drive the app. A test that times out is not stopped: its body goes on
+ * clicking in the page, which by then is the next test's. This keeps hold of it for `bodyEnded`.
+ */
+export const it = Object.assign(
+  (name: string, fn: Body<[]>, limit?: number) => vitestIt(name, kept(fn), limit),
+  { each: <T,>(cases: readonly T[]) => (name: string, fn: Body<[T]>, limit?: number) => vitestIt.each(cases as T[])(name, (one) => kept(fn)(one as T), limit) },
+);
+
+/** For afterEach, once the app is off the page: waits for a timed-out body, which cannot get far without it. */
+export async function bodyEnded() {
+  over = true;
+  await body;
+}
 
 export const TODAY = '2026-12-15';
 /** Practice with nothing laid over it: no chapter has this id, so there is no card and all can be tapped */
@@ -79,6 +112,7 @@ function InPractice({ children }: { children: React.ReactNode }) {
 
 /** Renders the app; returns the real account's cache. */
 export function renderApp(extra?: React.ReactNode): QueryClient {
+  if (over) throw new Error('This test is over');
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
   render(
     <React.StrictMode>

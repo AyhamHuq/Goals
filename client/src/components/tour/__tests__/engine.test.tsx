@@ -1,10 +1,10 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { inside } from '../../../practice/__tests__/app';
+import { inside, it } from '../../../practice/__tests__/app';
 import { watchNetwork } from '../../../practice/__tests__/helpers';
 import type { Chapter } from '../types';
-import { endTest, light, press, startChapter, startTest, stepShown, title } from './setup';
+import { button, endTest, light, press, queryButton, startChapter, startTest, stepShown, title } from './setup';
 
 /* The kinds of step chapter 1 has no use for, on a chapter made for this. */
 
@@ -49,14 +49,14 @@ const sheet = () => screen.queryByRole('dialog');
 
 it('by hand', async () => {
   await startChapter(made);
-  await userEvent.click(screen.getByRole('button', { name: /^Log progress for Read 420/ }));
+  await userEvent.click(button(/^Log progress for Read 420/));
   await stepShown('Type');
   // The second name of the target, as the first is not on the screen
   expect(light()).toBe('lit');
   const amount = () => within(sheet()!).getByRole('spinbutton');
   await userEvent.clear(amount());
   await userEvent.type(amount(), '12');
-  await userEvent.click(within(sheet()!).getByRole('button', { name: 'Log 12 pages' }));
+  await userEvent.click(button('Log 12 pages', sheet()!));
   // Logged, but not what the step asks for: back to where that can be done
   await stepShown('Open');
   expect(values()).toContain(12);
@@ -64,11 +64,11 @@ it('by hand', async () => {
   await stepShown('Type');
   await userEvent.clear(amount());
   await userEvent.type(amount(), '33');
-  await userEvent.click(within(sheet()!).getByRole('button', { name: 'Log 33 pages' }));
+  await userEvent.click(button('Log 33 pages', sheet()!));
   await stepShown('Open again');
-  await userEvent.click(screen.getByRole('button', { name: /^Log progress for Read 420/ }));
+  await userEvent.click(button(/^Log progress for Read 420/));
   await stepShown('Use it');
-  await userEvent.click(within(sheet()!).getByRole('button', { name: '20 pages' }));
+  await userEvent.click(button('20 pages', sheet()!));
   await stepShown('Still open');
   expect(sheet()).toBeInTheDocument();
   await press('Next');
@@ -89,18 +89,18 @@ it('by hand', async () => {
   await press('Back');
   await stepShown('Open the goal');
   expect(window.location.pathname + window.location.search).toBe('/dashboard');
-}, 30_000);
+});
 
 it('skipped: done for the member when a later step needs it', async () => {
   await startChapter(made);
   for (const step of made.steps) {
     await stepShown(step.title);
     await press(/^(Next|Skip this step)$/);
-    await waitFor(() => expect(title()).not.toBe(step.title), { timeout: 5000 });
+    await waitFor(() => expect(title()).not.toBe(step.title));
   }
   await stepShown('The end');
   expect(values()).toContain(33);
-}, 30_000);
+});
 
 it('the next chapter starts from the ending, with a family of its own', async () => {
   await startChapter(made);
@@ -108,7 +108,7 @@ it('the next chapter starts from the ending, with a family of its own', async ()
   while (title() !== 'The end') {
     const from = title();
     await press(/^(Next|Skip this step)$/);
-    await waitFor(() => expect(title()).not.toBe(from), { timeout: 5000 });
+    await waitFor(() => expect(title()).not.toBe(from));
     await stepShown(title()!);
   }
   await press('Next chapter: After');
@@ -116,6 +116,6 @@ it('the next chapter starts from the ending, with a family of its own', async ()
   expect(inside.practice.store).not.toBe(first);
   await press('Next');
   await stepShown('The end');
-  expect(screen.queryByRole('button', { name: /^Next chapter/ })).not.toBeInTheDocument();
+  expect(queryButton(/^Next chapter/)).not.toBeInTheDocument();
   expect(JSON.parse(localStorage.getItem('goals.tour.finished.real-1')!)).toEqual(['made', 'after']);
-}, 30_000);
+});

@@ -55,12 +55,33 @@ const boxOf = (el: Element): Box => {
 };
 const grow = (box: Box, by: number): Box => ({ left: box.left - by, top: box.top - by, right: box.right + by, bottom: box.bottom + by });
 
-/** Is it pinned to the screen, so that scrolling the page does not move it? */
-function isFixed(el: HTMLElement): boolean {
-  for (let at: HTMLElement | null = el; at; at = at.parentElement) {
-    if (getComputedStyle(at).position === 'fixed') return true;
-  }
-  return false;
+interface Look {
+  /** Pinned to the screen, so that scrolling the page does not move it */
+  fixed: boolean;
+  radius: string;
+}
+
+/**
+ * Tells how an element is styled, reading it once for as long as the window keeps its width. The
+ * frame loop asks on every frame, and reading styles all the way up the page costs the most of it.
+ */
+function makeLookOf(): (el: HTMLElement) => Look {
+  let seen = new WeakMap<Element, Look>();
+  let width = 0;
+  return (el) => {
+    if (window.innerWidth !== width) {
+      width = window.innerWidth;
+      seen = new WeakMap();
+    }
+    let look = seen.get(el);
+    if (!look) {
+      let fixed = false;
+      for (let at: HTMLElement | null = el; at && !fixed; at = at.parentElement) fixed = getComputedStyle(at).position === 'fixed';
+      look = { fixed, radius: getComputedStyle(el).borderRadius };
+      seen.set(el, look);
+    }
+    return look;
+  };
 }
 
 /** The part of the screen a card can be in: under the practice bar and above a phone's keyboard. */
@@ -163,7 +184,9 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
     let awaySince: number | null = null;
     let usedAt: number | null = null;
     let last = '';
+    let lastVars = '';
     let lastTaken = '';
+    const lookOf = makeLookOf();
     open.current = null;
     setReach(null);
 
@@ -216,7 +239,7 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
         (ring ?? target).scrollIntoView?.({ block: 'nearest' });
         return;
       }
-      if (isFixed(target)) return;
+      if (lookOf(target).fixed) return;
       const view = viewBox(host);
       const page = pageBox(view, target);
       // With a button on a goal's card, the goal it is for
@@ -244,28 +267,31 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
       setLight(!step?.target ? 'none' : area ? 'lit' : 'lost');
 
       const view = viewBox(host);
-      const lit = area && clip(boxOf(area), modal || isFixed(area) ? view : pageBox(view, area));
+      const lit = area && clip(boxOf(area), modal || lookOf(area).fixed ? view : pageBox(view, area));
       const ring = opened ? null : findTarget(step?.ring, family);
       const around = ring && lit && whole(boxOf(ring), lit);
-      const plain = !!area && !around && getComputedStyle(area).borderRadius === '0px';
+      const plain = !!area && !around && lookOf(area).radius === '0px';
       const size = { width: card.current?.offsetWidth ?? 0, height: card.current?.offsetHeight ?? 0 };
       const compact = !!modal && !ended;
       const next: Layout = {
         // A plain box gets some air and round corners
         lit: lit && grow(lit, around ? 0 : plain ? 6 : 1),
-        radius: plain ? '16px' : area ? getComputedStyle(area).borderRadius : '',
+        radius: plain ? '16px' : area ? lookOf(area).radius : '',
         ring: around,
-        ringRadius: around && ring ? getComputedStyle(ring).borderRadius : '',
+        ringRadius: around && ring ? lookOf(ring).radius : '',
         card: placeCard(lit, size, view),
         compact,
         keyboard: view.keyboard > 0,
       };
       const root = document.documentElement.style;
-      root.setProperty('--view-top', `${view.keyboard ? (window.visualViewport?.offsetTop ?? 0) : 0}px`);
-      root.setProperty('--view-bottom', `${view.keyboard}px`);
       // Sheets are kept short enough to leave the card its place above them
-      if (compact) root.setProperty('--tour-room', `${view.top + EDGE + size.height + GAP}px`);
-      else root.removeProperty('--tour-room');
+      const room = compact ? `${view.top + EDGE + size.height + GAP}px` : '';
+      const vars = [`${view.keyboard ? (window.visualViewport?.offsetTop ?? 0) : 0}px`, `${view.keyboard}px`, room];
+      if (vars.join() !== lastVars) {
+        lastVars = vars.join();
+        // Setting one to nothing takes it off
+        ['--view-top', '--view-bottom', '--tour-room'].forEach((name, i) => root.setProperty(name, vars[i]));
+      }
       // The keyboard, or the card, just took some of the sheet: keep what is being typed in view
       const taken = view.keyboard ? `${view.keyboard} ${size.height}` : '';
       const typing = document.activeElement;

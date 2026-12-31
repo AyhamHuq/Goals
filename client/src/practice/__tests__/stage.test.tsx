@@ -1,8 +1,8 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from 'vitest';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { isPractice } from '../practiceMode';
-import { enterPractice, inside, renderSignedIn, serveRealAccount } from './app';
+import { bodyEnded, enterPractice, inside, it, renderSignedIn, serveRealAccount } from './app';
 import { setToday, watchNetwork } from './helpers';
 
 /*
@@ -23,6 +23,7 @@ beforeEach(() => {
 afterEach(async () => {
   if (isPractice()) await act(() => inside.practice.leave());
   cleanup();
+  await bodyEnded();
   server.resetHandlers();
   localStorage.clear();
   vi.useRealTimers();

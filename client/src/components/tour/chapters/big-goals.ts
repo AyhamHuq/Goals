@@ -29,7 +29,8 @@ const bigGoals: Chapter = {
       text: 'Try "Run a sub-20 5K". You can add why it matters and a date. Then tap Next: smaller goals.',
       needs: 'big-goal-start',
       target: 'big-goal-form',
-      ring: 'big-goal-next',
+      // The step before leaves the form scrolled down, past the name
+      ring: 'big-goal-name',
       do: { shows: 'big-goal-split' },
       how: [{ fill: 'big-goal-name', with: 'Run a sub-20 5K' }, { click: 'big-goal-next' }],
     },

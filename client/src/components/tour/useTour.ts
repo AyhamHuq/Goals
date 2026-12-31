@@ -218,7 +218,8 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
       if (isFixed(target)) return;
       const view = viewBox(host);
       const page = pageBox(view, target);
-      const box = target.getBoundingClientRect();
+      // With a button on a goal's card, the goal it is for
+      const box = (target.closest('[data-tour-id]') ?? target).getBoundingClientRect();
       const room = (card.current?.offsetHeight ?? 0) + 32;
       const fits = box.top >= page.top + 12 && box.bottom <= page.bottom - 12;
       if (fits && (view.bottom - box.bottom >= room || box.top - view.top >= room)) return;

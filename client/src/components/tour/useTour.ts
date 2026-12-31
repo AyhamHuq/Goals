@@ -204,6 +204,7 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
     let usedAt: number | null = null;
     let last = '';
     let lastVars = '';
+    let lastFormTop = '';
     let lastTaken = '';
     const lookOf = makeLookOf();
     let sheetHeight = 0;
@@ -337,6 +338,11 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
         lastVars = vars.join();
         // Setting one to nothing takes it off
         VARS.forEach((name, i) => root.setProperty(name, vars[i]));
+      }
+      // Chrome scrolls a form by itself when it gets shorter, past the field to use
+      if (formTop !== lastFormTop) {
+        lastFormTop = formTop;
+        ring?.scrollIntoView?.({ block: 'nearest' });
       }
       // The keyboard, or the card, just took some of the sheet: keep what is being typed in view
       const taken = view.keyboard ? `${view.keyboard} ${size.height}` : '';

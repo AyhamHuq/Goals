@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { inside, it, TODAY } from '../../../practice/__tests__/app';
 import { watchNetwork } from '../../../practice/__tests__/helpers';
 import basics from '../chapters/basics';
+import bigGoals from '../chapters/big-goals';
 import newGoal from '../chapters/new-goal';
 import schedules from '../chapters/schedules';
 import type { Chapter } from '../types';
@@ -101,27 +102,27 @@ it('what the step points at next is brought into view, once', async () => {
 
 it('a slow phone gets longer to close a form by itself', async () => {
   await startAt(basics, 'Pick an amount, or type your own');
-  const escapes = vi.fn();
-  document.addEventListener('keydown', escapes, true);
   let frames = 0;
+  let framesAtEscape: number | null = null;
+  const onEscape = () => {
+    framesAtEscape ??= frames;
+  };
+  document.addEventListener('keydown', onEscape, true);
   // Every frame takes half a second
   vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) =>
     window.setTimeout(() => {
       const from = performance.now();
       while (performance.now() - from < 500);
-      frames += 1;
+      if (title() === 'Close out your day') frames += 1;
       frame(performance.now());
     }));
   // Saved, and the sheet is still there
   const { store } = inside.practice;
   await act(() => inside.log({ goal_id: store!.data.goals[0].id, value: 12, logged_for: TODAY }));
-  await waitFor(() => expect(title()).toBe('Close out your day'));
-  frames = 0;
-  await waitFor(() => expect(frames).toBeGreaterThan(3));
-  expect(escapes).not.toHaveBeenCalled();
-  // but not for ever
-  await waitFor(() => expect(escapes).toHaveBeenCalled());
-  document.removeEventListener('keydown', escapes, true);
+  // Not for ever, but for more than the one frame that its time in ms would be here
+  await waitFor(() => expect(framesAtEscape).not.toBeNull());
+  expect(framesAtEscape).toBeGreaterThan(5);
+  document.removeEventListener('keydown', onEscape, true);
 });
 
 it('a skipped form is gone before the next step counts as there', async () => {
@@ -132,8 +133,9 @@ it('a skipped form is gone before the next step counts as there', async () => {
   expect(document.querySelector('[data-tour="goal-form"]')?.closest('.MuiModal-root:not([aria-hidden="true"])') ?? null).toBeNull();
 });
 
+const room = () => document.documentElement.style.getPropertyValue('--tour-form-top');
+
 it('a form that fills the phone starts under the card while all of it is lit', async () => {
-  const room = () => document.documentElement.style.getPropertyValue('--tour-form-top');
   await startAt(schedules, 'Make it longer');
   // Only a part of it: the card finds a place around that
   expect(room()).toBe('');
@@ -145,4 +147,14 @@ it('a form that fills the phone starts under the card while all of it is lit', a
   await waitFor(() => expect(room()).toBe('24px'));
   await userEvent.click(button('Leave'));
   await waitFor(() => expect(room()).toBe(''));
+});
+
+it('what to use is brought into view again once the form has made that room', async () => {
+  const scrolled: string[] = [];
+  HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+    scrolled.push(`${this.dataset.tour} with ${room() || 'no room yet'}`);
+  };
+  await startAt(bigGoals, 'Name it');
+  await waitFor(() => expect(scrolled).toContain('big-goal-name with 24px'));
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
 });

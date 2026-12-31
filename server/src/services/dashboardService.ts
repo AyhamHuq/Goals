@@ -80,6 +80,8 @@ interface ProgressEntrySlim {
   note: string | null;
   logged_unit: string | null;
   logged_value: number | null;
+  /** Logged as a change from the reading before (logged_value, signed, in logged_unit) */
+  is_change: boolean;
 }
 
 interface GoalWithProgress {
@@ -299,7 +301,7 @@ async function addEntries(goals: GoalWithProgress[], day: string): Promise<void>
   const ids = goals.map((g) => g.id);
   const [recent, onDay] = await Promise.all([
     pool.query<ProgressEntrySlim & { goal_id: string }>(
-      `SELECT goal_id, id, value, logged_for, note, logged_unit, logged_value
+      `SELECT goal_id, id, value, logged_for, note, logged_unit, logged_value, is_change
        FROM (
          SELECT pe.*, ROW_NUMBER() OVER (PARTITION BY goal_id ORDER BY logged_for DESC, created_at DESC) AS n
          FROM progress_entries pe
@@ -310,7 +312,7 @@ async function addEntries(goals: GoalWithProgress[], day: string): Promise<void>
       [ids, day],
     ),
     pool.query<ProgressEntrySlim & { goal_id: string }>(
-      `SELECT goal_id, id, value, logged_for, note, logged_unit, logged_value FROM progress_entries
+      `SELECT goal_id, id, value, logged_for, note, logged_unit, logged_value, is_change FROM progress_entries
        WHERE goal_id = ANY($1) AND logged_for = $2
        ORDER BY created_at DESC`,
       [ids, day],

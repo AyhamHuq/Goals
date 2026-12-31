@@ -802,13 +802,14 @@ export async function canLogInUnit(
   categoryId: string | null,
   goalUnit: string,
   loggedUnit: string,
+  db: Pick<PoolClient, 'query'> = pool,
 ): Promise<boolean> {
   const goalKey = goalUnit.toLowerCase();
   const loggedKey = loggedUnit.toLowerCase();
   if (goalKey === loggedKey) return true;
   if (!categoryId) return false;
 
-  const { rows } = await pool.query<{ name: string; to_base: string | null }>(
+  const { rows } = await db.query<{ name: string; to_base: string | null }>(
     `SELECT name, to_base FROM category_units
      WHERE category_id = $1 AND status = 'approved' AND lower(name) = ANY($2)`,
     [categoryId, [goalKey, loggedKey]],

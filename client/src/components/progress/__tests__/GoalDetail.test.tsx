@@ -1,14 +1,15 @@
 import React from 'react';
-import { makeGoal as baseGoal } from '../../../test/makeGoal';
+import { changeEntry, makeGoal as baseGoal, makeWeightGoal, readingEntry } from '../../../test/makeGoal';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { GoalWithProgress, ProgressEntry, User } from '../../../types';
 
-const entries: ProgressEntry[] = [
-  { id: 'e2', goal_id: 'g1', value: 12, logged_for: '2026-11-16', note: null, logged_unit: null, logged_value: null, created_at: '2026-11-16T08:00:00Z', updated_at: '' },
-  { id: 'e1', goal_id: 'g1', value: 20, logged_for: '2026-11-15', note: 'Weekend catch-up', logged_unit: 'juz', logged_value: 1, created_at: '2026-11-15T08:00:00Z', updated_at: '' },
+const pageEntries: ProgressEntry[] = [
+  { id: 'e2', goal_id: 'g1', value: 12, logged_for: '2026-11-16', note: null, logged_unit: null, logged_value: null, is_change: false, created_at: '2026-11-16T08:00:00Z', updated_at: '' },
+  { id: 'e1', goal_id: 'g1', value: 20, logged_for: '2026-11-15', note: 'Weekend catch-up', logged_unit: 'juz', logged_value: 1, is_change: false, created_at: '2026-11-15T08:00:00Z', updated_at: '' },
 ];
+let entries = pageEntries;
 const updateEntry = vi.fn();
 const fetchGoalLikes = vi.fn();
 const likeGoal = vi.fn();
@@ -91,6 +92,7 @@ function renderDetail(props: Partial<React.ComponentProps<typeof GoalDetail>> = 
 }
 
 beforeEach(() => {
+  entries = pageEntries;
   [updateEntry, fetchGoalLikes, likeGoal, unlikeGoal].forEach((m) => m.mockReset());
   updateEntry.mockResolvedValue({});
   fetchGoalLikes.mockResolvedValue({ likes_by_date: {} });
@@ -373,4 +375,44 @@ it('keeps the turning point on the line of a long plan, and reads the scale in s
   const at = `${Number(mark.getAttribute('cx')).toFixed(1)},${Number(mark.getAttribute('cy')).toFixed(1)}`;
   expect(screen.getByTestId('plan-line').getAttribute('points')).toContain(at);
   expect([...container.querySelectorAll('svg text')].map((t) => t.textContent)).toEqual(['150', '155', '160']);
+});
+
+describe('a weight goal logged in calories', () => {
+  const open = () => {
+    entries = [
+      changeEntry(-500, { id: 'c2', value: 179.2571 }),
+      readingEntry(179.4, { id: 'r1', logged_for: '2027-01-03' }),
+      changeEntry(200, { id: 'c1', value: 180.0571, logged_for: '2027-01-02' }),
+    ];
+    renderDetail({ goal: makeWeightGoal({ day_entries: [entries[0]] }), selectedDay: '2027-01-04' });
+  };
+
+  it('keeps the weight in pounds and says the rest in calories', () => {
+    open();
+    expect(screen.getByText('179.7')).toBeInTheDocument();
+    expect(screen.getByText('485 calories behind')).toBeInTheDocument();
+    expect(screen.getByText('This day: 500 calories down (plan 384)')).toBeInTheDocument();
+    expect(screen.queryByRole('tablist', { name: 'Show in' })).not.toBeInTheDocument();
+  });
+
+  it('lists what was typed with the weight it led to, and marks weigh-ins', () => {
+    open();
+    expect(screen.getByText('500 calories down')).toHaveTextContent('500 calories down · Mon, Jan 4 · 179.3 pounds');
+    expect(screen.getByText('200 calories up')).toBeInTheDocument();
+    expect(screen.getByText('179.4 pounds')).toHaveTextContent('Sun, Jan 3 · Weigh-in');
+  });
+
+  it('edits a change as a change', async () => {
+    open();
+    await userEvent.click(screen.getAllByRole('button', { name: 'Edit entry' })[0]);
+    const amount = screen.getByRole('spinbutton', { name: 'Amount (calories)' });
+    expect(amount).toHaveValue(500);
+    await userEvent.clear(amount);
+    await userEvent.type(amount, '150');
+    await userEvent.click(screen.getByRole('tab', { name: 'Up' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(updateEntry).toHaveBeenCalledWith({ id: 'c2', data: { change: 150, logged_unit: 'calories', note: undefined } }),
+    );
+  });
 });

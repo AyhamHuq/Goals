@@ -119,6 +119,7 @@ export interface ProgressEntry {
   note: string | null;
   logged_unit: string | null;
   logged_value: number | null;
+  is_change: boolean;
   created_at: Date;
   updated_at: Date;
 }

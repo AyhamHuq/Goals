@@ -1,9 +1,7 @@
 import request from 'supertest';
 import { app } from '../../app';
 
-jest.mock('../../db/pool', () => ({
-  pool: { query: jest.fn() },
-}));
+jest.mock('../../db/pool', () => jest.requireActual('../../test/mockPool').mockPool());
 jest.mock('../../auth/currentMember', () => ({ getCurrentMember: jest.fn() }));
 jest.mock('../../services/notifications/progressHook', () => ({ onProgressLogged: jest.fn() }));
 
@@ -32,6 +30,9 @@ const sampleEntry = {
   logged_unit: null,
   logged_value: null,
 };
+
+/** The goal of an entry of mine, as PUT and DELETE look it up and lock it first */
+const lockedGoal = { rows: [{ goal_id: VALID_UUID, unit: 'minutes', category_id: 'cat-1', goal_type: 'accumulation' }] };
 
 describe('GET /api/progress', () => {
   it('returns progress entries for a goal in my group', async () => {
@@ -137,9 +138,9 @@ describe('POST /api/progress', () => {
     });
 
     it('is not called for an update or a delete of an entry', async () => {
-      mockQuery.mockResolvedValueOnce({ rows: [sampleEntry] });
+      mockQuery.mockResolvedValueOnce(lockedGoal).mockResolvedValueOnce({ rows: [sampleEntry] });
       await request(app).put(`/api/progress/${VALID_UUID}`).send({ value: 9 });
-      mockQuery.mockResolvedValueOnce({ rows: [{ id: VALID_UUID }] });
+      mockQuery.mockResolvedValueOnce(lockedGoal).mockResolvedValueOnce({ rows: [], rowCount: 1 });
       await request(app).delete(`/api/progress/${VALID_UUID}`);
       expect(mockHook).not.toHaveBeenCalled();
     });
@@ -179,6 +180,17 @@ describe('POST /api/progress', () => {
   it('returns 400 when required fields missing', async () => {
     const res = await request(app).post('/api/progress').send({ value: 5 });
     expect(res.status).toBe(400);
+  });
+
+  it.each([
+    ['neither a value nor a change', { value: undefined }],
+    ['both', { change: -500 }],
+    ['a change of 0', { value: undefined, change: 0 }],
+    ['a change with a logged_value', { value: undefined, change: -500, logged_value: 3 }],
+  ])('returns 400 for %s', async (_label, over) => {
+    const res = await request(app).post('/api/progress').send({ ...body, ...over });
+    expect(res.status).toBe(400);
+    expect(mockQuery).not.toHaveBeenCalled();
   });
 
   it('returns 400 when logged_for is invalid date', async () => {
@@ -257,11 +269,12 @@ describe('POST /api/progress', () => {
 
 describe('PUT /api/progress/:id', () => {
   it('updates an entry on my goal, scoped to me in SQL', async () => {
-    mockQuery.mockResolvedValueOnce({ rows: [{ ...sampleEntry, value: '10.00' }] });
+    mockQuery.mockResolvedValueOnce(lockedGoal).mockResolvedValueOnce({ rows: [{ ...sampleEntry, value: '10.00' }] });
     const res = await request(app).put(`/api/progress/${VALID_UUID}`).send({ value: 10 });
     expect(res.status).toBe(200);
     expect(res.body.value).toBe('10.00');
-    expect(mockQuery.mock.calls[0][1]).toEqual([10, VALID_UUID, ME_ID]);
+    expect(mockQuery.mock.calls[0][1]).toEqual([VALID_UUID, ME_ID]);
+    expect(mockQuery.mock.calls[1][1]).toEqual([10, VALID_UUID, ME_ID]);
   });
 
   it('returns 404 when the entry is not on one of my goals', async () => {
@@ -305,23 +318,24 @@ describe('PUT /api/progress/:id', () => {
     });
 
     it('clears the logged unit back to the goal unit without any unit check', async () => {
-      mockQuery.mockResolvedValueOnce({ rows: [sampleEntry] });
+      mockQuery.mockResolvedValueOnce(lockedGoal).mockResolvedValueOnce({ rows: [sampleEntry] });
       const res = await request(app)
         .put(`/api/progress/${VALID_UUID}`)
         .send({ value: 40, logged_unit: null, logged_value: null });
       expect(res.status).toBe(200);
-      expect(mockQuery).toHaveBeenCalledTimes(1);
-      expect(mockQuery.mock.calls[0][1]).toEqual([40, null, null, VALID_UUID, ME_ID]);
+      expect(mockQuery).toHaveBeenCalledTimes(2);
+      expect(mockQuery.mock.calls[1][1]).toEqual([40, null, null, VALID_UUID, ME_ID]);
     });
   });
 });
 
 describe('DELETE /api/progress/:id', () => {
   it('deletes an entry on my goal and returns 204, scoped to me in SQL', async () => {
-    mockQuery.mockResolvedValueOnce({ rows: [sampleEntry] });
+    mockQuery.mockResolvedValueOnce(lockedGoal).mockResolvedValueOnce({ rows: [], rowCount: 1 });
     const res = await request(app).delete(`/api/progress/${VALID_UUID}`);
     expect(res.status).toBe(204);
     expect(mockQuery.mock.calls[0][1]).toEqual([VALID_UUID, ME_ID]);
+    expect(mockQuery.mock.calls[1][1]).toEqual([VALID_UUID, ME_ID]);
   });
 
   it('returns 404 when the entry is not on one of my goals', async () => {

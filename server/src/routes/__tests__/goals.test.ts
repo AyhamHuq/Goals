@@ -1,9 +1,7 @@
 import request from 'supertest';
 import { app } from '../../app';
 
-jest.mock('../../db/pool', () => ({
-  pool: { query: jest.fn() },
-}));
+jest.mock('../../db/pool', () => jest.requireActual('../../test/mockPool').mockPool());
 jest.mock('../../auth/currentMember', () => ({ getCurrentMember: jest.fn() }));
 
 import { pool } from '../../db/pool';
@@ -393,7 +391,8 @@ describe('PUT /api/goals/:id', () => {
         .mockResolvedValueOnce(current())
         .mockResolvedValueOnce(typeRow({ goal_type: 'measurement' }))
         .mockResolvedValueOnce(unitRow())
-        .mockResolvedValueOnce({ rows: [{ ...sampleGoal, goal_type: 'measurement', start_value: '90' }] });
+        .mockResolvedValueOnce({ rows: [{ ...sampleGoal, goal_type: 'measurement', start_value: '90' }] })
+        .mockResolvedValueOnce({ rows: [] }); // its entries: none to work out again
       res = await request(app)
         .put(`/api/goals/${GOAL_ID}`)
         .send({ category_id: CATEGORY_ID, unit: 'books', start_value: 90, target_value: 80 });

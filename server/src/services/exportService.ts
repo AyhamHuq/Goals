@@ -82,7 +82,7 @@ const FAR_PAST = '1900-01-01';
 async function activityCsv({ groupId, from, to }: Window): Promise<string> {
   const { rows } = await pool.query(
     `SELECT pe.logged_for::text AS day, u.display_name AS member, g.title, c.name AS category,
-            pe.value, g.unit, pe.note
+            ROUND(pe.value, 2) AS value, g.unit, pe.note
      FROM progress_entries pe
      JOIN goals g ON g.id = pe.goal_id
      JOIN users u ON u.id = g.user_id

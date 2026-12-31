@@ -77,6 +77,12 @@ export default function PaceChart({ points, days, start, target, plan, planLabel
     projectionEnd = { x: x(endDay), y: y(last.value + dir * projection.perDay * (endDay - last.day)) };
   }
 
+  // Two turning points close together: their labels lean away from each other, not over one another
+  const lean = (i: number) => {
+    const near = (j: number) => turns[j] !== undefined && Math.abs(x(turns[j].day) - x(turns[i].day)) < 48;
+    return near(i + 1) ? '-100%' : near(i - 1) ? '0' : '-50%';
+  };
+
   const todayPct = (todayX / W) * 100;
   const showTodayLabel = turns.length === 0 && labels.today !== null && todayPct > 14 && todayPct < 86;
   const scale = turns.length > 0 ? [...new Set([bottom, (bottom + top) / 2, top].map((v) => Math.round(v * 10) / 10))] : [];
@@ -120,8 +126,8 @@ export default function PaceChart({ points, days, start, target, plan, planLabel
       </svg>
       <Box sx={{ position: 'relative', height: 16, mt: 1, fontSize: 11, color: COLORS.muted, fontWeight: 500 }}>
         <Box component="span" sx={{ position: 'absolute', left: 0 }}>{labels.start}</Box>
-        {turns.map((t) => (
-          <Box component="span" key={t.day} sx={{ position: 'absolute', left: `${(x(t.day) / W) * 100}%`, transform: 'translateX(-50%)' }}>
+        {turns.map((t, i) => (
+          <Box component="span" key={t.day} sx={{ position: 'absolute', left: `${(x(t.day) / W) * 100}%`, transform: `translateX(${lean(i)})`, whiteSpace: 'nowrap' }}>
             {t.label}
           </Box>
         ))}

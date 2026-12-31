@@ -13,16 +13,18 @@ import {
   Typography,
 } from '@mui/material';
 import { differenceInCalendarDays, format, isToday as isTodayDate, isYesterday, parseISO } from 'date-fns';
-import { CategoryUnit, GoalWithProgress, ProgressEntry } from '../../types';
+import { GoalWithProgress, ProgressEntry } from '../../types';
 import { fetchGoalLikes, likeGoal, unlikeGoal } from '../../api/likes';
 import { UpdateProgressInput } from '../../api/progress';
 import { useProgress, useUpdateProgress, useDeleteProgress } from '../../hooks/useProgress';
 import { useUserContext } from '../../context/UserContext';
 import { useToast } from '../Toast';
 import { convertUnit, convertibleUnits } from '../../constants/unitConversions';
+import { changeUnitOf, dayChangeText, entryChangeText, readingName, readingUnits } from '../../utils/readingChanges';
+import { amountText } from '../../utils/units';
 import { fmtPlanned, fmtValue, getMonthlyLabel } from '../../utils/frequency';
 import {
-  currentPart, goalFigures, isResting, legOn, paceColor, paceStatus, PaceStatus, progressSeries, projectFinish, shownAmount,
+  currentPart, goalFigures, isResting, legOn, paceColor, paceStatus, PaceStatus, progressSeries, projectFinish, shownAmount, shownDelta,
 } from '../../utils/pace';
 import PhaseList from './PhaseList';
 import { formatLongDate, formatShortDate } from '../../utils/dates';
@@ -74,23 +76,27 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 
 function EditEntryRow({
   entry,
-  goalUnit,
-  categoryUnits,
+  goal,
   onSave,
   onCancel,
 }: {
   entry: ProgressEntry;
-  goalUnit: string;
-  categoryUnits: readonly CategoryUnit[] | undefined;
+  goal: GoalWithProgress;
   onSave: (id: string, data: UpdateProgressInput) => void;
   onCancel: () => void;
 }) {
-  const units = convertibleUnits(goalUnit, categoryUnits);
+  const goalUnit = goal.unit;
+  const categoryUnits = goal.category?.units;
+  const units = entry.is_change ? convertibleUnits(goalUnit, categoryUnits) : readingUnits(goal);
   // Open in the unit the entry was logged in, when it can still be shown in it
   const named = (name: string) => units.find((u) => u.toLowerCase() === name.toLowerCase());
   const loggedUnit = entry.logged_unit !== null && entry.logged_value !== null ? named(entry.logged_unit) : undefined;
-  const [unit, setUnit] = useState(loggedUnit ?? named(goalUnit) ?? goalUnit);
-  const [val, setVal] = useState(String(round2(Number(loggedUnit ? entry.logged_value : entry.value))));
+  const isChange = entry.is_change;
+  const [unit, setUnit] = useState(loggedUnit ?? (isChange ? entry.logged_unit! : (named(goalUnit) ?? goalUnit)));
+  const [direction, setDirection] = useState<'up' | 'down'>(Number(entry.logged_value) < 0 ? 'down' : 'up');
+  const [val, setVal] = useState(
+    String(round2(isChange ? Math.abs(Number(entry.logged_value)) : Number(loggedUnit ? entry.logged_value : entry.value))),
+  );
   const [note, setNote] = useState(entry.note ?? '');
   const inGoalUnit = unit.toLowerCase() === goalUnit.toLowerCase();
 
@@ -102,6 +108,11 @@ function EditEntryRow({
 
   const save = () => {
     const n = parseFloat(val);
+    if (isChange) {
+      if (!(n > 0)) return;
+      onSave(entry.id, { change: direction === 'down' ? -n : n, logged_unit: unit, note: note.trim() || undefined });
+      return;
+    }
     onSave(entry.id, {
       value: inGoalUnit ? n : round2(convertUnit(n, unit, goalUnit, categoryUnits)),
       note: note.trim() || undefined,
@@ -120,6 +131,16 @@ function EditEntryRow({
           value={unit}
           onChange={changeUnit}
           sx={{ flexBasis: '100%' }}
+        />
+      )}
+      {isChange && (
+        <SegmentedControl
+          ariaLabel="Direction"
+          size="small"
+          options={[{ value: 'down', label: 'Down' }, { value: 'up', label: 'Up' }]}
+          value={direction}
+          onChange={setDirection}
+          sx={{ alignSelf: 'center' }}
         />
       )}
       <TextField
@@ -189,8 +210,9 @@ export default function GoalDetail({
   const base = isMeasurement
     ? { current: goal.current_value, target: goal.target_value, expected: goal.expected_value, unit: goal.unit, isApprox: false }
     : goalFigures(goal);
-  const unitOptions = convertibleUnits(base.unit, categoryUnits);
+  const unitOptions = isMeasurement ? readingUnits(goal) : convertibleUnits(base.unit, categoryUnits);
   const canToggleUnit = unitOptions.length > 1;
+  const changeUnit = changeUnitOf(goal);
   const [displayUnit, setDisplayUnit] = useState(base.unit);
   useEffect(() => setDisplayUnit(base.unit), [goal.id, base.unit]);
   const conv = (v: number) => convertUnit(v, base.unit, displayUnit, categoryUnits);
@@ -215,6 +237,10 @@ export default function GoalDetail({
     const raw = (conv(base.current) - conv(base.expected)) * (leg?.direction === -1 ? -1 : 1);
     const amount = round1(Math.abs(raw));
     statusText = amount === 0 ? 'On pace' : `${fmtValue(amount)} ${raw > 0 ? 'ahead' : 'behind'}`;
+    if (changeUnit) {
+      const delta = shownDelta(goal, selectedDay);
+      statusText = delta.amount === 0 ? 'On pace' : `${amountText(delta.amount, delta.unit)} ${delta.ahead ? 'ahead' : 'behind'}`;
+    }
   }
 
   const length = goalLength(goal);
@@ -234,7 +260,9 @@ export default function GoalDetail({
   else if (part) {
     caption = `${part.direction < 0 ? 'Lower' : 'Higher'} is better until ${formatShortDate(part.until)}`;
     const span = goalLength({ start_date: part.from_date, end_date: part.until });
-    captionRight = `${fmtValue(round1((Math.abs(part.to - part.from) / span) * 7))} ${goal.unit} a week`;
+    captionRight =
+      dayChangeText(goal, selectedDay, dayLabel === 'Today') ??
+      `${fmtValue(round1((Math.abs(part.to - part.from) / span) * 7))} ${goal.unit} a week`;
   } else if (!oneMonth && goal.on_track) {
     caption = `On course to finish by ${formatShortDate(goal.end_date)}`;
     const due = isMeasurement ? 0 : plannedOn(goal, selectedDay);
@@ -292,7 +320,7 @@ export default function GoalDetail({
   };
 
   const handleSaveEntry = async (id: string, data: UpdateProgressInput) => {
-    if (data.value === undefined || isNaN(data.value) || data.value <= 0) return;
+    if (data.change === undefined && !(data.value !== undefined && data.value > 0)) return;
     try {
       await updateProgress.mutateAsync({ id, data });
       showToast({ message: 'Entry updated', severity: 'success' });
@@ -391,7 +419,7 @@ export default function GoalDetail({
     >
       <Box component="figcaption" sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, fontSize: 13, fontWeight: 600 }}>
         <span>{caption}</span>
-        {captionRight && <Box component="span" sx={{ color: COLORS.muted, fontWeight: 500 }}>{captionRight}</Box>}
+        {captionRight && <Box component="span" sx={{ color: COLORS.muted, fontWeight: 500, textAlign: 'right' }}>{captionRight}</Box>}
       </Box>
       <PaceChart
         points={points}
@@ -447,15 +475,20 @@ export default function GoalDetail({
     const iCheered = !!currentUserId && likers.includes(currentUserId);
     const names = likers.map(nameOf).join(', ');
     const converted = entry.logged_unit && entry.logged_unit !== goal.unit && entry.logged_value !== null;
-    const amount = converted
+    const reading = `${fmtValue(Number(entry.value))} ${goal.unit}`;
+    const amount = entry.is_change
+      ? entryChangeText(entry)
+      : converted
       ? `${isMeasurement ? '' : '+'}${fmtValue(Number(entry.logged_value))} ${entry.logged_unit}`
       : `${isMeasurement ? '' : '+'}${fmtValue(Number(entry.value))} ${goal.unit}`;
-    const meta = converted ? ` · ${entryDay(entry.logged_for)} · ${fmtValue(Number(entry.value))} ${goal.unit}` : ` · ${entryDay(entry.logged_for)}`;
+    let meta = ` · ${entryDay(entry.logged_for)}`;
+    if (converted || entry.is_change) meta += ` · ${reading}`;
+    else if (changeUnit) meta += ` · ${readingName(goal.unit)}`;
 
     if (editingId === entry.id) {
       return (
         <Box key={entry.id} sx={{ px: variant === 'panel' ? 0 : 2 }}>
-          <EditEntryRow entry={entry} goalUnit={goal.unit} categoryUnits={categoryUnits} onSave={handleSaveEntry} onCancel={() => setEditingId(null)} />
+          <EditEntryRow entry={entry} goal={goal} onSave={handleSaveEntry} onCancel={() => setEditingId(null)} />
         </Box>
       );
     }
@@ -593,7 +626,7 @@ export default function GoalDetail({
           >
             <Box sx={{ maxWidth: 560, mx: 'auto', px: 2.5 }}>
               <Button variant="contained" size="large" fullWidth startIcon={<PlusIcon size={18} />} onClick={() => setLogOpen(true)}>
-                Log {goal.unit}
+                Log {changeUnit ?? goal.unit}
               </Button>
             </Box>
           </Box>

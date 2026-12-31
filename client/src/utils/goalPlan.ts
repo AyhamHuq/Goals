@@ -343,6 +343,11 @@ export function progressOf(goal: PlanGoal, current: number, day: string): number
 }
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
+/** Readings keep four decimals: two of a pound are 35 calories. */
+const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
+
+/** Readings worked out from logged changes are stored rounded: right on the plan must not read as behind. */
+const READING_SLACK = 0.0001;
 
 /** Progress and pace for `current` (the amount so far, or the latest reading) on `day`. */
 export function paceOf(goal: PlanGoal, current: number, day: string): GoalPace {
@@ -352,9 +357,9 @@ export function paceOf(goal: PlanGoal, current: number, day: string): GoalPace {
   if (goal.goal_type === 'measurement') {
     const phase = phaseOn(goal, day);
     if (expected === null || !phase || pathLength(goal) === 0) return { percentage, expected: null, onTrack: null };
-    if (phase.direction === 0) return { percentage, expected: round2(expected), onTrack: null };
-    const onTrack = phase.direction < 0 ? current <= expected : current >= expected;
-    return { percentage, expected: round2(expected), onTrack };
+    if (phase.direction === 0) return { percentage, expected: round4(expected), onTrack: null };
+    const onTrack = (current - expected) * phase.direction >= -READING_SLACK;
+    return { percentage, expected: round4(expected), onTrack };
   }
   const shown = goal.frequency_type === 'total' ? round2(expected!) : expected!;
   return { percentage, expected: shown, onTrack: current >= expected! };

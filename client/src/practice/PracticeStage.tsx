@@ -31,6 +31,8 @@ const styles = (
         bottom: 'var(--view-bottom, 0px) !important',
         maxHeight: 'calc(100% - var(--tour-room, calc(var(--app-top) + 16px)) - var(--view-bottom, 0px)) !important',
       },
+      // "Progress logged" would come up over the top of Today, on what the next step is about
+      '.MuiSnackbar-root.MuiSnackbar-root.MuiSnackbar-root': { top: 'auto !important', bottom: '10px !important', pointerEvents: 'none' },
     }}
   />
 );

@@ -213,7 +213,7 @@ export default function PersonalDashboard() {
   const canAddGoal = isCurrentPeriod || isFuture;
   // Today itself needs no way back to it
   const backToToday = !isToday && (
-    <Button variant="text" size="small" onClick={goToToday} sx={{ minHeight: 32, my: -0.75, px: 1 }}>
+    <Button data-tour="back-to-today" variant="text" size="small" onClick={goToToday} sx={{ minHeight: 32, my: -0.75, px: 1 }}>
       Back to today
     </Button>
   );
@@ -309,9 +309,9 @@ export default function PersonalDashboard() {
         {deleteDialog}
         {deepLinkLog}
         <Box component="header" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 2 }}>
-          <Box sx={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+          <Box data-tour="day" data-tour-id={selectedDay} sx={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <Typography component="span" sx={{ fontSize: 14, fontWeight: 600, color: COLORS.muted }}>
+              <Typography data-tour={isFuture ? 'day-ahead' : undefined} component="span" sx={{ fontSize: 14, fontWeight: 600, color: COLORS.muted }}>
                 {weekday}
                 {data ? ` · day ${data.days_elapsed} of ${data.days_in_month}` : ''}
                 {isFuture ? ' · planning ahead' : ''}
@@ -361,8 +361,8 @@ export default function PersonalDashboard() {
       {deleteDialog}
       {deepLinkLog}
       <Box component="header" sx={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 1.5, pt: 1.5 }}>
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-          <Typography component="span" sx={{ fontSize: 13, fontWeight: 600, color: COLORS.muted, letterSpacing: '0.02em' }}>
+        <Box data-tour="day" data-tour-id={selectedDay} sx={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+          <Typography data-tour={isFuture ? 'day-ahead' : undefined} component="span" sx={{ fontSize: 13, fontWeight: 600, color: COLORS.muted, letterSpacing: '0.02em' }}>
             {weekday}
             {isFuture ? ' · planning ahead' : ''}
           </Typography>

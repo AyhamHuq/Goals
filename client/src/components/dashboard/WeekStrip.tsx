@@ -8,9 +8,10 @@ import { BackIcon, ChevronRightIcon } from '../shell/icons';
 
 const shiftWeek = (day: string, weeks: number) => format(addDays(parseISO(day), weeks * 7), 'yyyy-MM-dd');
 
-function WeekArrow({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+function WeekArrow({ label, tour, onClick, children }: { label: string; tour: string; onClick: () => void; children: React.ReactNode }) {
   return (
     <ButtonBase
+      data-tour={tour}
       aria-label={label}
       onClick={onClick}
       sx={{
@@ -49,6 +50,7 @@ export default function WeekStrip({ userId, selectedDay, today, onSelect, varian
   return (
     <Box
       component="nav"
+      data-tour="week"
       aria-label="Week"
       sx={
         desktop
@@ -56,7 +58,7 @@ export default function WeekStrip({ userId, selectedDay, today, onSelect, varian
           : { display: 'grid', gridTemplateColumns: '28px repeat(7, minmax(0, 1fr)) 28px', gap: 0.5, mx: -0.5 }
       }
     >
-      <WeekArrow label="Previous week" onClick={() => onSelect(shiftWeek(selectedDay, -1))}>
+      <WeekArrow label="Previous week" tour="week-previous" onClick={() => onSelect(shiftWeek(selectedDay, -1))}>
         <BackIcon size={18} />
       </WeekArrow>
       {days.map((d) => {
@@ -64,6 +66,8 @@ export default function WeekStrip({ userId, selectedDay, today, onSelect, varian
         return (
           <ButtonBase
             key={d.date}
+            data-tour="week-day"
+            data-tour-id={d.date}
             onClick={() => onSelect(d.date)}
             aria-label={`${d.label}${isClosed ? ', closed out' : ''}`}
             aria-current={d.isSelected ? 'date' : undefined}
@@ -97,7 +101,7 @@ export default function WeekStrip({ userId, selectedDay, today, onSelect, varian
           </ButtonBase>
         );
       })}
-      <WeekArrow label="Next week" onClick={() => onSelect(shiftWeek(selectedDay, 1))}>
+      <WeekArrow label="Next week" tour="week-next" onClick={() => onSelect(shiftWeek(selectedDay, 1))}>
         <ChevronRightIcon size={18} />
       </WeekArrow>
     </Box>

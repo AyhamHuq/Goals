@@ -191,7 +191,7 @@ export default function ProgressLogDialog({ open, onClose, goal, initialAmount }
           <SegmentedControl
             ariaLabel="Unit"
             size="small"
-            options={availableUnits.map((u) => ({ value: u, label: u }))}
+            options={availableUnits.map((u) => ({ value: u, label: u, tour: `log-unit-${u}` }))}
             value={logUnit}
             onChange={(u) => {
               setLogUnit(u);
@@ -217,6 +217,7 @@ export default function ProgressLogDialog({ open, onClose, goal, initialAmount }
               setValue(e.target.value);
               if (error) setError('');
             }}
+            data-tour="log-amount"
             inputProps={{
               'aria-label': byReading ? `Current ${logUnit}` : `Amount (${logUnit})`,
               inputMode: 'decimal',
@@ -260,13 +261,13 @@ export default function ProgressLogDialog({ open, onClose, goal, initialAmount }
           </Typography>
         )}
         {!byChange && logUnit !== goal.unit && valid && (
-          <Typography sx={{ mt: -1.5, textAlign: 'center', fontSize: 12, color: COLORS.muted }}>
+          <Typography data-tour="log-converted" sx={{ mt: -1.5, textAlign: 'center', fontSize: 12, color: COLORS.muted }}>
             Saved as {fmtValue(round2(convertUnit(num, logUnit, goal.unit, categoryUnits)))} {goal.unit}
           </Typography>
         )}
 
         {showPresets && (
-          <Box sx={{ display: 'flex', gap: 1, justifyContent: 'center', flexWrap: 'wrap' }}>
+          <Box data-tour="log-amounts" sx={{ display: 'flex', gap: 1, justifyContent: 'center', flexWrap: 'wrap' }}>
             {presets.map((p) => {
               const selected = !byReading && valid && round2(num) === p;
               const sign = byReading ? p > 0 : !byChange || direction === 'up';
@@ -306,6 +307,7 @@ export default function ProgressLogDialog({ open, onClose, goal, initialAmount }
         )}
 
         <TextField
+          data-tour="log-note"
           label="Note (optional)"
           value={note}
           onChange={(e) => setNote(e.target.value)}

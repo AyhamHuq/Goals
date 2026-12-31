@@ -24,6 +24,7 @@ export type Scenario = (store: PracticeStore, family: Family) => void;
 export interface PracticeSession {
   chapter: string;
   store: PracticeStore;
+  family: Family;
   adapter: PracticeAdapter;
 }
 
@@ -33,5 +34,5 @@ const scenarios = import.meta.glob<Scenario>('./scenarios/*.ts', { eager: true, 
 export function startPractice(chapter: string, person: PracticePerson | null): PracticeSession {
   const family = buildFamily(person);
   scenarios[`./scenarios/${chapter}.ts`]?.(family.store, family);
-  return { chapter, store: family.store, adapter: practiceAdapterFor(family.store) };
+  return { chapter, store: family.store, family, adapter: practiceAdapterFor(family.store) };
 }

@@ -4,8 +4,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { MeResponse } from '../api/auth';
 import { ME_QUERY_KEY } from '../hooks/useMe';
 import { PracticeContext } from './PracticeContext';
-import type { PracticeControls } from './PracticeContext';
+import type { PracticeControls, Visitor } from './PracticeContext';
 import { setPractice } from './practiceMode';
+import { PracticeStage } from './PracticeStage';
 import type { PracticeSession } from './session';
 
 const START = '/dashboard';
@@ -13,6 +14,7 @@ const START = '/dashboard';
 interface Running {
   session: PracticeSession;
   client: QueryClient;
+  visitor: Visitor;
 }
 
 /** A cache for one practice session. Its answers come from memory, so being offline does not matter. */
@@ -83,7 +85,7 @@ export function PracticeProvider({ client, children }: { client: QueryClient; ch
   }, []);
 
   const enter = useCallback(
-    async (chapter: string, path = START) => {
+    async (chapter: string, path = START, hasGoals = false) => {
       if (busy.current) return;
       busy.current = true;
       try {
@@ -92,6 +94,7 @@ export function PracticeProvider({ client, children }: { client: QueryClient; ch
         const member = client.getQueryData<MeResponse>(ME_QUERY_KEY)?.member;
         const session = startPractice(chapter, member ?? null);
         const practice = practiceClient();
+        const visitor = current.current?.visitor ?? { id: member?.id ?? null, hasGoals };
         // What a relative or the admin does shows at once; the member's own actions refresh the
         // screens the way they do in the real app
         session.store.on(({ by }) => {
@@ -105,7 +108,7 @@ export function PracticeProvider({ client, children }: { client: QueryClient; ch
           }
           pushPath(path);
           setPractice(session.adapter);
-          return { session, client: practice };
+          return { session, client: practice, visitor };
         });
       } finally {
         busy.current = false;
@@ -121,7 +124,8 @@ export function PracticeProvider({ client, children }: { client: QueryClient; ch
       try {
         await swapApp(async () => {
           await goBackTo(enteredFrom.current);
-          pushPath(path);
+          // Practice started from the tour page and goes back to it: one page, not two
+          if (window.location.pathname + window.location.search !== path) pushPath(path);
           setPractice(null);
           return null;
         });
@@ -139,6 +143,8 @@ export function PracticeProvider({ client, children }: { client: QueryClient; ch
       on: running !== null,
       chapter: running?.session.chapter ?? null,
       store: running?.session.store ?? null,
+      family: running?.session.family ?? null,
+      visitor: running?.visitor ?? null,
       enter,
       leave,
     }),
@@ -148,7 +154,11 @@ export function PracticeProvider({ client, children }: { client: QueryClient; ch
   const shown = running?.client ?? client;
   return (
     <PracticeContext.Provider value={controls}>
-      {!switching && <QueryClientProvider client={shown}>{children}</QueryClientProvider>}
+      {!switching && (
+        <QueryClientProvider client={shown}>
+          {running ? <PracticeStage onLeave={() => void leave()}>{children}</PracticeStage> : children}
+        </QueryClientProvider>
+      )}
     </PracticeContext.Provider>
   );
 }

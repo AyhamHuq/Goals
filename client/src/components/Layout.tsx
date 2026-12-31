@@ -44,7 +44,7 @@ export default function Layout() {
   const showTabs = !isDesktop && !goalDetailOpen && !location.pathname.startsWith('/members');
 
   return (
-    <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: COLORS.bg }}>
+    <Box sx={{ display: 'flex', minHeight: 'calc(100vh - var(--app-top, 0px))', bgcolor: COLORS.bg }}>
       {isDesktop && <SideNav onOpenNotifications={actions.openNotifications} />}
 
       <Box

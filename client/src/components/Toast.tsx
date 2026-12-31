@@ -69,8 +69,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
         sx={{
           top: {
-            xs: 'calc(env(safe-area-inset-top, 0px) + 16px) !important',
-            sm: '16px !important',
+            xs: 'calc(env(safe-area-inset-top, 0px) + var(--app-top, 0px) + 16px) !important',
+            sm: 'calc(var(--app-top, 0px) + 16px) !important',
           },
         }}
       >

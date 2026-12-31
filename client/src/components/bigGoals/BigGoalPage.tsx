@@ -121,7 +121,7 @@ export default function BigGoalPage({ id }: { id: string }) {
           flexDirection: 'column',
           gap: 2,
           // Phones: "Mark as achieved" rests at the bottom of a short page
-          ...(!desktop && { minHeight: 'calc(100dvh - 60px - env(safe-area-inset-top, 0px))' }),
+          ...(!desktop && { minHeight: 'calc(100dvh - 60px - var(--app-top, 0px) - env(safe-area-inset-top, 0px))' }),
         }}
       >
         <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>

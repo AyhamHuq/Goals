@@ -123,3 +123,11 @@ it('a slow phone gets longer to close a form by itself', async () => {
   await waitFor(() => expect(escapes).toHaveBeenCalled());
   document.removeEventListener('keydown', escapes, true);
 });
+
+it('a skipped form is gone before the next step counts as there', async () => {
+  await startAt(schedules, 'Check your plan');
+  await press('Skip this step');
+  // It goes back through its own pages first, one at a time
+  await stepShown('Coming up and Ended');
+  expect(document.querySelector('[data-tour="goal-form"]')?.closest('.MuiModal-root:not([aria-hidden="true"])') ?? null).toBeNull();
+});

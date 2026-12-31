@@ -231,8 +231,10 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
       const modal = topModal();
       sheetOpenFor += Math.min(now - lastLook, LONG_FRAME);
       lastLook = now;
-      if (modal && !step?.needs && !(target && modal.contains(target)) && tries < SHEET_TRIES) {
-        if (sheetOpenFor >= at.grace + tries * SHEET_GRACE) {
+      // After the last try too, it gets a moment to go: Back must not find a form on its way out
+      const patient = sheetOpenFor < at.grace + SHEET_TRIES * SHEET_GRACE;
+      if (modal && !step?.needs && !(target && modal.contains(target)) && patient) {
+        if (tries < SHEET_TRIES && sheetOpenFor >= at.grace + tries * SHEET_GRACE) {
           tries += 1;
           closeTopModal();
         }

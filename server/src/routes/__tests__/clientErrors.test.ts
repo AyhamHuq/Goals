@@ -117,10 +117,21 @@ describe('POST /api/client-errors', () => {
       'status',
       'appVersion',
       'componentStack',
+      'practice',
       'memberId',
     ]) {
       expect(fields).not.toHaveProperty(key);
     }
+  });
+
+  it('logs which tour chapter a crash in the practice family happened in, and counts it as any other', async () => {
+    const res = await request(app)
+      .post('/api/client-errors')
+      .send({ ...report, kind: 'render', practice: 'big-goals' });
+    expect(res.status).toBe(204);
+    expect(loggedFields()).toMatchObject({ ...report, kind: 'render', practice: 'big-goals' });
+    const counted = await samples('goals_client_errors_total');
+    expect(counted.map((s) => s.labels)).toEqual([{ kind: 'render' }]);
   });
 
   it('accepts every kind', async () => {
@@ -237,6 +248,10 @@ describe('POST /api/client-errors validation', () => {
     rejected({ ...report, appVersion: 'v'.repeat(65) }));
   it('rejects a request id that is not a sane id', () =>
     rejected({ ...report, requestId: 'has spaces and "quotes"' }));
+  it.each(['', 'Big goals', 'BIG', 'a/b', 'a\nb', 'a\n', 'x'.repeat(41), true, null])(
+    'rejects a practice value that is not a chapter id: %j',
+    (practice) => rejected({ ...report, practice }),
+  );
   it('rejects a non-integer or out-of-range status', async () => {
     await rejected({ ...report, status: 'abc' });
     await rejected({ ...report, status: 1.5 });
@@ -257,6 +272,7 @@ describe('POST /api/client-errors validation', () => {
         path: '/' + 'p'.repeat(499),
         componentStack: 'c'.repeat(4000),
         appVersion: 'v'.repeat(64),
+        practice: 'x'.repeat(40),
       });
     expect(res.status).toBe(204);
   });

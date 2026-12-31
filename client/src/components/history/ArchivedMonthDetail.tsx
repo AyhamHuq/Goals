@@ -171,6 +171,7 @@ export default function ArchivedMonthDetail({ periodKey, userId, variant = 'mobi
   return (
     <Box
       component="article"
+      data-tour="month-detail"
       aria-label={periodKeyToLabel(periodKey)}
       sx={{
         bgcolor: COLORS.surface,

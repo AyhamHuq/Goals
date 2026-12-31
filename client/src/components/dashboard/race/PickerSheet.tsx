@@ -116,6 +116,8 @@ export default function PickerSheet({ open, onClose, title, groups, selectedId, 
                 return (
                   <ButtonBase
                     key={item.id}
+                    data-tour="picker-item"
+                    data-tour-id={item.id}
                     disabled={item.disabled}
                     aria-pressed={on}
                     onClick={() => onPick(item.id)}

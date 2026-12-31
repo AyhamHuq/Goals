@@ -512,7 +512,7 @@ export default function GoalDetail({
     }
 
     return (
-      <Box key={entry.id} sx={{ display: 'flex', alignItems: 'center', gap: 1.5, px: variant === 'panel' ? 0 : 2, py: 1.5 }}>
+      <Box key={entry.id} data-tour="entry" sx={{ display: 'flex', alignItems: 'center', gap: 1.5, px: variant === 'panel' ? 0 : 2, py: 1.5 }}>
         <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' }}>
           <Typography component="span" sx={{ fontSize: 15, fontWeight: 600 }}>
             {amount}
@@ -527,6 +527,7 @@ export default function GoalDetail({
 
         {showCheers && readOnly && currentUserId && !loggedAhead && (
           <ButtonBase
+            data-tour="cheer"
             onClick={() => handleCheer(date)}
             aria-pressed={iCheered}
             aria-label={

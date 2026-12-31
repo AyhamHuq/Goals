@@ -36,9 +36,11 @@ const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 const mainOf = (units: CategoryUnit[]) => units.find((u) => u.is_main) ?? units[0];
 
 /** One of the two picker buttons: a small label over the current choice, and a chevron. */
-function PickerButton({ label, value, onClick, sx }: { label: string; value: string; onClick: () => void; sx?: object }) {
+function PickerButton({ label, value, onClick, tour, sx }: { label: string; value: string; onClick: () => void; tour?: string; sx?: object }) {
   return (
     <ButtonBase
+      data-tour={tour}
+      data-tour-id={value}
       onClick={onClick}
       aria-haspopup="dialog"
       sx={{
@@ -346,7 +348,7 @@ export default function GoalTypeRace({
   }
 
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', gap: isDesktop ? 2 : 1.5 }}>
+    <Box data-tour="race" sx={{ display: 'flex', flexDirection: 'column', gap: isDesktop ? 2 : 1.5 }}>
       <Box sx={{ display: 'flex', flexWrap: hasSeasons && !isDesktop ? 'wrap' : 'nowrap', gap: 1 }}>
         <PickerButton
           label="Goal type"
@@ -359,6 +361,7 @@ export default function GoalTypeRace({
             label="Over"
             value={seasonName ?? monthName}
             onClick={() => setSheet('over')}
+            tour="race-over"
             sx={isDesktop ? { width: 200 } : { flex: '1 1 40%', minWidth: 0 }}
           />
         )}
@@ -367,6 +370,7 @@ export default function GoalTypeRace({
             label="Show in"
             value={unit.name}
             onClick={() => setSheet('unit')}
+            tour="race-unit"
             sx={hasSeasons && !isDesktop ? { flex: '1 1 100%' } : { width: 128, flexShrink: 0 }}
           />
         )}

@@ -44,6 +44,7 @@ export default function ChallengeCard({
     <Box
       component="section"
       aria-label="Gift card challenge"
+      data-tour="challenge"
       sx={{
         bgcolor: COLORS.challenge.bg,
         border: `1px solid ${COLORS.challenge.border}`,

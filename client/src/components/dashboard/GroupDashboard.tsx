@@ -50,6 +50,8 @@ function GoalRow({ goal, day, onOpen }: { goal: GoalWithProgress; day: string; o
   const color = barColor(goal, day);
   return (
     <ButtonBase
+      data-tour="person-goal"
+      data-tour-id={goal.id}
       onClick={onOpen}
       sx={{
         width: '100%',
@@ -114,6 +116,8 @@ function PeopleList({
           return (
             <Box component="li" key={user.id}>
               <ButtonBase
+                data-tour="person"
+                data-tour-id={user.id}
                 onClick={() => shown.length > 0 && setExpanded(open ? null : user.id)}
                 aria-expanded={shown.length > 0 ? open : undefined}
                 disabled={shown.length === 0}
@@ -183,6 +187,8 @@ function PeopleGrid({
           <Box
             component="article"
             key={user.id}
+            data-tour="person"
+            data-tour-id={user.id}
             sx={{ ...CARD_SX, border: isMe ? `2px solid ${COLORS.ink}` : CARD_SX.border, p: 2.25, display: 'flex', flexDirection: 'column', gap: 1.75 }}
           >
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
@@ -237,7 +243,7 @@ export default function GroupDashboard() {
       ariaLabel="Group by"
       options={[
         { value: 'people', label: 'People' },
-        { value: 'type', label: 'By goal type' },
+        { value: 'type', label: 'By goal type', tour: 'by-goal-type' },
       ]}
       value={view}
       onChange={setView}
@@ -287,7 +293,7 @@ export default function GroupDashboard() {
 
       {content}
 
-      <BottomSheet open={!!openGoal} onClose={() => setOpenGoal(null)} maxWidth="sm" ariaLabel={openGoal ? goalTitle(openGoal.goal) : undefined}>
+      <BottomSheet open={!!openGoal} onClose={() => setOpenGoal(null)} maxWidth="sm" tour="goal-sheet" ariaLabel={openGoal ? goalTitle(openGoal.goal) : undefined}>
         {openGoal && (
           <GoalDetail
             goal={openGoal.goal}

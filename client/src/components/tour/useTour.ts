@@ -25,6 +25,8 @@ const GONE = 300;
 const TARGET_GONE = 1200;
 /** Use of a control ends the step when it has been left alone this long */
 const USED = 700;
+/** Used by typing: a tap only puts the cursor in it */
+const TYPED_IN = 'textarea, input:not([type="range"], [type="checkbox"], [type="radio"])';
 
 /** looking: still landing. none: points at nothing. lost: what it points at is not on the screen */
 export type Light = 'looking' | 'lit' | 'none' | 'lost';
@@ -354,19 +356,33 @@ export function useTour(chapter: Chapter, { store, family, leave }: Practice) {
       if (done && 'event' in done && event.by === store.meId && event.type === done.event && (done.if?.(event, family) ?? true)) finish();
     });
     // Caught on the way down: the app stops some clicks on their way up
-    const onUse = (event: Event) => {
-      const on = event.target as Node;
-      if (done && 'used' in done && open.current?.contains(on) && findTarget(done.used, family)?.contains(on)) usedAt = performance.now();
+    const isUse = ({ type, target }: Event) => {
+      const on = target as Element;
+      return !!done && 'used' in done && !!open.current?.contains(on) && !!findTarget(done.used, family)?.contains(on)
+        && (type === 'input' || !on.matches(TYPED_IN));
     };
-    document.addEventListener('input', onUse, true);
-    document.addEventListener('click', onUse, true);
+    const onUse = (event: Event) => {
+      if (isUse(event)) usedAt = performance.now();
+    };
+    // A slider is let go anywhere: past its end, or beside it when moving it moved the page. A button
+    // is not used by that, only by a click on it.
+    let held = false;
+    const onHold = (event: Event) => {
+      held = event.type === 'pointerdown' && isUse(event) && !(event.target as Element).closest('button, a');
+      if (held) usedAt = null;
+    };
+    const onLetGo = () => {
+      if (held) usedAt = performance.now();
+      held = false;
+    };
+    const listeners = { input: onUse, click: onUse, pointerdown: onHold, pointercancel: onHold, pointerup: onLetGo };
+    Object.entries(listeners).forEach(([kind, listener]) => document.addEventListener(kind, listener, true));
     tick();
     return () => {
       stopped = true;
       cancelAnimationFrame(frame);
       stopListening();
-      document.removeEventListener('input', onUse, true);
-      document.removeEventListener('click', onUse, true);
+      Object.entries(listeners).forEach(([kind, listener]) => document.removeEventListener(kind, listener, true));
     };
   }, [at, before, chapter.name, ended, family, host, land, place, setReach, step, steps, store]);
 

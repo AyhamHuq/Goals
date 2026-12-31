@@ -243,8 +243,7 @@ Steps, briefly:
 | is tapping its target, which opens something | `do: { shows: 'log-sheet' }` |
 | happens in something an earlier step opened | `needs: 'log-sheet'`: closing it returns to the step that opens it |
 | ends with something saved | `do: { event: 'logged' }`, any event in `PracticeEvent` (`practice/store.ts`); `if` narrows it |
-| switches a unit or types in a field | `do: { used: 'race-unit' }` |
-| moves a slider | `do: { shows: 'schedule-early' }`, a name the control has once it is moved |
+| moves a slider, switches a unit or types in a field | `do: { used: 'race-unit' }` |
 | opens a page | `do: { at: '/group' }`, and `path: '/group'` on the next step |
 | takes several actions | `how: [{ fill: 'goal-name', with: 'Read more' }, { click: 'save' }]`; the tests and Skip follow it |
 | changes something a later step needs | `skipDoesIt: true`, so skipping does it for the member |
@@ -259,8 +258,8 @@ Steps, briefly:
 - During a step the member can tap only what is lit, and nothing while a step only explains. Light
   something big enough to do the step in, and use `ring` for the button to press at the end. It is
   ringed only while all of it is in view, so the text should say where it is.
-- `used` counts a click that ends on the control. A slider can move from under the pointer, and a
-  drag can end beside it, so mark what the slider changes and use `shows`.
+- `used` ends the step a moment after the last key, tap or drag. A slider counts when it is let go,
+  wherever that is; a text field when something is typed, not when it is tapped.
 - `../names.ts` has ids several chapters point at: yesterday, tomorrow, the goal made last.
 - Give a goal type with minutes a second unit, or the app shows its goals in hours.
 - To have a relative act when a step comes up (an approval, a cheer), do it in the scenario: `store.on`

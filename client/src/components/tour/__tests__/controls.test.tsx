@@ -1,0 +1,68 @@
+import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from 'vitest';
+import { fireEvent, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { it } from '../../../practice/__tests__/app';
+import { watchNetwork } from '../../../practice/__tests__/helpers';
+import newGoal from '../chapters/new-goal';
+import schedules from '../chapters/schedules';
+import type { Chapter } from '../types';
+import { endTest, press, startChapter, startTest, stepShown, title } from './setup';
+
+/* Steps that end when a control has been used, by hand as people do it: play.tsx only sets values. */
+
+const { server } = watchNetwork();
+beforeAll(() => server.listen());
+afterAll(() => server.close());
+beforeEach(() => startTest(server));
+afterEach(() => endTest(server));
+
+const on = (name: string) => document.querySelector<HTMLElement>(`[data-tour="${name}"]`)!;
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function startAt(chapter: Chapter, step: string) {
+  await startChapter(chapter);
+  while (title() !== step) {
+    const from = title();
+    await press(/^(Next|Skip this step)$/);
+    await waitFor(() => expect(title()).not.toBe(from));
+    await stepShown(title()!);
+  }
+}
+
+it('a slider step ends when the slider is let go, wherever that is', async () => {
+  await startAt(schedules, 'Steady or aggressive?');
+  const slider = on('schedule-slider').querySelector<HTMLElement>('.MuiSlider-root')!;
+  slider.getBoundingClientRect = vi.fn(() => new DOMRect(0, 0, 100, 40));
+  const at = { button: 0, buttons: 1, clientX: 60, clientY: 20 };
+  fireEvent.pointerDown(slider, at);
+  fireEvent.mouseDown(slider, at);
+  // The curve has changed already; the member may still be looking for the right place
+  expect(slider.querySelector('input')).toHaveValue('0.6');
+  await wait(1000);
+  expect(title()).toBe('Steady or aggressive?');
+  // Moving it makes the curve taller, which pushes the slider down: the click lands beside it
+  fireEvent.pointerUp(document.body);
+  fireEvent.mouseUp(document.body);
+  fireEvent.click(document.body);
+  await stepShown('Add a rest day');
+});
+
+it('a touch that turned into scrolling is not a use', async () => {
+  await startAt(schedules, 'Steady or aggressive?');
+  fireEvent.pointerDown(on('schedule-slider'));
+  fireEvent.pointerCancel(on('schedule-slider'));
+  fireEvent.pointerUp(document.body);
+  await wait(1000);
+  expect(title()).toBe('Steady or aggressive?');
+});
+
+it('a field is used by typing in it, not by tapping it', async () => {
+  await startAt(newGoal, 'How much?');
+  const field = on('goal-target');
+  await userEvent.click(field);
+  await wait(1000);
+  expect(title()).toBe('How much?');
+  await userEvent.type(field, '600');
+  await stepShown('Is it realistic?');
+  expect(field).toHaveValue('600');
+});

@@ -38,7 +38,7 @@ function timeLeft(targetDate: string, today: string): string {
  */
 export default function BigGoalPage({ id }: { id: string }) {
   const { selectedUser } = useUserContext();
-  const { selectedDay, periodKey, isToday } = usePeriodContext();
+  const { selectedDay, periodKey, isToday, isFuture } = usePeriodContext();
   const desktop = useIsDesktop();
   const { showToast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -88,6 +88,7 @@ export default function BigGoalPage({ id }: { id: string }) {
         variant="page"
         readOnly={!mine}
         selectedDay={selectedDay}
+        future={isFuture}
         onBack={closeGoal}
         backLabel="Back to the big goal"
       />
@@ -163,6 +164,7 @@ export default function BigGoalPage({ id }: { id: string }) {
               {paced.length > 0 && (
                 <Box component="span" sx={{ color: COLORS.muted }}>
                   {onPace} of {paced.length} smaller {paced.length === 1 ? 'goal' : 'goals'} on pace
+                  {isFuture ? ` by ${formatShortDate(selectedDay)}` : ''}
                 </Box>
               )}
             </Box>
@@ -203,6 +205,7 @@ export default function BigGoalPage({ id }: { id: string }) {
                 goal={goal}
                 day={selectedDay}
                 isToday={isToday}
+                future={isFuture}
                 onOpen={openGoal}
                 readOnly={!mine}
                 selected={desktop && openedGoal?.id === goal.id}
@@ -242,7 +245,7 @@ export default function BigGoalPage({ id }: { id: string }) {
           {mine && openedGoal.status === 'rejected' ? (
             <MoveGoalPanel key={openedGoal.id} goal={openedGoal} />
           ) : (
-            <GoalDetail goal={openedGoal} variant="panel" readOnly={!mine} selectedDay={selectedDay} />
+            <GoalDetail goal={openedGoal} variant="panel" readOnly={!mine} selectedDay={selectedDay} future={isFuture} />
           )}
         </Box>
       )}

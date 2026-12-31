@@ -2,7 +2,7 @@ import { addDays, format, parseISO } from 'date-fns';
 import { GoalWithProgress } from '../types';
 import { COLORS } from '../theme/tokens';
 import { convertibleUnits, convertUnit } from '../constants/unitConversions';
-import { fmtValue, getMonthlyDisplay, MonthlyDisplay } from './frequency';
+import { fmtPlanned, fmtValue, getMonthlyDisplay, MonthlyDisplay } from './frequency';
 import { changeUnitOf } from './readingChanges';
 import { dayOfGoal, goalLength, isRestDay, nextWorkDay, phaseOn, plannedOn, planTotal, progressOf, workDaysBetween } from './goalPlan';
 import type { PhaseInfo } from './goalPlan';
@@ -77,11 +77,15 @@ export function partPct(part: PhaseInfo, value: number): number {
   return length === 0 ? 0 : clampPct((((value - part.from) * part.direction) / length) * 100);
 }
 
-/** Colour for a goal's bar and delta text; ink when the goal has no pace, grey on a rest day. */
-export function paceColor(goal: GoalWithProgress, day: string): string {
+/**
+ * Colour for a goal's bar and delta text; ink when the goal has no pace, grey on a rest day. On a day
+ * ahead (`future`) nothing is behind yet, so only the good news is coloured.
+ */
+export function paceColor(goal: GoalWithProgress, day: string, { future = false }: { future?: boolean } = {}): string {
   if (isResting(goal, day)) return COLORS.faint;
   const status = paceStatus(goal, day);
-  return status ? PACE_COLOR[status] : COLORS.ink;
+  if (!status || (future && status !== 'on')) return COLORS.ink;
+  return PACE_COLOR[status];
 }
 
 /**
@@ -153,11 +157,15 @@ export function paceTickPct(goal: GoalWithProgress, day: string): number | null 
   return clampPct((goal.expected_value / total) * 100);
 }
 
-/** "12 pages ahead of pace" / "0.4 lbs behind pace" ("12 pages ahead" with short), or null. */
-export function paceDeltaText(goal: GoalWithProgress, day: string, opts: { short?: boolean } = {}): string | null {
+/**
+ * "12 pages ahead of pace" / "0.4 lbs behind pace" ("12 pages ahead" with short), or null. On a day
+ * ahead (`future`) what is short is still to do: "12 pages to be on pace".
+ */
+export function paceDeltaText(goal: GoalWithProgress, day: string, opts: { short?: boolean; future?: boolean } = {}): string | null {
   if (goal.expected_value === null || goal.on_track === null || isResting(goal, day)) return null;
   const { amount, ahead, unit } = shownDelta(goal, day);
   if (amount === 0) return 'Right on pace';
+  if (opts.future && !ahead) return `${fmtValue(amount)} ${unit} to be on pace`;
   const word = ahead ? 'ahead' : 'behind';
   const suffix = opts.short ? '' : ahead ? ' of pace' : ' pace';
   return `${fmtValue(amount)} ${unit} ${word}${suffix}`;
@@ -308,6 +316,24 @@ export function progressSeries(
     points.push({ day, value: Math.round(running * 100) / 100 });
   }
   return points;
+}
+
+/**
+ * The line on a goal's card for a day ahead: what has been logged for it already, or what the plan
+ * asks of it. Null when there is neither.
+ */
+export function aheadDayText(goal: GoalWithProgress, day: string): string | null {
+  const entries = goal.day_entries ?? [];
+  if (goal.goal_type === 'measurement') {
+    if (entries.length > 0) return `Logged ahead: ${fmtValue(Number(entries[0].value))} ${goal.unit}`;
+    return goal.expected_value === null ? null : `Plan: ${fmtValue(round1(goal.expected_value))} ${goal.unit}`;
+  }
+  const planned = plannedOn(goal, day);
+  if (entries.length > 0) {
+    const sum = round1(entries.reduce((s, e) => s + Number(e.value), 0));
+    return `Logged ahead: ${fmtValue(sum)} ${goal.unit}${planned > 0 ? ` (plan ${fmtPlanned(planned)})` : ''}`;
+  }
+  return planned > 0 && goal.percentage < 100 ? `Plan for this day: ${fmtPlanned(planned)} ${goal.unit}` : null;
 }
 
 /** The small line under a goal card: what was logged on the selected day. */

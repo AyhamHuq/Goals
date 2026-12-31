@@ -32,9 +32,10 @@ vi.mock('../../../hooks/useGoals', () => ({
 vi.mock('../../../context/UserContext', () => ({
   useUserContext: () => ({ selectedUser: { id: 'me', group_id: 'grp', display_name: 'Omar', avatar_color: '#000' } }),
 }));
-const period = { selectedDay: '2026-12-17', isCurrentPeriod: true, isToday: true };
+const period = { selectedDay: '2026-12-17', isCurrentPeriod: true, isToday: true, isFuture: false };
+const goToToday = vi.fn();
 vi.mock('../../../context/PeriodContext', () => ({
-  usePeriodContext: () => ({ ...period, setSelectedDay: vi.fn(), periodKey: period.selectedDay.slice(0, 7) }),
+  usePeriodContext: () => ({ ...period, setSelectedDay: vi.fn(), goToToday, periodKey: period.selectedDay.slice(0, 7) }),
 }));
 vi.mock('../../Toast', () => ({ useToast: () => ({ showToast: vi.fn() }) }));
 vi.mock('../../shell/shell', () => ({
@@ -114,7 +115,8 @@ const renderToday = (url = '/dashboard') =>
 
 beforeEach(() => {
   localStorage.clear();
-  period.selectedDay = '2026-12-17';
+  Object.assign(period, { selectedDay: '2026-12-17', isCurrentPeriod: true, isToday: true, isFuture: false });
+  goToToday.mockReset();
   carryOver.mockReset();
 });
 
@@ -256,5 +258,43 @@ describe('Today with goals that are not running', () => {
     await userEvent.click(screen.getByRole('button', { name: new RegExp(id === 'later' ? 'Cycle' : 'Swim') }));
     // The goal page takes the list's place on a phone
     expect(screen.queryByRole('region', { name: 'Coming up' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Today looking ahead', () => {
+  const ahead = (selectedDay = '2026-12-20', isCurrentPeriod = true) =>
+    Object.assign(period, { selectedDay, isCurrentPeriod, isToday: false, isFuture: true });
+
+  it('says so, offers the way back, and cannot close out a day that has not happened', async () => {
+    ahead();
+    dashboardQuery.mockReturnValue(dashboard({ selected_day: '2026-12-20' }));
+    renderToday();
+    expect(screen.getByText('Sunday · planning ahead')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Close out/ })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Back to today' }));
+    expect(goToToday).toHaveBeenCalled();
+  });
+
+  it('keeps close out and no way back on today itself', () => {
+    dashboardQuery.mockReturnValue(dashboard());
+    renderToday();
+    expect(screen.getByRole('button', { name: 'Close out Thursday' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Back to today' })).not.toBeInTheDocument();
+  });
+
+  it('lets goals be set for a month ahead', () => {
+    ahead('2027-01-05', false);
+    dashboardQuery.mockReturnValue(dashboard({ goals: [], period_key: '2027-01', selected_day: '2027-01-05' }));
+    renderToday();
+    expect(screen.getByText('No goals for January yet')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /New goal/ }).length).toBeGreaterThan(0);
+  });
+
+  it("does not log a reminder's amount into a day ahead", () => {
+    ahead();
+    dashboardQuery.mockReturnValue(dashboard({ selected_day: '2026-12-20' }));
+    renderToday('/dashboard?log=g&amount=5');
+    expect(goToToday).toHaveBeenCalled();
   });
 });

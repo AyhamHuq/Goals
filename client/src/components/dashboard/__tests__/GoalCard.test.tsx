@@ -393,3 +393,21 @@ describe('a weight goal logged in calories', () => {
     expect(screen.getByText('Today: 500 calories down (plan 384)')).toBeInTheDocument();
   });
 });
+
+describe('GoalCard on a day ahead', () => {
+  const pages = () =>
+    makeGoal({ target_value: 300, unit: 'pages', current_value: 100, expected_value: 200, percentage: 33, on_track: false });
+
+  it('shows what the day asks for, without calling the goal behind, and can be logged ahead', () => {
+    renderCard(pages(), { day: '2026-11-20', isToday: false, future: true });
+    expect(screen.getByText('Plan for this day: 10 pages')).toBeInTheDocument();
+    expect(screen.getByText('100 pages to be on pace')).toBeInTheDocument();
+    expect(screen.queryByText(/behind/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Log progress for Read more books' })).toBeInTheDocument();
+  });
+
+  it('shows the plan on a desktop card too', () => {
+    renderCard(pages(), { day: '2026-11-20', isToday: false, future: true, variant: 'desktop' });
+    expect(screen.getByText('Plan for this day: 10 pages')).toBeInTheDocument();
+  });
+});

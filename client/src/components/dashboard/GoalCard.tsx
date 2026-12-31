@@ -6,7 +6,7 @@ import { COLORS, EYEBROW_SX, FONTS, REJECTED, WAITING } from '../../theme/tokens
 import { fmtValue, getMonthlyLabel } from '../../utils/frequency';
 import { decisionAttribution, reviewSubject, statusEyebrow } from '../../utils/goalStatus';
 import {
-  currentPart, goalFigures, isResting, nextDayText, paceColor, paceDeltaText, paceTickPct, partPct, todayLoggedText,
+  aheadDayText, currentPart, goalFigures, isResting, nextDayText, paceColor, paceDeltaText, paceTickPct, partPct, todayLoggedText,
 } from '../../utils/pace';
 import { dayChangeText } from '../../utils/readingChanges';
 import { monthShareText } from '../../utils/goalMonth';
@@ -25,6 +25,8 @@ interface GoalCardProps {
   readOnly?: boolean;
   /** Whether the selected day is today (changes "today" wording). */
   isToday?: boolean;
+  /** The selected day is ahead of today: show its plan, and call nothing behind */
+  future?: boolean;
   /** Highlighted as the goal shown in the desktop detail panel. */
   selected?: boolean;
   variant?: 'mobile' | 'desktop';
@@ -128,21 +130,24 @@ function ActiveGoalCard({
   day,
   readOnly = false,
   isToday = true,
+  future = false,
   selected = false,
   variant = 'mobile',
   hideBigGoal = false,
 }: GoalCardProps) {
   const desktop = variant === 'desktop';
-  const color = paceColor(goal, day);
+  const color = paceColor(goal, day, { future });
   const tick = paceTickPct(goal, day);
-  const delta = paceDeltaText(goal, day, { short: desktop });
+  const delta = paceDeltaText(goal, day, { short: desktop, future });
   const resting = isResting(goal, day);
   const part = currentPart(goal, day);
   const pct = part ? partPct(part, goal.current_value) : goal.percentage;
   // A season goal says where in the season the day is
   const where = goal.season ? `Day ${dayOfGoal(goal, day)} of ${goalLength(goal)}` : monthShareText(goal, day);
-  // A goal logged as changes says what the day asks for, or what was logged
-  const share = resting ? nextDayText(goal, day) : (dayChangeText(goal, day, isToday) ?? partText(goal, day) ?? where);
+  // A goal logged as changes says what the day asks for, or what was logged; so does any goal on a day ahead
+  const share = resting
+    ? nextDayText(goal, day)
+    : (dayChangeText(goal, day, isToday) ?? (future ? aheadDayText(goal, day) : null) ?? partText(goal, day) ?? where);
   const restPill = (
     <Pill bg={COLORS.track} fg={COLORS.muted} sx={{ height: 28, alignSelf: 'flex-start' }}>
       Rest day

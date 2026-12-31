@@ -12,7 +12,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { differenceInCalendarDays, format, isToday as isTodayDate, isYesterday, parseISO } from 'date-fns';
+import { differenceInCalendarDays, format, isToday as isTodayDate, isTomorrow, isYesterday, parseISO } from 'date-fns';
 import { GoalWithProgress, ProgressEntry } from '../../types';
 import { fetchGoalLikes, likeGoal, unlikeGoal } from '../../api/likes';
 import { UpdateProgressInput } from '../../api/progress';
@@ -28,7 +28,7 @@ import {
 } from '../../utils/pace';
 import PhaseList from './PhaseList';
 import { formatLongDate, formatShortDate } from '../../utils/dates';
-import { canLogOn, goalMonths } from '../../utils/goalMonth';
+import { canLogOn, goalMonths, localToday } from '../../utils/goalMonth';
 import { dayOfGoal, goalLength, isMonthGoal, phaseOn, planCurve, plannedOn, planTotal } from '../../utils/goalPlan';
 import { seasonBaseName } from '../../utils/seasons';
 import MonthByMonth from './MonthByMonth';
@@ -48,6 +48,8 @@ export interface GoalDetailProps {
   /** True for someone else's goal: no editing, but entries can be cheered */
   readOnly?: boolean;
   selectedDay: string;
+  /** The selected day is ahead of today: show where the plan has the goal by then */
+  future?: boolean;
   /** Owner's name, shown in the sheet header */
   ownerName?: string;
   onBack?: () => void;
@@ -68,6 +70,7 @@ const nextDay = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) + 86_40
 function entryDay(loggedFor: string): string {
   const d = parseISO(loggedFor.slice(0, 10));
   if (isTodayDate(d)) return 'Today';
+  if (isTomorrow(d)) return 'Tomorrow';
   if (isYesterday(d)) return 'Yesterday';
   return format(d, 'EEE, MMM d');
 }
@@ -168,6 +171,7 @@ export default function GoalDetail({
   variant,
   readOnly = false,
   selectedDay,
+  future = false,
   ownerName,
   onBack,
   backLabel = 'Back to Today',
@@ -222,7 +226,7 @@ export default function GoalDetail({
   const over = selectedDay > goal.end_date;
   const canLog = !readOnly && canLogOn(goal, selectedDay);
   const status = notStarted ? null : paceStatus(goal, selectedDay);
-  const color = paceColor(goal, selectedDay);
+  const color = paceColor(goal, selectedDay, { future });
   const leg = isMeasurement ? legOn(goal, selectedDay) : null;
   const part = currentPart(goal, selectedDay);
   const resting = isResting(goal, selectedDay);
@@ -236,16 +240,19 @@ export default function GoalDetail({
     // Measurement goals that count down (weight loss) are ahead when below the expected value
     const raw = (conv(base.current) - conv(base.expected)) * (leg?.direction === -1 ? -1 : 1);
     const amount = round1(Math.abs(raw));
-    statusText = amount === 0 ? 'On pace' : `${fmtValue(amount)} ${raw > 0 ? 'ahead' : 'behind'}`;
+    // On a day ahead what is short is still to do, not behind
+    const short = future ? 'to be on pace' : 'behind';
+    statusText = amount === 0 ? 'On pace' : `${fmtValue(amount)} ${raw > 0 ? 'ahead' : short}`;
     if (changeUnit) {
       const delta = shownDelta(goal, selectedDay);
-      statusText = delta.amount === 0 ? 'On pace' : `${amountText(delta.amount, delta.unit)} ${delta.ahead ? 'ahead' : 'behind'}`;
+      statusText = delta.amount === 0 ? 'On pace' : `${amountText(delta.amount, delta.unit)} ${delta.ahead ? 'ahead' : short}`;
     }
   }
 
   const length = goalLength(goal);
   const points = progressSeries(goal, entries, selectedDay);
-  const projection = over ? null : projectFinish(goal, selectedDay);
+  // A rate worked out over days that have not happened would mislead
+  const projection = over || future ? null : projectFinish(goal, selectedDay);
   const monthName = format(parseISO(goal.start_date), 'MMMM');
   const title = goal.title || getMonthlyLabel(goal);
   const dayLabel = isTodayDate(parseISO(selectedDay)) ? 'Today' : format(parseISO(selectedDay), 'MMM d');
@@ -255,9 +262,13 @@ export default function GoalDetail({
   if (notStarted) {
     const days = differenceInCalendarDays(parseISO(goal.start_date), parseISO(selectedDay));
     caption = days === 1 ? 'Starts tomorrow' : `Starts in ${days} days`;
-  } else if (projection?.done || (over && goal.percentage >= 100)) caption = 'Target reached';
+  } else if (projection?.done || ((over || future) && goal.percentage >= 100)) caption = 'Target reached';
   else if (over) caption = `Ended ${formatLongDate(goal.end_date)}`;
-  else if (part) {
+  else if (future && goal.expected_value !== null) {
+    caption = `Plan by ${formatShortDate(selectedDay)}: ${fmtValue(round1(goal.expected_value))} ${goal.unit}`;
+    const due = isMeasurement ? 0 : plannedOn(goal, selectedDay);
+    captionRight = dayChangeText(goal, selectedDay, false) ?? (due > 0 ? `${fmtPlanned(due)} ${goal.unit} that day` : '');
+  } else if (part) {
     caption = `${part.direction < 0 ? 'Lower' : 'Higher'} is better until ${formatShortDate(part.until)}`;
     const span = goalLength({ start_date: part.from_date, end_date: part.until });
     captionRight =
@@ -399,7 +410,10 @@ export default function GoalDetail({
         </Pill>
       )}
       {status && statusText && (
-        <Pill bg={STATUS_PILL[status].bg} fg={STATUS_PILL[status].fg}>
+        <Pill
+          bg={future && status !== 'on' ? COLORS.track : STATUS_PILL[status].bg}
+          fg={future && status !== 'on' ? COLORS.muted : STATUS_PILL[status].fg}
+        >
           {statusText}
         </Pill>
       )}
@@ -457,6 +471,7 @@ export default function GoalDetail({
         goal={goal}
         entries={entries}
         day={selectedDay}
+        future={future}
         unit={displayUnit}
         show={(v) => fmtValue(round1(conv(isMeasurement ? v : shownAmount(goal, v))))}
         showPlanned={(v) => fmtPlanned(conv(isMeasurement ? v : shownAmount(goal, v)))}
@@ -467,12 +482,14 @@ export default function GoalDetail({
 
   // The first entry of each day carries that day's cheers
   const seenDates = new Set<string>();
+  const today = localToday();
   const entryRows = entries.map((entry) => {
     const date = entry.logged_for.slice(0, 10);
     const showCheers = !seenDates.has(date);
     seenDates.add(date);
     const likers = showCheers ? (likesByDate[date] ?? []) : [];
     const iCheered = !!currentUserId && likers.includes(currentUserId);
+    const loggedAhead = date > today;
     const names = likers.map(nameOf).join(', ');
     const converted = entry.logged_unit && entry.logged_unit !== goal.unit && entry.logged_value !== null;
     const reading = `${fmtValue(Number(entry.value))} ${goal.unit}`;
@@ -484,6 +501,7 @@ export default function GoalDetail({
     let meta = ` · ${entryDay(entry.logged_for)}`;
     if (converted || entry.is_change) meta += ` · ${reading}`;
     else if (changeUnit) meta += ` · ${readingName(goal.unit)}`;
+    if (loggedAhead) meta += ' · logged ahead';
 
     if (editingId === entry.id) {
       return (
@@ -507,7 +525,7 @@ export default function GoalDetail({
           </Typography>
         </Box>
 
-        {showCheers && readOnly && currentUserId && (
+        {showCheers && readOnly && currentUserId && !loggedAhead && (
           <ButtonBase
             onClick={() => handleCheer(date)}
             aria-pressed={iCheered}

@@ -7,12 +7,13 @@ import type { GoalWithProgress } from '../../../types';
 
 const mutateAsync = vi.fn();
 let selectedDay = '2026-11-17';
+let isFuture = false;
 
 vi.mock('../../../hooks/useProgress', () => ({
   useCreateProgress: () => ({ mutateAsync, isPending: false }),
 }));
 vi.mock('../../../context/PeriodContext', () => ({
-  usePeriodContext: () => ({ selectedDay }),
+  usePeriodContext: () => ({ selectedDay, isFuture }),
 }));
 const showToast = vi.fn();
 vi.mock('../../Toast', () => ({ useToast: () => ({ showToast }) }));
@@ -57,6 +58,8 @@ function makeGoal(overrides: Partial<GoalWithProgress> = {}): GoalWithProgress &
 
 beforeEach(() => {
   selectedDay = '2026-11-17';
+  isFuture = false;
+  showToast.mockReset();
   mutateAsync.mockReset();
   mutateAsync.mockResolvedValue({});
 });
@@ -205,5 +208,23 @@ describe('a weight goal logged in calories', () => {
   ])('has no change for %s', (_label, goal) => {
     open(goal);
     expect(screen.queryByRole('tab', { name: 'Change' })).not.toBeInTheDocument();
+  });
+});
+
+describe('logging ahead', () => {
+  it('says the amount counts on that day, and logs it for that day', async () => {
+    selectedDay = '2026-11-19';
+    isFuture = true;
+    render(<ProgressLogDialog open onClose={vi.fn()} goal={makeGoal()} />);
+    expect(screen.getByText('Logging ahead: this counts on Thu, Nov 19, not before.')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: /^Log \d+ pages$/ }));
+    expect(mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ logged_for: '2026-11-19' }));
+    expect(showToast).toHaveBeenCalledWith({ message: 'Logged ahead for Thu, Nov 19', severity: 'success' });
+  });
+
+  it('says nothing of the sort on a day that has come', () => {
+    render(<ProgressLogDialog open onClose={vi.fn()} goal={makeGoal()} />);
+    expect(screen.queryByText(/Logging ahead/)).not.toBeInTheDocument();
   });
 });

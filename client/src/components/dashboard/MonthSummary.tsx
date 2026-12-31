@@ -4,6 +4,7 @@ import { Box, Typography } from '@mui/material';
 import { PersonalDashboardResponse, Season } from '../../types';
 import { followsTheMoon, seasonBaseName, seasonDay } from '../../utils/seasons';
 import { CARD_SX, COLORS } from '../../theme/tokens';
+import { formatShortDate } from '../../utils/dates';
 import { isActive } from '../../utils/goalStatus';
 import { isResting, paceStatus } from '../../utils/pace';
 import { monthStats as monthAverage } from '../../utils/goalMonth';
@@ -30,6 +31,8 @@ interface SummaryProps {
   data: PersonalDashboardResponse;
   /** The season running on the day shown */
   season?: Season | null;
+  /** The day shown is ahead of today: the figures are where things would stand by then */
+  future?: boolean;
 }
 
 /** "Ramadan, day 3" while a season runs. */
@@ -43,17 +46,18 @@ function SeasonPill({ season, day }: { season: Season; day: string }) {
 }
 
 /** Phone: one card with goals on pace, month progress, streak, season and challenge chips. */
-export function MonthSummaryCard({ data, season }: SummaryProps) {
+export function MonthSummaryCard({ data, season, future }: SummaryProps) {
   const { onCount, total, monthPct } = monthStats(data);
   return (
     <Box component="section" aria-label="Month summary" sx={{ ...CARD_SX, p: 2, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 1 }}>
         <Typography sx={{ fontSize: 17, fontWeight: 600, lineHeight: 1.35 }}>
-          On pace with{' '}
+          {future ? 'On pace for' : 'On pace with'}{' '}
           <Box component="span" sx={{ color: COLORS.pace.on }}>
             {onCount} of {total}
           </Box>{' '}
           goal{total === 1 ? '' : 's'}
+          {future ? ` by ${formatShortDate(data.selected_day)}` : ''}
         </Typography>
         <Typography component="span" sx={{ fontSize: 13, color: COLORS.muted, fontWeight: 500, whiteSpace: 'nowrap' }}>
           Day {data.days_elapsed} of {data.days_in_month}
@@ -116,7 +120,7 @@ function Tile({ label, children, tint }: { label: string; children: React.ReactN
 }
 
 /** Desktop: a row of stat tiles. */
-export function MonthSummaryTiles({ data, season }: SummaryProps) {
+export function MonthSummaryTiles({ data, season, future }: SummaryProps) {
   const { onCount, total, avg } = monthStats(data);
   const challenge = data.active_challenge;
   return (
@@ -125,7 +129,7 @@ export function MonthSummaryTiles({ data, season }: SummaryProps) {
       aria-label="Month summary"
       sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 1.5 }}
     >
-      <Tile label="On pace">
+      <Tile label={future ? `On pace by ${formatShortDate(data.selected_day)}` : 'On pace'}>
         <Box component="span" sx={{ color: COLORS.pace.on }}>{onCount}</Box> of {total} goal{total === 1 ? '' : 's'}
       </Tile>
       <Tile label="Streak">

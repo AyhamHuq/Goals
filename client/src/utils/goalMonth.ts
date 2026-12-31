@@ -36,9 +36,9 @@ export function monthShareText(goal: GoalWithProgress, day: string): string | nu
   return `${month}: ${shown(share.done)} of ${fmtPlanned(shownAmount(goal, share.planned))}`;
 }
 
-/** A goal can be logged for a day inside its dates that is not in the future. */
-export function canLogOn(goal: Pick<GoalWithProgress, 'status' | 'start_date' | 'end_date'>, day: string, today = localToday()): boolean {
-  return isActive(goal) && day >= goal.start_date && day <= goal.end_date && day <= today;
+/** A goal can be logged for any day inside its dates. One after today is logged ahead: it counts when it comes. */
+export function canLogOn(goal: Pick<GoalWithProgress, 'status' | 'start_date' | 'end_date'>, day: string): boolean {
+  return isActive(goal) && day >= goal.start_date && day <= goal.end_date;
 }
 
 /** Only a goal for one month, not on a season, is copied into the next one. Longer goals carry on. */
